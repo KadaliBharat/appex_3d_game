@@ -124,29 +124,29 @@ export function computeChaseKinematics({
   const absSpeed = Math.abs(speedMs);
   const speedNorm = clamp(absSpeed / 72, 0, 1);
 
-  // Locked close rear chase framing matching hero rear view: gentle weight feel without drifting far back at top speed
-  const accelPull = clamp(longAccel / 55, -0.08, 0.12);
-  const brakeTuck = braking ? -0.10 * clamp(absSpeed / 25, 0.25, 1) : 0;
-  const boostPull = boosting ? 0.08 : 0;
-  const tunnelPull = inTunnel ? -0.18 : 0;
+  // Modest ~5.55m chase framing (5.35-6.10m dynamic) keeps the car large while revealing upcoming corners
+  const accelPull = clamp(longAccel / 34, -0.14, 0.22);
+  const brakeTuck = braking ? -0.16 * clamp(absSpeed / 25, 0.25, 1) : 0;
+  const boostPull = boosting ? 0.22 : 0;
+  const tunnelPull = inTunnel ? -0.22 : 0;
 
   const targetDist = clamp(
-    4.62 + speedNorm * 0.12 + accelPull + brakeTuck + boostPull + tunnelPull,
-    4.36,
-    4.88
+    5.55 + speedNorm * 0.28 + accelPull + brakeTuck + boostPull + tunnelPull,
+    5.32,
+    6.10
   );
 
   const targetHeight = clamp(
-    1.78 - speedNorm * 0.04 - (boosting ? 0.02 : 0) - (inTunnel ? 0.12 : 0),
-    1.58,
-    1.84
+    1.84 - speedNorm * 0.04 - (boosting ? 0.02 : 0) - (inTunnel ? 0.14 : 0),
+    1.64,
+    1.90
   );
 
-  // Controlled speed FOV keeps the car commanding and close instead of shrinking at 250+ km/h
+  // Controlled speed FOV keeps the car commanding and close without wide-angle shrinkage
   const targetFov = clamp(
-    53.5 + Math.pow(speedNorm, 1.15) * 4.5 + (boosting ? 1.4 : 0) - (braking ? 0.8 : 0),
-    52.0,
-    59.5
+    54.0 + Math.pow(speedNorm, 1.15) * 4.8 + (boosting ? 1.5 : 0) - (braking ? 0.8 : 0),
+    52.5,
+    60.3
   );
 
   // Look-ahead distance & corner apex horizontal offset

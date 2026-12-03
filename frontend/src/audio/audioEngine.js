@@ -77,10 +77,13 @@ export class RaceAudioEngine {
     this.tunnelSend = null;
     this.tunnelWetGain = null;
     this.tunnelConvolver = null;
-    this.tunnelResonanceFilter = null;
+    this.tunnelWetHighpass = null;
+    this.tunnelWetLowpass = null;
 
     this.bufferCache = new Map();
     this.inFlightFetches = new Map();
+    this.loopBounds = new Map(); // url -> { loopStart, loopEnd }
+    this.manifestLoaded = false;
     this.totalExpectedBuffers = SPORTS_CARS.length * (ENGINE_LOOP_KEYS.length + ENGINE_ONESHOT_KEYS.length) + SFX_KEYS.length;
     this.loadedCount = 0;
 
@@ -103,22 +106,16 @@ export class RaceAudioEngine {
 
     this.ctx = new AudioCtx();
 
-    // Master limiter prevents overload when 6 GT3 cars battle into Turn 1
+    // Gentle transparent safety limiter preserves transients & punch without pumping
     this.masterLimiter = this.ctx.createDynamicsCompressor();
-    this.masterLimiter.threshold.value = -7.5;
-    this.masterLimiter.knee.value = 10;
-    this.masterLimiter.ratio.value = 4.5;
-    this.masterLimiter.attack.value = 0.004;
+    this.masterLimiter.threshold.value = -2.0;
+    this.masterLimiter.knee.value = 8;
+    this.masterLimiter.ratio.value = 2.5;
+    this.masterLimiter.attack.value = 0.006;
     this.masterLimiter.release.value = 0.14;
 
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.value = this.muted ? 0 : this.volumes.master;
-
-    this.tunnelResonanceFilter = this.ctx.createBiquadFilter();
-    this.tunnelResonanceFilter.type = 'peaking';
-    this.tunnelResonanceFilter.frequency.value = 250;
-    this.tunnelResonanceFilter.Q.value = 1.1;
-    this.tunnelResonanceFilter.gain.value = 0;
 
     this.engineBus = this.ctx.createGain();
     this.engineBus.gain.value = this.volumes.engine;
@@ -132,21 +129,31 @@ export class RaceAudioEngine {
     this.tunnelSend = this.ctx.createGain();
     this.tunnelSend.gain.value = 0;
 
+    // Bandpass-filter tunnel reverb send so low rumble & harsh highs never build up in convolver
+    this.tunnelWetHighpass = this.ctx.createBiquadFilter();
+    this.tunnelWetHighpass.type = 'highpass';
+    this.tunnelWetHighpass.frequency.value = 240;
+
+    this.tunnelWetLowpass = this.ctx.createBiquadFilter();
+    this.tunnelWetLowpass.type = 'lowpass';
+    this.tunnelWetLowpass.frequency.value = 2600;
+
     this.tunnelWetGain = this.ctx.createGain();
     this.tunnelWetGain.gain.value = 0;
 
     this.tunnelConvolver = this.ctx.createConvolver();
 
-    // Routing: dry engine/sfx -> resonance filter -> masterGain -> limiter -> destination
-    this.engineBus.connect(this.tunnelResonanceFilter);
-    this.sfxBus.connect(this.tunnelResonanceFilter);
+    // Clean dry routing -> masterGain -> limiter -> destination
+    this.engineBus.connect(this.masterGain);
+    this.sfxBus.connect(this.masterGain);
     this.ambienceBus.connect(this.masterGain);
-    this.tunnelResonanceFilter.connect(this.masterGain);
 
-    // Parallel tunnel reverb send
+    // Parallel tunnel reverb send (bandlimited for clear enclosed acoustics without comb mud)
     this.engineBus.connect(this.tunnelSend);
     this.sfxBus.connect(this.tunnelSend);
-    this.tunnelSend.connect(this.tunnelConvolver);
+    this.tunnelSend.connect(this.tunnelWetHighpass);
+    this.tunnelWetHighpass.connect(this.tunnelWetLowpass);
+    this.tunnelWetLowpass.connect(this.tunnelConvolver);
     this.tunnelConvolver.connect(this.tunnelWetGain);
     this.tunnelWetGain.connect(this.masterGain);
 
@@ -199,9 +206,49 @@ export class RaceAudioEngine {
     return results.every(Boolean);
   }
 
+  async _loadManifest() {
+    if (this.manifestLoaded || typeof fetch !== 'function') return;
+    this.manifestLoaded = true;
+    try {
+      const res = await fetch('./audio/manifest.json');
+      if (!res.ok) return;
+      const manifest = await res.json();
+      for (const stems of Object.values(manifest.engines || {})) {
+        for (const info of Object.values(stems || {})) {
+          if (info?.path && Number.isFinite(info.loopStart) && Number.isFinite(info.loopEnd)) {
+            this.loopBounds.set(info.path, { loopStart: info.loopStart, loopEnd: info.loopEnd });
+          }
+        }
+      }
+      for (const info of Object.values(manifest.sfx || {})) {
+        if (info?.path && Number.isFinite(info.loopStart) && Number.isFinite(info.loopEnd)) {
+          this.loopBounds.set(info.path, { loopStart: info.loopStart, loopEnd: info.loopEnd });
+        }
+      }
+    } catch {
+      // Fallback loop padding defaults apply gracefully
+    }
+  }
+
+  _configureAndStartLoop(src, url, buf, phaseFrac = 0) {
+    src.buffer = buf;
+    src.loop = true;
+    const bounds = this.loopBounds.get(url);
+    const defaultPad = Math.min(0.16, buf.duration * 0.1);
+    const loopStart = bounds ? clamp(bounds.loopStart, 0, buf.duration * 0.4) : defaultPad;
+    const loopEnd = bounds ? clamp(bounds.loopEnd, loopStart + 0.2, buf.duration) : Math.max(loopStart + 0.2, buf.duration - defaultPad);
+    if (loopEnd > loopStart + 0.2) {
+      src.loopStart = loopStart;
+      src.loopEnd = loopEnd;
+    }
+    const span = Math.max(0.1, loopEnd - loopStart);
+    src.start(0, loopStart + (phaseFrac % 1) * span);
+  }
+
   _startAllPreloads(priorityCarId) {
     if (this.preloadPromise) return this.preloadPromise;
     this.preloadPromise = (async () => {
+      await this._loadManifest();
       await Promise.all([this.preloadSfxBank(), this.preloadCarBank(priorityCarId || this.activePlayerCarId)]);
       this._ensurePlayerLoopNodes();
       // Background-load remaining AI vehicles cleanly
@@ -263,19 +310,18 @@ export class RaceAudioEngine {
       this._stopPlayerLoopNodes();
     }
 
-    for (const key of ENGINE_LOOP_KEYS) {
+    for (let kIdx = 0; kIdx < ENGINE_LOOP_KEYS.length; kIdx += 1) {
+      const key = ENGINE_LOOP_KEYS[kIdx];
       if (this.playerLayers.has(key)) continue;
-      const buf = this.bufferCache.get(`${base}/${key}.ogg`);
+      const url = `${base}/${key}.ogg`;
+      const buf = this.bufferCache.get(url);
       if (!buf) continue;
       const gain = this.ctx.createGain();
       gain.gain.value = 0;
       const src = this.ctx.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
       src.connect(gain);
       gain.connect(this.engineBus);
-      // Stagger start offsets slightly so parallel layers never phase-align identically
-      src.start(0, (ENGINE_LOOP_KEYS.indexOf(key) * 0.17) % Math.max(0.2, buf.duration - 0.05));
+      this._configureAndStartLoop(src, url, buf, kIdx * 0.13);
       this.playerLayers.set(key, { src, gain, carId: spec.id });
     }
     if (this.playerLayers.size > 0) {
@@ -295,18 +341,18 @@ export class RaceAudioEngine {
       { key: 'crowd_ambience', bus: this.ambienceBus, offset: 0.0 },
       { key: 'tunnel_ambience', bus: this.ambienceBus, offset: 0.3 },
     ];
-    for (const cfg of loopConfigs) {
+    for (let i = 0; i < loopConfigs.length; i += 1) {
+      const cfg = loopConfigs[i];
       if (this.sfxLoops.has(cfg.key)) continue;
-      const buf = this.bufferCache.get(`./audio/sfx/${cfg.key}.ogg`);
+      const url = `./audio/sfx/${cfg.key}.ogg`;
+      const buf = this.bufferCache.get(url);
       if (!buf) continue;
       const gain = this.ctx.createGain();
       gain.gain.value = 0;
       const src = this.ctx.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
       src.connect(gain);
       gain.connect(cfg.bus);
-      src.start(0, cfg.offset % Math.max(0.2, buf.duration - 0.05));
+      this._configureAndStartLoop(src, url, buf, cfg.offset);
       this.sfxLoops.set(cfg.key, { src, gain });
     }
   }
@@ -350,8 +396,10 @@ export class RaceAudioEngine {
       if (!targetCarId) continue;
       const spec = getCarSpec(targetCarId);
       const base = spec.audioProfile?.basePath || `./audio/engines/${spec.id}`;
-      const lowBuf = this.bufferCache.get(`${base}/mid.ogg`);
-      const highBuf = this.bufferCache.get(`${base}/high.ogg`);
+      const lowUrl = `${base}/mid.ogg`;
+      const highUrl = `${base}/high.ogg`;
+      const lowBuf = this.bufferCache.get(lowUrl);
+      const highBuf = this.bufferCache.get(highUrl);
       if (!lowBuf || !highBuf) continue;
       if (rig.carId === spec.id && rig.lowSrc && rig.highSrc) continue;
 
@@ -362,16 +410,12 @@ export class RaceAudioEngine {
         // Ignore
       }
       rig.lowSrc = this.ctx.createBufferSource();
-      rig.lowSrc.buffer = lowBuf;
-      rig.lowSrc.loop = true;
       rig.lowSrc.connect(rig.lowGain);
-      rig.lowSrc.start(0, (i * 0.23) % Math.max(0.2, lowBuf.duration - 0.05));
+      this._configureAndStartLoop(rig.lowSrc, lowUrl, lowBuf, (i * 0.19) % 1);
 
       rig.highSrc = this.ctx.createBufferSource();
-      rig.highSrc.buffer = highBuf;
-      rig.highSrc.loop = true;
       rig.highSrc.connect(rig.highGain);
-      rig.highSrc.start(0, (i * 0.37) % Math.max(0.2, highBuf.duration - 0.05));
+      this._configureAndStartLoop(rig.highSrc, highUrl, highBuf, (i * 0.31) % 1);
 
       rig.carId = spec.id;
     }
@@ -549,7 +593,6 @@ export class RaceAudioEngine {
       }
       this.tunnelSend?.gain.setTargetAtTime(0, now, 0.1);
       this.tunnelWetGain?.gain.setTargetAtTime(0, now, 0.1);
-      this.tunnelResonanceFilter?.gain.setTargetAtTime(0, now, 0.1);
       return;
     }
     this.wasActive = true;
@@ -601,8 +644,8 @@ export class RaceAudioEngine {
     for (const key of ENGINE_LOOP_KEYS) {
       const node = this.playerLayers.get(key);
       if (!node) continue;
-      node.gain.gain.setTargetAtTime((gainMap[key] || 0) * 0.30 * carGainMult, now, 0.032);
-      node.src.playbackRate.setTargetAtTime(rateMap[key] || 1, now, 0.035);
+      node.gain.gain.setTargetAtTime((gainMap[key] || 0) * 0.36 * carGainMult, now, 0.045);
+      node.src.playbackRate.setTargetAtTime(rateMap[key] || 1, now, 0.05);
     }
 
     const road = computeSurfaceAndRoadState({
@@ -616,27 +659,26 @@ export class RaceAudioEngine {
       inTunnel,
     });
 
-    const setSfx = (k, gainVal, rateVal = 1.0, tau = 0.04) => {
+    const setSfx = (k, gainVal, rateVal = 1.0, tau = 0.05) => {
       const node = this.sfxLoops.get(k);
       if (!node) return;
       node.gain.gain.setTargetAtTime(gainVal, now, tau);
       node.src.playbackRate.setTargetAtTime(rateVal, now, tau);
     };
 
-    setSfx('tyre_screech', road.screechGain * 0.34, road.screechRate, 0.045);
-    setSfx('tyre_rolling', road.rollingGain * 0.28, road.rollingRate, 0.06);
-    setSfx('kerb_rumble', road.kerbGain * 0.48, road.kerbRate, 0.025);
-    setSfx('gravel_loop', road.gravelGain * 0.40, road.gravelRate, 0.05);
-    setSfx('brake_rasp', road.brakeGain * 0.22, road.brakeRate, 0.045);
-    setSfx('nitro_whoosh', boosting ? 0.30 : 0, boosting ? 1.0 + clamp(Math.abs(speedMs) / 80, 0, 0.25) : 1.0, 0.05);
-    setSfx('tunnel_ambience', road.tunnelTarget * 0.24, 0.92 + clamp(Math.abs(speedMs) / 90, 0, 0.22), 0.14);
+    setSfx('tyre_screech', road.screechGain * 0.30, road.screechRate, 0.055);
+    setSfx('tyre_rolling', road.rollingGain * 0.24, road.rollingRate, 0.07);
+    setSfx('kerb_rumble', road.kerbGain * 0.38, road.kerbRate, 0.035);
+    setSfx('gravel_loop', road.gravelGain * 0.32, road.gravelRate, 0.06);
+    setSfx('brake_rasp', road.brakeGain * 0.20, road.brakeRate, 0.055);
+    setSfx('nitro_whoosh', boosting ? 0.24 : 0, boosting ? 1.0 + clamp(Math.abs(speedMs) / 80, 0, 0.22) : 1.0, 0.06);
+    setSfx('tunnel_ambience', road.tunnelTarget * 0.18, 0.92 + clamp(Math.abs(speedMs) / 90, 0, 0.18), 0.16);
 
-    // Smooth concrete tunnel convolution reverb send & low-mid bore resonance
-    const sendTarget = road.tunnelTarget > 0 ? 0.48 : 0;
-    const wetTarget = road.tunnelTarget > 0 ? clamp(0.45 + road.tunnelTarget * 0.35, 0.45, 0.82) : 0;
-    this.tunnelSend?.gain.setTargetAtTime(sendTarget, now, 0.14);
-    this.tunnelWetGain?.gain.setTargetAtTime(wetTarget, now, 0.14);
-    this.tunnelResonanceFilter?.gain.setTargetAtTime(inTunnel ? 3.8 : 0, now, 0.16);
+    // Controlled smooth concrete tunnel reverb send (dry engine remains completely clean and clear)
+    const sendTarget = road.tunnelTarget > 0 ? 0.28 : 0;
+    const wetTarget = road.tunnelTarget > 0 ? clamp(0.18 + road.tunnelTarget * 0.14, 0.18, 0.30) : 0;
+    this.tunnelSend?.gain.setTargetAtTime(sendTarget, now, 0.16);
+    this.tunnelWetGain?.gain.setTargetAtTime(wetTarget, now, 0.16);
   }
 
   /**
@@ -662,6 +704,8 @@ export class RaceAudioEngine {
       return;
     }
 
+    // Prioritize only up to 3 closest audible AI racers so 5 opponents never mask player audio
+    let audibleCount = 0;
     for (let i = 0; i < aiRacers.length; i += 1) {
       const rig = this.aiVoices[i];
       const racer = aiRacers[i];
@@ -676,25 +720,26 @@ export class RaceAudioEngine {
         sourceVel: v.worldVel,
       });
 
-      if (!spatial.audible) {
-        rig.masterGain.gain.setTargetAtTime(0, now, 0.08);
+      if (!spatial.audible || (audibleCount >= 3 && spatial.distance > 42)) {
+        rig.masterGain.gain.setTargetAtTime(0, now, 0.09);
         continue;
       }
+      audibleCount += 1;
 
       const normRpm = clamp((v.rpm - 1000) / Math.max(1000, (racer.carSpec.redlineRpm || 8200) - 1000), 0, 1);
-      const lowMix = clamp(1 - normRpm * 0.8, 0.15, 0.95);
-      const highMix = clamp(normRpm * 1.1, 0.1, 1.0);
+      const lowMix = clamp(1 - normRpm * 0.8, 0.15, 0.92);
+      const highMix = clamp(normRpm * 1.0, 0.1, 0.95);
 
-      rig.masterGain.gain.setTargetAtTime(spatial.gain * 0.24, now, 0.045);
+      rig.masterGain.gain.setTargetAtTime(spatial.gain * 0.24, now, 0.06);
       if (rig.panner?.pan) {
-        rig.panner.pan.setTargetAtTime(spatial.pan, now, 0.045);
+        rig.panner.pan.setTargetAtTime(spatial.pan, now, 0.06);
       }
-      rig.lowGain.gain.setTargetAtTime(lowMix, now, 0.05);
-      rig.highGain.gain.setTargetAtTime(highMix, now, 0.05);
+      rig.lowGain.gain.setTargetAtTime(lowMix, now, 0.06);
+      rig.highGain.gain.setTargetAtTime(highMix, now, 0.06);
 
-      const basePitch = clamp(0.75 + normRpm * 0.52, 0.72, 1.30);
-      rig.lowSrc.playbackRate.setTargetAtTime(clamp(basePitch * spatial.doppler, 0.65, 1.48), now, 0.045);
-      rig.highSrc.playbackRate.setTargetAtTime(clamp((basePitch * 0.96) * spatial.doppler, 0.68, 1.48), now, 0.045);
+      const basePitch = clamp(0.78 + normRpm * 0.44, 0.76, 1.24);
+      rig.lowSrc.playbackRate.setTargetAtTime(clamp(basePitch * spatial.doppler, 0.70, 1.38), now, 0.06);
+      rig.highSrc.playbackRate.setTargetAtTime(clamp((basePitch * 0.96) * spatial.doppler, 0.70, 1.38), now, 0.06);
     }
   }
 

@@ -9,19 +9,19 @@
 export const SPEED_OF_SOUND_MS = 343;
 
 export const LAYER_CENTERS = Object.freeze({
-  idle: 0.06,
-  low: 0.25,
-  mid: 0.50,
-  high: 0.74,
+  idle: 0.05,
+  low: 0.24,
+  mid: 0.49,
+  high: 0.73,
   redline: 0.94,
 });
 
 export const LAYER_WIDTHS = Object.freeze({
-  idle: 0.22,
-  low: 0.26,
-  mid: 0.27,
-  high: 0.25,
-  redline: 0.24,
+  idle: 0.19,
+  low: 0.22,
+  mid: 0.23,
+  high: 0.22,
+  redline: 0.22,
 });
 
 export function clamp(val, min, max) {
@@ -57,35 +57,38 @@ export function computeEngineLayerState({
   const absSpeed = Math.abs(speedMs);
   const posThrottle = clamp(throttle, 0, 1);
 
-  // Idle fades smoothly into low RPM load and remains anchored when nearly stationary
-  const idleRaw = clamp(1 - clampedNorm / 0.24, 0, 1);
-  const stationaryBoost = absSpeed < 1.5 && posThrottle < 0.08 ? 1.0 : 0.85;
-  const idleGain = Math.sqrt(idleRaw) * stationaryBoost;
+  const idleRaw = clamp(1 - clampedNorm / 0.22, 0, 1);
+  const stationaryBoost = absSpeed < 1.5 && posThrottle < 0.08 ? 0.95 : 0.85;
+  const idleRawGain = Math.sqrt(idleRaw) * stationaryBoost;
 
-  const lowW = hannWeight(clampedNorm, LAYER_CENTERS.low, LAYER_WIDTHS.low);
-  const midW = hannWeight(clampedNorm, LAYER_CENTERS.mid, LAYER_WIDTHS.mid);
-  const highW = hannWeight(clampedNorm, LAYER_CENTERS.high, LAYER_WIDTHS.high);
-  const redlineW = clampedNorm >= 0.72
-    ? clamp((clampedNorm - 0.72) / 0.24, 0, 1) ** 0.75
+  const lowRaw = hannWeight(clampedNorm, LAYER_CENTERS.low, LAYER_WIDTHS.low);
+  const midRaw = hannWeight(clampedNorm, LAYER_CENTERS.mid, LAYER_WIDTHS.mid);
+  const highRaw = hannWeight(clampedNorm, LAYER_CENTERS.high, LAYER_WIDTHS.high);
+  const redRaw = clampedNorm >= 0.73
+    ? clamp((clampedNorm - 0.73) / 0.23, 0, 1) ** 0.75
     : 0;
+
+  // Constant-power normalization across continuous RPM bands prevents volume stacking/distortion in crossovers
+  const bandEnergy = Math.hypot(idleRawGain, lowRaw, midRaw, highRaw, redRaw);
+  const normScale = bandEnergy > 1.0 ? 1.0 / bandEnergy : 1.0;
 
   // Throttle load & engine braking character crossfade
   const isCoasting = absSpeed > 4.5 && posThrottle < 0.10;
   const decelFactor = isCoasting
-    ? clamp((clampedNorm - 0.10) * 1.45, 0, 1) * (braking ? 1.0 : 0.85)
+    ? clamp((clampedNorm - 0.10) * 1.45, 0, 1) * (braking ? 1.0 : 0.82)
     : 0;
 
   const accelLoadFactor = clamp(
-    posThrottle * (0.45 + 0.55 * clamp(clampedNorm + 0.15, 0, 1)) +
-      (boosting ? 0.24 : 0) +
-      clamp(longAccel / 18, 0, 0.15),
+    posThrottle * (0.35 + 0.55 * clamp(clampedNorm + 0.12, 0, 1)) +
+      (boosting ? 0.18 : 0) +
+      clamp(longAccel / 22, 0, 0.10),
     0,
-    1.1
+    0.92
   );
 
-  // Base continuous body attenuates gently when purely decelerating so decel/overrun cuts through clearly
-  const driveMult = 0.52 + 0.48 * posThrottle + (boosting ? 0.12 : 0) - decelFactor * 0.36;
-  const masterPresence = clamp(driveMult, 0.28, 1.08);
+  // Clean headroom: base body ducks smoothly on coasting so decel/overrun never stacks excessively
+  const driveMult = 0.58 + 0.36 * posThrottle + (boosting ? 0.06 : 0) - decelFactor * 0.42;
+  const masterPresence = clamp(driveMult, 0.26, 0.98);
 
   const refs = layerRefRpms || {
     idle: safeIdle + 150,
@@ -97,27 +100,27 @@ export function computeEngineLayerState({
     decel: safeIdle + (safeMax - safeIdle) * 0.48,
   };
 
-  const rate = (ref, minR = 0.72, maxR = 1.32) => clamp(rpm / Math.max(500, ref), minR, maxR);
+  const rate = (ref, minR = 0.78, maxR = 1.26) => clamp(rpm / Math.max(500, ref), minR, maxR);
 
   return {
     normRpm: clampedNorm,
     gains: {
-      idle: clamp(idleGain * (1 - decelFactor * 0.5), 0, 1),
-      low: clamp(lowW * masterPresence, 0, 1),
-      mid: clamp(midW * masterPresence, 0, 1),
-      high: clamp(highW * (0.62 + 0.38 * posThrottle + (boosting ? 0.15 : 0)), 0, 1.05),
-      redline: clamp(redlineW * (0.72 + 0.28 * posThrottle + (boosting ? 0.18 : 0)), 0, 1.08),
-      accel_load: clamp(accelLoadFactor * hannWeight(Math.max(0.25, clampedNorm), 0.62, 0.62) * 0.78, 0, 0.95),
-      decel: clamp(decelFactor * 0.85, 0, 0.95),
+      idle: clamp(idleRawGain * normScale * (1 - decelFactor * 0.55), 0, 0.95),
+      low: clamp(lowRaw * normScale * masterPresence, 0, 0.95),
+      mid: clamp(midRaw * normScale * masterPresence, 0, 0.95),
+      high: clamp(highRaw * normScale * (0.64 + 0.32 * posThrottle + (boosting ? 0.08 : 0)) * (1 - decelFactor * 0.35), 0, 0.95),
+      redline: clamp(redRaw * normScale * (0.70 + 0.28 * posThrottle + (boosting ? 0.10 : 0)) * (1 - decelFactor * 0.35), 0, 0.98),
+      accel_load: clamp(accelLoadFactor * hannWeight(Math.max(0.28, clampedNorm), 0.62, 0.56) * 0.44, 0, 0.46),
+      decel: clamp(decelFactor * 0.56, 0, 0.58),
     },
     rates: {
-      idle: rate(refs.idle, 0.82, 1.32),
-      low: rate(refs.low, 0.72, 1.28),
-      mid: rate(refs.mid, 0.72, 1.28),
-      high: rate(refs.high, 0.74, 1.25),
-      redline: rate(refs.redline, 0.78, 1.22),
-      accel_load: rate(refs.accel_load, 0.68, 1.34),
-      decel: rate(refs.decel, 0.68, 1.28),
+      idle: rate(refs.idle, 0.84, 1.26),
+      low: rate(refs.low, 0.78, 1.25),
+      mid: rate(refs.mid, 0.78, 1.24),
+      high: rate(refs.high, 0.80, 1.22),
+      redline: rate(refs.redline, 0.82, 1.20),
+      accel_load: rate(refs.accel_load, 0.76, 1.26),
+      decel: rate(refs.decel, 0.76, 1.24),
     },
   };
 }
@@ -191,9 +194,9 @@ export function computeSpatialAiParams({
   listenerVel = { x: 0, y: 0, z: 0 },
   sourcePos,
   sourceVel = { x: 0, y: 0, z: 0 },
-  maxDistance = 165,
-  refDistance = 7.5,
-  playerPriorityScale = 0.58,
+  maxDistance = 115,
+  refDistance = 8.5,
+  playerPriorityScale = 0.26,
 }) {
   const dx = sourcePos.x - listenerPos.x;
   const dy = sourcePos.y - listenerPos.y;

@@ -181,7 +181,10 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   const finishZ = finishLine.z;
 
   // 1. Undulating PBR Terrain
-  group.add(buildTerrainMesh(terrainGeo, pbrTextures));
+  const terrainMesh = buildTerrainMesh(terrainGeo, pbrTextures);
+  const defaultTerrainMat = terrainMesh.material;
+  let debugTerrainMat = null;
+  group.add(terrainMesh);
 
   // 2. Main PBR Racing Tarmac Ribbon + Rubber/Cracks/Line Markings Overlay + Pit Lane Road
   const asphaltMat = new THREE.MeshStandardMaterial({
@@ -198,6 +201,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   group.add(roadMesh);
 
   const markingsTex = createRoadMarkingsTexture();
+  let markingsMesh = null;
   if (markingsTex) {
     const markingsGeo = buildBankedRibbon(samples, () => [-ROAD_HALF_WIDTH, ROAD_HALF_WIDTH], 0.044, 4);
     const markingsMat = new THREE.MeshStandardMaterial({
@@ -209,7 +213,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
       polygonOffsetUnits: -1,
       roughness: 0.74,
     });
-    const markingsMesh = new THREE.Mesh(markingsGeo, markingsMat);
+    markingsMesh = new THREE.Mesh(markingsGeo, markingsMat);
     markingsMesh.receiveShadow = true;
     group.add(markingsMesh);
   }
@@ -237,8 +241,9 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
 
   // 4. Painted FIA Emerald-Green Runoff Aprons & Raked Sand/Gravel Traps
   const greenRunoffTex = createGreenRunoffTexture();
+  let greenMat = null;
   if (greenRunoffGeo) {
-    const greenMat = new THREE.MeshStandardMaterial({
+    greenMat = new THREE.MeshStandardMaterial({
       map: greenRunoffTex,
       roughness: 0.72,
       metalness: 0.05,
@@ -252,8 +257,9 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   }
 
   const gravelTex = createGravelTexture();
+  let gravelMat = null;
   if (gravelGeo) {
-    const gravelMat = new THREE.MeshStandardMaterial({
+    gravelMat = new THREE.MeshStandardMaterial({
       map: gravelTex,
       roughness: 0.98,
       metalness: 0.0,
@@ -268,8 +274,9 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
 
   // 5. Raised Beveled / Weathered Red & White Apex & Exit Kerbs
   const kerbTex = createKerbTexture();
+  let kerbMat = null;
   if (kerbGeo) {
-    const kerbMat = new THREE.MeshStandardMaterial({
+    kerbMat = new THREE.MeshStandardMaterial({
       map: kerbTex,
       roughness: 0.68,
     });
@@ -404,7 +411,43 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
         infra.lampHeadMat.emissiveIntensity = lightingMode === 'sunset' ? 2.8 : 0.95;
       }
     },
+    setTrackDebugMode(enabled) {
+      const dbg = Boolean(enabled);
+      if (dbg && !debugTerrainMat) {
+        debugTerrainMat = new THREE.MeshStandardMaterial({ color: 0x22a544, roughness: 0.95, metalness: 0.0 });
+      }
+      terrainMesh.material = dbg ? debugTerrainMat : defaultTerrainMat;
+      if (markingsMesh) markingsMesh.visible = !dbg;
+      asphaltMat.map = dbg ? null : (pbrTextures?.asphalt?.map || null);
+      asphaltMat.normalMap = dbg ? null : (pbrTextures?.asphalt?.normalMap || null);
+      asphaltMat.roughnessMap = dbg ? null : (pbrTextures?.asphalt?.roughnessMap || null);
+      asphaltMat.color.setHex(dbg ? 0x2a2f3a : (pbrTextures?.asphalt?.map ? preset.asphaltTint : 0x242933));
+      asphaltMat.needsUpdate = true;
+
+      shoulderMat.map = dbg ? null : (pbrTextures?.hillside?.map || null);
+      shoulderMat.normalMap = dbg ? null : (pbrTextures?.hillside?.normalMap || null);
+      shoulderMat.color.setHex(dbg ? 0x38d962 : 0x677250);
+      shoulderMat.needsUpdate = true;
+
+      if (greenMat) {
+        greenMat.map = dbg ? null : greenRunoffTex;
+        greenMat.color.setHex(dbg ? 0x10b981 : 0xffffff);
+        greenMat.needsUpdate = true;
+      }
+      if (gravelMat) {
+        gravelMat.map = dbg ? null : gravelTex;
+        gravelMat.color.setHex(dbg ? 0xd4a359 : 0xffffff);
+        gravelMat.needsUpdate = true;
+      }
+      if (kerbMat) {
+        kerbMat.map = dbg ? null : kerbTex;
+        kerbMat.color.setHex(dbg ? 0xdc2626 : 0xffffff);
+        kerbMat.needsUpdate = true;
+      }
+    },
     dispose() {
+      defaultTerrainMat.dispose();
+      debugTerrainMat?.dispose();
       group.traverse((obj) => {
         if (obj.geometry) obj.geometry.dispose();
         if (obj.material) {

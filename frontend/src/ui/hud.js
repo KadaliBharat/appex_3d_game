@@ -246,6 +246,7 @@ export class GameHUD {
 
         <div id="wrong-way-banner" class="wrong-way-banner hidden">WRONG WAY — TURN AROUND</div>
         <div id="lap-toast" class="lap-toast hidden"></div>
+        <div id="track-debug-panel" class="hidden" style="position:fixed;left:16px;top:74px;z-index:40;padding:8px 10px;border-radius:8px;background:rgba(10,14,22,0.84);border:1px solid rgba(56,217,98,0.45);color:#d1fae5;font:600 11px/1.45 monospace;pointer-events:none"></div>
 
         <!-- Section 6 BOTTOM-RIGHT: Nitro Boost, Traction Control & Surface/Driving Warnings -->
         <div class="hud-bottom-right">
@@ -588,7 +589,7 @@ export class GameHUD {
     this.showScreen('results');
   }
 
-  updateRaceTelemetry(snapshot, circuit, dt, { inTunnel = false } = {}) {
+  updateRaceTelemetry(snapshot, circuit, dt, { inTunnel = false, trackDebug = null } = {}) {
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) {
@@ -648,6 +649,19 @@ export class GameHUD {
     }
 
     document.getElementById('wrong-way-banner')?.classList.toggle('hidden', !snapshot.playerWrongWay);
+
+    const dbgEl = document.getElementById('track-debug-panel');
+    if (dbgEl) {
+      if (trackDebug) {
+        dbgEl.classList.remove('hidden');
+        dbgEl.textContent =
+          `XZ ${trackDebug.x.toFixed(1)},${trackDebug.z.toFixed(1)} | idx ${trackDebug.idx}` +
+          ` | lat ${trackDebug.lat.toFixed(2)}m | ${trackDebug.surface}` +
+          ` | rY ${trackDebug.roadY.toFixed(2)} tY ${trackDebug.terrainY.toFixed(2)}`;
+      } else {
+        dbgEl.classList.add('hidden');
+      }
+    }
 
     const lbEl = document.getElementById('leaderboard-card');
     if (lbEl) {

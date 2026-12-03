@@ -8,7 +8,7 @@ import {
 } from './chaseCameraSolver.js';
 
 export const CAMERA_MODES = Object.freeze([
-  { id: 'chase', label: 'CHASE CAM', baseFov: 53.5 },
+  { id: 'chase', label: 'CHASE CAM', baseFov: 54.0 },
   { id: 'hood', label: 'HOOD CAM', baseFov: 62 },
   { id: 'cockpit', label: 'COCKPIT CAM', baseFov: 60 },
 ]);
@@ -32,11 +32,11 @@ export class CameraRig {
     this.lookVel = { x: 0, y: 0, z: 0 };
 
     this.followDir = { x: 0, y: 0, z: 1 };
-    this.distSpring = { value: 4.62, velocity: 0 };
-    this.heightSpring = { value: 1.78, velocity: 0 };
+    this.distSpring = { value: 5.55, velocity: 0 };
+    this.heightSpring = { value: 1.84, velocity: 0 };
     this.apexSpring = { value: 0, velocity: 0 };
     this.rollSpring = { value: 0, velocity: 0 };
-    this.fovSpring = { value: 53.5, velocity: 0 };
+    this.fovSpring = { value: 54.0, velocity: 0 };
     this.elapsed = 0;
 
     // Reusable scratch vectors (zero per-frame allocations)
@@ -78,9 +78,9 @@ export class CameraRig {
     this.followDir.y = 0;
     this.followDir.z = this._fwd.z;
 
-    this.distSpring.value = 4.62;
+    this.distSpring.value = 5.55;
     this.distSpring.velocity = 0;
-    this.heightSpring.value = 1.78;
+    this.heightSpring.value = 1.84;
     this.heightSpring.velocity = 0;
     this.apexSpring.value = 0;
     this.apexSpring.velocity = 0;
@@ -95,9 +95,9 @@ export class CameraRig {
 
     if (this.modeIndex === 0) {
       this.currentPos.set(
-        car.position.x - this.followDir.x * 4.62,
-        car.position.y + 1.78,
-        car.position.z - this.followDir.z * 4.62
+        car.position.x - this.followDir.x * 5.55,
+        car.position.y + 1.84,
+        car.position.z - this.followDir.z * 5.55
       );
       if (getGroundHeightAt) {
         this.currentPos.y = Math.max(this.currentPos.y, getGroundHeightAt(this.currentPos.x, this.currentPos.z) + 0.72);

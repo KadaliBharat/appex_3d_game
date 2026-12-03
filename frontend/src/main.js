@@ -30,6 +30,7 @@ async function bootstrap() {
     uiRoot.style.display = 'none';
   }
   const initialLighting = params.get('sunset') === '1' ? 'sunset' : 'daylight';
+  const debugTrack = params.get('debugTrack') === '1';
   const audio = new RaceAudioEngine();
   let engine = null;
   let hud = null;
@@ -121,6 +122,7 @@ async function bootstrap() {
   hud.setLoadingProgress(0.38, 'Building Grand Prix Circuit & Scenery...');
   await nextFrame();
   circuit = createCircuit(engine.scene, pbrTextures, activeTrackId);
+  if (debugTrack) circuit.setTrackDebugMode?.(true);
   flakeNormalMap = createCarPaintFlakeNormalMap(128);
 
   hud.setLoadingProgress(0.55, 'Loading Sports Car GLB Models...');
@@ -179,6 +181,7 @@ async function bootstrap() {
       circuit = null;
     }
     const nextCircuit = createCircuit(engine.scene, pbrTextures, trackId);
+    if (debugTrack) nextCircuit.setTrackDebugMode?.(true);
     const nextPhysics = await createPhysicsWorld(nextCircuit);
     if (token !== trackSwapToken) {
       nextPhysics.destroy();
@@ -594,7 +597,36 @@ async function bootstrap() {
       circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite);
     }
 
-    hud.updateRaceTelemetry(snapshot, circuit, frameDt, { inTunnel });
+    let trackDebug = null;
+    if (debugTrack && playerRacer) {
+      const px = playerRacer.mesh.position.x;
+      const pz = playerRacer.mesh.position.z;
+      const hint = playerRacer.vehicle.nearestSampleIdx ?? -1;
+      const sInfo = circuit.getSurfaceInfoAt(px, pz, hint);
+      const roadY = circuit.getRoadSurfaceHeightAt(px, pz, sInfo.nearest.index);
+      const terrainY = circuit.getTerrainOnlyHeightAt(px, pz, sInfo.nearest.index);
+      trackDebug = {
+        x: px,
+        z: pz,
+        idx: sInfo.nearest.index,
+        lat: sInfo.signedLat,
+        surface: sInfo.surface,
+        roadY,
+        terrainY,
+      };
+      window.__apexDebug = {
+        trackId: activeTrackId,
+        trackDebug,
+        camDist: engine.camera.position.distanceTo(playerRacer.mesh.position),
+        speedMs: playerRacer.vehicle.actualSpeedMs ?? playerRacer.vehicle.speedMs ?? 0,
+        rpm: playerRacer.vehicle.rpm,
+        gear: playerRacer.vehicle.gear,
+        audioState: audio.ctx?.state || 'none',
+        inTunnel,
+      };
+    }
+
+    hud.updateRaceTelemetry(snapshot, circuit, frameDt, { inTunnel, trackDebug });
 
     engine.updateSky(elapsed);
     engine.renderer.render(engine.scene, engine.camera);

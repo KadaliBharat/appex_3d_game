@@ -3,6 +3,7 @@ import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
 
 import { SPORTS_CARS } from '../src/vehicles/carSpecs.js';
 import { RaceAudioEngine } from '../src/audio/audioEngine.js';
@@ -16,7 +17,7 @@ import {
   computeChaseKinematics,
   resolveCameraObstruction,
 } from '../src/cameras/chaseCameraSolver.js';
-import { buildCircuitCoreData } from '../src/tracks/circuit.js';
+import { TRACK_PRESETS, buildCircuitCoreData } from '../src/tracks/circuit.js';
 import { createPhysicsWorld } from '../src/physics/physicsWorld.js';
 
 const FRONTEND_DIR = path.resolve(import.meta.dirname, '..');
@@ -83,6 +84,17 @@ test('Audio Bank: all 6 GT3 vehicles have unique profiles and all 89 OGG stems e
   // Verify Node instantiation stays safe without window/AudioContext and no sawtooth/triangle engine oscillators remain
   const audioSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'src', 'audio', 'audioEngine.js'), 'utf8');
   assert.equal(/sawtooth|triangle/.test(audioSrc), false, 'Engine audio must not use sawtooth/triangle oscillators');
+
+  for (const car of SPORTS_CARS) {
+    const entry = manifest.engines?.[car.id];
+    assert.ok(entry, `Manifest must include engines entry for ${car.id}`);
+    for (const cat of ['idle', 'low', 'mid', 'high', 'redline', 'accel_load', 'decel', 'overrun']) {
+      const meta = entry[cat];
+      assert.ok(meta && meta.loopEnd > meta.loopStart + 0.3, `Manifest ${car.id}/${cat} must define padded loop bounds`);
+      assert.ok(meta.loopStart >= 0.08 && meta.loopEnd <= meta.dur - 0.08, `Manifest ${car.id}/${cat} loop margins must skip Vorbis padding`);
+    }
+  }
+
   const engineInstance = new RaceAudioEngine();
   assert.equal(engineInstance.getStatus().ready, false);
   engineInstance.setVolumes({ master: 0.7, engine: 0.85, sfx: 0.65 });
@@ -111,7 +123,19 @@ test('Audio Solver: multi-layer RPM crossfade, throttle load, decel, road surfac
     longAccel: 11,
   });
   assert.ok(fullAccel.gains.redline > 0.65, `Redline layer must lead near redline, got ${fullAccel.gains.redline}`);
-  assert.ok(fullAccel.gains.accel_load > 0.4, 'Full throttle load layer must activate');
+  assert.ok(
+    fullAccel.gains.accel_load > 0.10 && fullAccel.gains.accel_load <= 0.46,
+    `Full throttle load tapers cleanly near redline without clipping (${fullAccel.gains.accel_load})`
+  );
+  const midAccel = computeEngineLayerState({
+    rpm: 5600,
+    idleRpm: 950,
+    maxRpm: 8400,
+    throttle: 1.0,
+    speedMs: 52,
+    longAccel: 7,
+  });
+  assert.ok(midAccel.gains.accel_load > 0.35 && midAccel.gains.accel_load <= 0.46, 'Midrange full throttle load must engage prominently');
   assert.equal(fullAccel.gains.decel, 0);
   for (const [k, r] of Object.entries(fullAccel.rates)) {
     assert.ok(r >= 0.68 && r <= 1.34, `Layer ${k} pitch rate ${r} must remain natural`);
@@ -125,7 +149,10 @@ test('Audio Solver: multi-layer RPM crossfade, throttle load, decel, road surfac
     speedMs: 42,
     braking: true,
   });
-  assert.ok(coasting.gains.decel > 0.45, 'Decel overrun layer must engage when coasting/braking at speed');
+  assert.ok(
+    coasting.gains.decel > 0.35 && coasting.gains.decel <= 0.58,
+    `Decel overrun layer must engage cleanly when coasting/braking at speed (${coasting.gains.decel})`
+  );
 
   const kerbRoad = computeSurfaceAndRoadState({
     speedMs: 45,
@@ -165,10 +192,10 @@ test('Camera Rig: spring-damped dynamic chase framing, accel/brake shift, corner
   const boostKin = computeChaseKinematics({ speedMs: 68, longAccel: 10, boosting: true, steerAngle: 0 });
   const brakeKin = computeChaseKinematics({ speedMs: 36, longAccel: -16, braking: true, steerAngle: 0 });
 
-  assert.ok(boostKin.targetDist > restKin.targetDist + 0.1, 'Accel + boost should give subtle weight-shift pull without flying far');
-  assert.ok(boostKin.targetDist <= 4.92, `High-speed chase cam must stay close behind car (${boostKin.targetDist})`);
+  assert.ok(boostKin.targetDist > restKin.targetDist + 0.15, 'Accel + boost should smoothly extend chase distance');
+  assert.ok(boostKin.targetDist >= 5.32 && boostKin.targetDist <= 6.10, `Chase distance must stay in 5.32-6.10m range (${boostKin.targetDist})`);
   assert.ok(boostKin.targetFov > restKin.targetFov + 3.0, 'High speed + boost should give controlled FOV speed cue');
-  assert.ok(boostKin.targetFov <= 59.5, 'Chase FOV must stay tight so car fills frame');
+  assert.ok(boostKin.targetFov <= 60.5, 'Chase FOV must stay tight so car fills frame');
   assert.ok(brakeKin.targetDist < restKin.targetDist, 'Heavy braking should tuck chase distance closer');
   assert.ok(brakeKin.targetFov < boostKin.targetFov, 'Braking FOV should be narrower than max boost FOV');
 
@@ -213,12 +240,12 @@ test('Camera Rig: spring-damped dynamic chase framing, accel/brake shift, corner
         raycastEnvironment: physics.raycastEnvironment,
       });
     }
-    assert.ok(cam.fov > fovBefore + 1.0 && cam.fov <= 59.5, `Speed-sensitive chase FOV must rise mildly without shrinking car (${fovBefore} -> ${cam.fov})`);
+    assert.ok(cam.fov > fovBefore + 1.0 && cam.fov <= 60.5, `Speed-sensitive chase FOV must rise mildly without shrinking car (${fovBefore} -> ${cam.fov})`);
     const sprintCamDist = Math.hypot(
       cam.position.x - carMesh.position.x,
       cam.position.z - carMesh.position.z
     );
-    assert.ok(sprintCamDist <= 5.05, `Chase camera must remain tightly locked behind car under boost (dist=${sprintCamDist})`);
+    assert.ok(sprintCamDist >= 5.2 && sprintCamDist <= 6.2, `Chase camera must hold ~5.4-6.1m distance under boost (dist=${sprintCamDist})`);
 
     // Now test barrier wall obstruction resolution near straight pit/outer wall
     const clampedOut = { x: 0, y: 0, z: 0 };
@@ -240,5 +267,112 @@ test('Camera Rig: spring-damped dynamic chase framing, accel/brake shift, corner
     assert.equal(rig.setMode(0).id, 'chase');
   } finally {
     physics.destroy();
+  }
+});
+
+test('Track Cutouts & Colliders: zero terrain or shoulder overlap over asphalt and pit lane across all 4 circuits', async () => {
+  function evalTriYAtXZ(p0, p1, p2, x, z) {
+    const det = (p1.z - p2.z) * (p0.x - p2.x) + (p2.x - p1.x) * (p0.z - p2.z);
+    if (Math.abs(det) < 1e-9) return null;
+    const l1 = ((p1.z - p2.z) * (x - p2.x) + (p2.x - p1.x) * (z - p2.z)) / det;
+    const l2 = ((p2.z - p0.z) * (x - p2.x) + (p0.x - p2.x) * (z - p2.z)) / det;
+    const l3 = 1 - l1 - l2;
+    if (l1 < -1e-4 || l2 < -1e-4 || l3 < -1e-4) return null;
+    return l1 * p0.y + l2 * p1.y + l3 * p2.y;
+  }
+
+  function buildTriGrid(geo, cellSize = 14) {
+    const pos = geo.attributes.position;
+    const idx = geo.index;
+    const map = new Map();
+    for (let i = 0; i < idx.count; i += 3) {
+      const a = idx.getX(i);
+      const b = idx.getX(i + 1);
+      const c = idx.getX(i + 2);
+      const tri = {
+        p0: { x: pos.getX(a), y: pos.getY(a), z: pos.getZ(a) },
+        p1: { x: pos.getX(b), y: pos.getY(b), z: pos.getZ(b) },
+        p2: { x: pos.getX(c), y: pos.getY(c), z: pos.getZ(c) },
+      };
+      const minX = Math.floor(Math.min(tri.p0.x, tri.p1.x, tri.p2.x) / cellSize);
+      const maxX = Math.floor(Math.max(tri.p0.x, tri.p1.x, tri.p2.x) / cellSize);
+      const minZ = Math.floor(Math.min(tri.p0.z, tri.p1.z, tri.p2.z) / cellSize);
+      const maxZ = Math.floor(Math.max(tri.p0.z, tri.p1.z, tri.p2.z) / cellSize);
+      for (let gx = minX; gx <= maxX; gx += 1) {
+        for (let gz = minZ; gz <= maxZ; gz += 1) {
+          const key = `${gx},${gz}`;
+          let arr = map.get(key);
+          if (!arr) {
+            arr = [];
+            map.set(key, arr);
+          }
+          arr.push(tri);
+        }
+      }
+    }
+    return (x, z) => {
+      const tris = map.get(`${Math.floor(x / cellSize)},${Math.floor(z / cellSize)}`);
+      if (!tris) return -Infinity;
+      let maxY = -Infinity;
+      for (const t of tris) {
+        const y = evalTriYAtXZ(t.p0, t.p1, t.p2, x, z);
+        if (y !== null && y > maxY) maxY = y;
+      }
+      return maxY;
+    };
+  }
+
+  for (const preset of TRACK_PRESETS) {
+    const core = buildCircuitCoreData(preset.id);
+    const maxTerrainY = buildTriGrid(core.terrainGeo, 14);
+    const maxShoulderY = buildTriGrid(core.shoulderGeo, 12);
+
+    let terrainHits = 0;
+    let shoulderHits = 0;
+    let pitHits = 0;
+    for (const s of core.samples) {
+      for (const latFrac of [-0.92, -0.5, 0, 0.5, 0.92]) {
+        const lat = latFrac * core.roadHalfWidth;
+        const rx = s.point.x + s.bankedRight.x * lat;
+        const rz = s.point.z + s.bankedRight.z * lat;
+        const normLat = Math.abs(lat) / core.roadHalfWidth;
+        const crownDrop = (1 - Math.min(1, Math.abs(s.bankAngle) / 0.04)) * -0.008 * normLat * normLat;
+        const roadY = s.point.y + s.bankedRight.y * lat + 0.04 + crownDrop;
+        if (maxTerrainY(rx, rz) >= roadY - 0.02) terrainHits += 1;
+        if (maxShoulderY(rx, rz) >= roadY - 0.005) shoulderHits += 1;
+      }
+    }
+    for (const ps of core.pitSamples) {
+      for (const lat of [-2.8, 0, 2.8]) {
+        const px = ps.point.x + ps.right.x * lat;
+        const pz = ps.point.z + ps.right.z * lat;
+        const py = ps.point.y + 0.011;
+        if (maxTerrainY(px, pz) >= py - 0.01) pitHits += 1;
+      }
+    }
+
+    assert.equal(terrainHits, 0, `${preset.id} terrain must never protrude above asphalt (${terrainHits})`);
+    assert.equal(shoulderHits, 0, `${preset.id} shoulders must never protrude above asphalt (${shoulderHits})`);
+    assert.equal(pitHits, 0, `${preset.id} terrain must never protrude above pit lane (${pitHits})`);
+  }
+
+  const gpCore = buildCircuitCoreData('gp-circuit');
+  const gpPhysics = await createPhysicsWorld(gpCore);
+  try {
+    gpPhysics.stepFixed(1 / 60);
+    for (let i = 0; i < gpCore.samples.length; i += 8) {
+      const s = gpCore.samples[i];
+      const expectedY = gpCore.getRoadSurfaceHeightAt(s.point.x, s.point.z, i);
+      const origin = { x: s.point.x, y: expectedY + 1.8, z: s.point.z };
+      const hit = gpPhysics.world.castRay(new RAPIER.Ray(origin, { x: 0, y: -1, z: 0 }), 5, true, undefined, 0x000f0001);
+      assert.ok(hit, `Rapier road collider missing near sample ${i}`);
+      const hitY = origin.y - hit.timeOfImpact;
+      assert.ok(
+        Math.abs(hitY - expectedY) <= 0.08,
+        `Rapier road collider Y (${hitY.toFixed(3)}) must match road surface Y (${expectedY.toFixed(3)}) at sample ${i}`
+      );
+    }
+  } finally {
+    gpPhysics.destroy();
   }
 });

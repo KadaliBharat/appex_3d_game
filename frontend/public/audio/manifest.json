@@ -3,402 +3,498 @@
     "bmw-m4-gt3": {
       "idle": {
         "path": "./audio/engines/bmw-m4-gt3/idle.ogg",
-        "bytes": 14823,
-        "dur": 1.35
+        "bytes": 15794,
+        "dur": 1.555,
+        "loopStart": 0.16,
+        "loopEnd": 1.39544
       },
       "low": {
         "path": "./audio/engines/bmw-m4-gt3/low.ogg",
-        "bytes": 14189,
-        "dur": 1.25
+        "bytes": 14406,
+        "dur": 1.491,
+        "loopStart": 0.16,
+        "loopEnd": 1.33086
       },
       "mid": {
         "path": "./audio/engines/bmw-m4-gt3/mid.ogg",
-        "bytes": 13697,
-        "dur": 1.2
+        "bytes": 14728,
+        "dur": 1.447,
+        "loopStart": 0.16,
+        "loopEnd": 1.28717
       },
       "high": {
         "path": "./audio/engines/bmw-m4-gt3/high.ogg",
-        "bytes": 13220,
-        "dur": 1.15
+        "bytes": 14151,
+        "dur": 1.381,
+        "loopStart": 0.16,
+        "loopEnd": 1.2207
       },
       "redline": {
         "path": "./audio/engines/bmw-m4-gt3/redline.ogg",
-        "bytes": 12775,
-        "dur": 1.1
+        "bytes": 14089,
+        "dur": 1.277,
+        "loopStart": 0.16,
+        "loopEnd": 1.11696
       },
       "accel_load": {
         "path": "./audio/engines/bmw-m4-gt3/accel_load.ogg",
-        "bytes": 13342,
-        "dur": 1.18
+        "bytes": 13176,
+        "dur": 1.392,
+        "loopStart": 0.16,
+        "loopEnd": 1.23163
       },
       "decel": {
         "path": "./audio/engines/bmw-m4-gt3/decel.ogg",
-        "bytes": 13806,
-        "dur": 1.22
+        "bytes": 11138,
+        "dur": 1.433,
+        "loopStart": 0.16,
+        "loopEnd": 1.27274
       },
       "overrun": {
         "path": "./audio/engines/bmw-m4-gt3/overrun.ogg",
-        "bytes": 14050,
-        "dur": 1.25
+        "bytes": 13719,
+        "dur": 1.472,
+        "loopStart": 0.16,
+        "loopEnd": 1.31222
       },
       "upshift": {
         "path": "./audio/engines/bmw-m4-gt3/upshift.ogg",
-        "bytes": 5238,
-        "dur": 0.2
+        "bytes": 4874,
+        "dur": 0.22
       },
       "downshift": {
         "path": "./audio/engines/bmw-m4-gt3/downshift.ogg",
-        "bytes": 6302,
+        "bytes": 5881,
         "dur": 0.34
       },
       "backfire": {
         "path": "./audio/engines/bmw-m4-gt3/backfire.ogg",
-        "bytes": 6509,
-        "dur": 0.38
+        "bytes": 5670,
+        "dur": 0.36
       },
       "start": {
         "path": "./audio/engines/bmw-m4-gt3/start.ogg",
-        "bytes": 14803,
-        "dur": 1.33
+        "bytes": 12513,
+        "dur": 1.261
       },
       "stop": {
         "path": "./audio/engines/bmw-m4-gt3/stop.ogg",
-        "bytes": 9234,
+        "bytes": 8231,
         "dur": 0.72
       }
     },
     "ferrari-296-gt3": {
       "idle": {
         "path": "./audio/engines/ferrari-296-gt3/idle.ogg",
-        "bytes": 15146,
-        "dur": 1.35
+        "bytes": 15579,
+        "dur": 1.544,
+        "loopStart": 0.16,
+        "loopEnd": 1.38388
       },
       "low": {
         "path": "./audio/engines/ferrari-296-gt3/low.ogg",
-        "bytes": 13342,
-        "dur": 1.25
+        "bytes": 14350,
+        "dur": 1.493,
+        "loopStart": 0.16,
+        "loopEnd": 1.33331
       },
       "mid": {
         "path": "./audio/engines/ferrari-296-gt3/mid.ogg",
-        "bytes": 13589,
-        "dur": 1.2
+        "bytes": 14320,
+        "dur": 1.372,
+        "loopStart": 0.16,
+        "loopEnd": 1.21243
       },
       "high": {
         "path": "./audio/engines/ferrari-296-gt3/high.ogg",
-        "bytes": 13267,
-        "dur": 1.15
+        "bytes": 14048,
+        "dur": 1.348,
+        "loopStart": 0.16,
+        "loopEnd": 1.18841
       },
       "redline": {
         "path": "./audio/engines/ferrari-296-gt3/redline.ogg",
-        "bytes": 12686,
-        "dur": 1.1
+        "bytes": 13769,
+        "dur": 1.322,
+        "loopStart": 0.16,
+        "loopEnd": 1.16186
       },
       "accel_load": {
         "path": "./audio/engines/ferrari-296-gt3/accel_load.ogg",
-        "bytes": 13340,
-        "dur": 1.18
+        "bytes": 11515,
+        "dur": 1.332,
+        "loopStart": 0.16,
+        "loopEnd": 1.17231
       },
       "decel": {
         "path": "./audio/engines/ferrari-296-gt3/decel.ogg",
-        "bytes": 13794,
-        "dur": 1.22
+        "bytes": 12122,
+        "dur": 1.409,
+        "loopStart": 0.16,
+        "loopEnd": 1.24939
       },
       "overrun": {
         "path": "./audio/engines/ferrari-296-gt3/overrun.ogg",
-        "bytes": 14025,
-        "dur": 1.25
+        "bytes": 13429,
+        "dur": 1.497,
+        "loopStart": 0.16,
+        "loopEnd": 1.33694
       },
       "upshift": {
         "path": "./audio/engines/ferrari-296-gt3/upshift.ogg",
-        "bytes": 5277,
-        "dur": 0.2
+        "bytes": 4886,
+        "dur": 0.22
       },
       "downshift": {
         "path": "./audio/engines/ferrari-296-gt3/downshift.ogg",
-        "bytes": 6365,
+        "bytes": 5845,
         "dur": 0.34
       },
       "backfire": {
         "path": "./audio/engines/ferrari-296-gt3/backfire.ogg",
-        "bytes": 6615,
-        "dur": 0.38
+        "bytes": 5710,
+        "dur": 0.36
       },
       "start": {
         "path": "./audio/engines/ferrari-296-gt3/start.ogg",
-        "bytes": 14825,
-        "dur": 1.33
+        "bytes": 12478,
+        "dur": 1.255
       },
       "stop": {
         "path": "./audio/engines/ferrari-296-gt3/stop.ogg",
-        "bytes": 9277,
+        "bytes": 8201,
         "dur": 0.72
       }
     },
     "lamborghini-huracan-gt3": {
       "idle": {
         "path": "./audio/engines/lamborghini-huracan-gt3/idle.ogg",
-        "bytes": 14997,
-        "dur": 1.35
+        "bytes": 15623,
+        "dur": 1.558,
+        "loopStart": 0.16,
+        "loopEnd": 1.39839
       },
       "low": {
         "path": "./audio/engines/lamborghini-huracan-gt3/low.ogg",
-        "bytes": 13542,
-        "dur": 1.25
+        "bytes": 14165,
+        "dur": 1.465,
+        "loopStart": 0.16,
+        "loopEnd": 1.30488
       },
       "mid": {
         "path": "./audio/engines/lamborghini-huracan-gt3/mid.ogg",
-        "bytes": 13544,
-        "dur": 1.2
+        "bytes": 14902,
+        "dur": 1.425,
+        "loopStart": 0.16,
+        "loopEnd": 1.26472
       },
       "high": {
         "path": "./audio/engines/lamborghini-huracan-gt3/high.ogg",
-        "bytes": 13244,
-        "dur": 1.15
+        "bytes": 13858,
+        "dur": 1.347,
+        "loopStart": 0.16,
+        "loopEnd": 1.18664
       },
       "redline": {
         "path": "./audio/engines/lamborghini-huracan-gt3/redline.ogg",
-        "bytes": 12714,
-        "dur": 1.1
+        "bytes": 13547,
+        "dur": 1.303,
+        "loopStart": 0.16,
+        "loopEnd": 1.1429
       },
       "accel_load": {
         "path": "./audio/engines/lamborghini-huracan-gt3/accel_load.ogg",
-        "bytes": 13445,
-        "dur": 1.18
+        "bytes": 13299,
+        "dur": 1.381,
+        "loopStart": 0.16,
+        "loopEnd": 1.2207
       },
       "decel": {
         "path": "./audio/engines/lamborghini-huracan-gt3/decel.ogg",
-        "bytes": 13708,
-        "dur": 1.22
+        "bytes": 12592,
+        "dur": 1.38,
+        "loopStart": 0.16,
+        "loopEnd": 1.2195
       },
       "overrun": {
         "path": "./audio/engines/lamborghini-huracan-gt3/overrun.ogg",
-        "bytes": 13557,
-        "dur": 1.25
+        "bytes": 11637,
+        "dur": 1.468,
+        "loopStart": 0.16,
+        "loopEnd": 1.30841
       },
       "upshift": {
         "path": "./audio/engines/lamborghini-huracan-gt3/upshift.ogg",
-        "bytes": 5239,
-        "dur": 0.2
+        "bytes": 4920,
+        "dur": 0.22
       },
       "downshift": {
         "path": "./audio/engines/lamborghini-huracan-gt3/downshift.ogg",
-        "bytes": 6303,
+        "bytes": 5825,
         "dur": 0.34
       },
       "backfire": {
         "path": "./audio/engines/lamborghini-huracan-gt3/backfire.ogg",
-        "bytes": 6403,
-        "dur": 0.38
+        "bytes": 5715,
+        "dur": 0.36
       },
       "start": {
         "path": "./audio/engines/lamborghini-huracan-gt3/start.ogg",
-        "bytes": 15244,
-        "dur": 1.33
+        "bytes": 13077,
+        "dur": 1.264
       },
       "stop": {
         "path": "./audio/engines/lamborghini-huracan-gt3/stop.ogg",
-        "bytes": 9337,
+        "bytes": 8136,
         "dur": 0.72
       }
     },
     "mercedes-amg-gt3": {
       "idle": {
         "path": "./audio/engines/mercedes-amg-gt3/idle.ogg",
-        "bytes": 14758,
-        "dur": 1.35
+        "bytes": 13405,
+        "dur": 1.575,
+        "loopStart": 0.16,
+        "loopEnd": 1.41476
       },
       "low": {
         "path": "./audio/engines/mercedes-amg-gt3/low.ogg",
-        "bytes": 14145,
-        "dur": 1.25
+        "bytes": 13162,
+        "dur": 1.453,
+        "loopStart": 0.16,
+        "loopEnd": 1.29254
       },
       "mid": {
         "path": "./audio/engines/mercedes-amg-gt3/mid.ogg",
-        "bytes": 13590,
-        "dur": 1.2
+        "bytes": 13239,
+        "dur": 1.413,
+        "loopStart": 0.16,
+        "loopEnd": 1.25283
       },
       "high": {
         "path": "./audio/engines/mercedes-amg-gt3/high.ogg",
-        "bytes": 13107,
-        "dur": 1.15
+        "bytes": 11727,
+        "dur": 1.354,
+        "loopStart": 0.16,
+        "loopEnd": 1.19408
       },
       "redline": {
         "path": "./audio/engines/mercedes-amg-gt3/redline.ogg",
-        "bytes": 12765,
-        "dur": 1.1
+        "bytes": 13198,
+        "dur": 1.288,
+        "loopStart": 0.16,
+        "loopEnd": 1.12839
       },
       "accel_load": {
         "path": "./audio/engines/mercedes-amg-gt3/accel_load.ogg",
-        "bytes": 13449,
-        "dur": 1.18
+        "bytes": 13889,
+        "dur": 1.385,
+        "loopStart": 0.16,
+        "loopEnd": 1.22519
       },
       "decel": {
         "path": "./audio/engines/mercedes-amg-gt3/decel.ogg",
-        "bytes": 13584,
-        "dur": 1.22
+        "bytes": 11137,
+        "dur": 1.397,
+        "loopStart": 0.16,
+        "loopEnd": 1.23664
       },
       "overrun": {
         "path": "./audio/engines/mercedes-amg-gt3/overrun.ogg",
-        "bytes": 13408,
-        "dur": 1.25
+        "bytes": 12504,
+        "dur": 1.467,
+        "loopStart": 0.16,
+        "loopEnd": 1.30737
       },
       "upshift": {
         "path": "./audio/engines/mercedes-amg-gt3/upshift.ogg",
-        "bytes": 5248,
-        "dur": 0.2
+        "bytes": 4721,
+        "dur": 0.22
       },
       "downshift": {
         "path": "./audio/engines/mercedes-amg-gt3/downshift.ogg",
-        "bytes": 6323,
+        "bytes": 5189,
         "dur": 0.34
       },
       "backfire": {
         "path": "./audio/engines/mercedes-amg-gt3/backfire.ogg",
-        "bytes": 6475,
-        "dur": 0.38
+        "bytes": 5721,
+        "dur": 0.36
       },
       "start": {
         "path": "./audio/engines/mercedes-amg-gt3/start.ogg",
-        "bytes": 14926,
-        "dur": 1.33
+        "bytes": 11407,
+        "dur": 1.254
       },
       "stop": {
         "path": "./audio/engines/mercedes-amg-gt3/stop.ogg",
-        "bytes": 9242,
+        "bytes": 7120,
         "dur": 0.72
       }
     },
     "bentley-continental-gt3": {
       "idle": {
         "path": "./audio/engines/bentley-continental-gt3/idle.ogg",
-        "bytes": 14772,
-        "dur": 1.35
+        "bytes": 13803,
+        "dur": 1.59,
+        "loopStart": 0.16,
+        "loopEnd": 1.43045
       },
       "low": {
         "path": "./audio/engines/bentley-continental-gt3/low.ogg",
-        "bytes": 13350,
-        "dur": 1.25
+        "bytes": 13768,
+        "dur": 1.438,
+        "loopStart": 0.16,
+        "loopEnd": 1.27839
       },
       "mid": {
         "path": "./audio/engines/bentley-continental-gt3/mid.ogg",
-        "bytes": 13611,
-        "dur": 1.2
+        "bytes": 13447,
+        "dur": 1.419,
+        "loopStart": 0.16,
+        "loopEnd": 1.25873
       },
       "high": {
         "path": "./audio/engines/bentley-continental-gt3/high.ogg",
-        "bytes": 13077,
-        "dur": 1.15
+        "bytes": 12897,
+        "dur": 1.379,
+        "loopStart": 0.16,
+        "loopEnd": 1.2193
       },
       "redline": {
         "path": "./audio/engines/bentley-continental-gt3/redline.ogg",
-        "bytes": 12671,
-        "dur": 1.1
+        "bytes": 14076,
+        "dur": 1.322,
+        "loopStart": 0.16,
+        "loopEnd": 1.16177
       },
       "accel_load": {
         "path": "./audio/engines/bentley-continental-gt3/accel_load.ogg",
-        "bytes": 13530,
-        "dur": 1.18
+        "bytes": 14288,
+        "dur": 1.349,
+        "loopStart": 0.16,
+        "loopEnd": 1.18882
       },
       "decel": {
         "path": "./audio/engines/bentley-continental-gt3/decel.ogg",
-        "bytes": 15538,
-        "dur": 1.22
+        "bytes": 12889,
+        "dur": 1.418,
+        "loopStart": 0.16,
+        "loopEnd": 1.25846
       },
       "overrun": {
         "path": "./audio/engines/bentley-continental-gt3/overrun.ogg",
-        "bytes": 13400,
-        "dur": 1.25
+        "bytes": 12706,
+        "dur": 1.478,
+        "loopStart": 0.16,
+        "loopEnd": 1.31753
       },
       "upshift": {
         "path": "./audio/engines/bentley-continental-gt3/upshift.ogg",
-        "bytes": 5276,
-        "dur": 0.2
+        "bytes": 4733,
+        "dur": 0.22
       },
       "downshift": {
         "path": "./audio/engines/bentley-continental-gt3/downshift.ogg",
-        "bytes": 6300,
+        "bytes": 5322,
         "dur": 0.34
       },
       "backfire": {
         "path": "./audio/engines/bentley-continental-gt3/backfire.ogg",
-        "bytes": 6523,
-        "dur": 0.38
+        "bytes": 5641,
+        "dur": 0.36
       },
       "start": {
         "path": "./audio/engines/bentley-continental-gt3/start.ogg",
-        "bytes": 15341,
-        "dur": 1.33
+        "bytes": 11995,
+        "dur": 1.255
       },
       "stop": {
         "path": "./audio/engines/bentley-continental-gt3/stop.ogg",
-        "bytes": 9275,
+        "bytes": 7232,
         "dur": 0.72
       }
     },
     "ford-mustang-gt3": {
       "idle": {
         "path": "./audio/engines/ford-mustang-gt3/idle.ogg",
-        "bytes": 14416,
-        "dur": 1.35
+        "bytes": 12983,
+        "dur": 1.529,
+        "loopStart": 0.16,
+        "loopEnd": 1.36859
       },
       "low": {
         "path": "./audio/engines/ford-mustang-gt3/low.ogg",
-        "bytes": 14670,
-        "dur": 1.25
+        "bytes": 14040,
+        "dur": 1.445,
+        "loopStart": 0.16,
+        "loopEnd": 1.28537
       },
       "mid": {
         "path": "./audio/engines/ford-mustang-gt3/mid.ogg",
-        "bytes": 13585,
-        "dur": 1.2
+        "bytes": 14707,
+        "dur": 1.372,
+        "loopStart": 0.16,
+        "loopEnd": 1.21211
       },
       "high": {
         "path": "./audio/engines/ford-mustang-gt3/high.ogg",
-        "bytes": 13268,
-        "dur": 1.15
+        "bytes": 15131,
+        "dur": 1.395,
+        "loopStart": 0.16,
+        "loopEnd": 1.2349
       },
       "redline": {
         "path": "./audio/engines/ford-mustang-gt3/redline.ogg",
-        "bytes": 12763,
-        "dur": 1.1
+        "bytes": 14314,
+        "dur": 1.276,
+        "loopStart": 0.16,
+        "loopEnd": 1.11587
       },
       "accel_load": {
         "path": "./audio/engines/ford-mustang-gt3/accel_load.ogg",
-        "bytes": 13625,
-        "dur": 1.18
+        "bytes": 14324,
+        "dur": 1.325,
+        "loopStart": 0.16,
+        "loopEnd": 1.1646
       },
       "decel": {
         "path": "./audio/engines/ford-mustang-gt3/decel.ogg",
-        "bytes": 14138,
-        "dur": 1.22
+        "bytes": 14424,
+        "dur": 1.383,
+        "loopStart": 0.16,
+        "loopEnd": 1.22304
       },
       "overrun": {
         "path": "./audio/engines/ford-mustang-gt3/overrun.ogg",
-        "bytes": 15048,
-        "dur": 1.25
+        "bytes": 14572,
+        "dur": 1.452,
+        "loopStart": 0.16,
+        "loopEnd": 1.29181
       },
       "upshift": {
         "path": "./audio/engines/ford-mustang-gt3/upshift.ogg",
-        "bytes": 5248,
-        "dur": 0.2
+        "bytes": 5136,
+        "dur": 0.22
       },
       "downshift": {
         "path": "./audio/engines/ford-mustang-gt3/downshift.ogg",
-        "bytes": 6280,
+        "bytes": 5995,
         "dur": 0.34
       },
       "backfire": {
         "path": "./audio/engines/ford-mustang-gt3/backfire.ogg",
-        "bytes": 6631,
-        "dur": 0.38
+        "bytes": 5859,
+        "dur": 0.36
       },
       "start": {
         "path": "./audio/engines/ford-mustang-gt3/start.ogg",
-        "bytes": 14846,
-        "dur": 1.33
+        "bytes": 11401,
+        "dur": 1.255
       },
       "stop": {
         "path": "./audio/engines/ford-mustang-gt3/stop.ogg",
-        "bytes": 8691,
+        "bytes": 7236,
         "dur": 0.72
       }
     }
@@ -406,58 +502,74 @@
   "sfx": {
     "tyre_screech": {
       "path": "./audio/sfx/tyre_screech.ogg",
-      "bytes": 19601,
-      "dur": 1.8
+      "bytes": 18657,
+      "dur": 1.948,
+      "loopStart": 0.16,
+      "loopEnd": 1.78846
     },
     "tyre_rolling": {
       "path": "./audio/sfx/tyre_rolling.ogg",
-      "bytes": 19848,
-      "dur": 1.35
+      "bytes": 13797,
+      "dur": 1.626,
+      "loopStart": 0.16,
+      "loopEnd": 1.46628
     },
     "kerb_rumble": {
       "path": "./audio/sfx/kerb_rumble.ogg",
-      "bytes": 13482,
-      "dur": 1.0
+      "bytes": 17541,
+      "dur": 1.386,
+      "loopStart": 0.16,
+      "loopEnd": 1.22601
     },
     "gravel_loop": {
       "path": "./audio/sfx/gravel_loop.ogg",
-      "bytes": 16155,
-      "dur": 1.45
+      "bytes": 16531,
+      "dur": 1.671,
+      "loopStart": 0.16,
+      "loopEnd": 1.51084
     },
     "brake_rasp": {
       "path": "./audio/sfx/brake_rasp.ogg",
-      "bytes": 13125,
-      "dur": 1.3
-    },
-    "collision_light": {
-      "path": "./audio/sfx/collision_light.ogg",
-      "bytes": 6549,
-      "dur": 0.35
-    },
-    "collision_heavy": {
-      "path": "./audio/sfx/collision_heavy.ogg",
-      "bytes": 7815,
-      "dur": 0.51
+      "bytes": 14909,
+      "dur": 1.568,
+      "loopStart": 0.16,
+      "loopEnd": 1.4076
     },
     "nitro_whoosh": {
       "path": "./audio/sfx/nitro_whoosh.ogg",
-      "bytes": 12307,
-      "dur": 1.15
+      "bytes": 11294,
+      "dur": 1.495,
+      "loopStart": 0.16,
+      "loopEnd": 1.33522
     },
     "crowd_ambience": {
       "path": "./audio/sfx/crowd_ambience.ogg",
-      "bytes": 20239,
-      "dur": 2.2
+      "bytes": 15291,
+      "dur": 2.43,
+      "loopStart": 0.16,
+      "loopEnd": 2.2702
     },
     "tunnel_ambience": {
       "path": "./audio/sfx/tunnel_ambience.ogg",
-      "bytes": 9849,
-      "dur": 2.1
+      "bytes": 9842,
+      "dur": 2.218,
+      "loopStart": 0.16,
+      "loopEnd": 2.05841
+    },
+    "collision_light": {
+      "path": "./audio/sfx/collision_light.ogg",
+      "bytes": 6265,
+      "dur": 0.348
+    },
+    "collision_heavy": {
+      "path": "./audio/sfx/collision_heavy.ogg",
+      "bytes": 7545,
+      "dur": 0.511
     },
     "tunnel_ir": {
       "path": "./audio/sfx/tunnel_ir.ogg",
-      "bytes": 15144,
-      "dur": 0.88
+      "bytes": 12703,
+      "dur": 0.65
     }
   }
 }
