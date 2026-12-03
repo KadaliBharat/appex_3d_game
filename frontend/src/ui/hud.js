@@ -179,20 +179,6 @@ export class GameHUD {
       </section>
 
       <div id="hud-layer" class="hud-layer hidden">
-        <!-- Section 5 & 6 TOP-LEFT: Circular Analog Speedometer Gauge (0–320 KM/H), Digital Center & Gear/RPM -->
-        <div class="hud-top-left">
-          <div class="analog-speedo-card">
-            <canvas id="speedo-canvas" width="224" height="224"></canvas>
-            <div class="speedo-rpm-footer">
-              <div class="rpm-row-head">
-                <span>ENGINE RPM</span>
-                <strong id="hud-rpm-val">1.0k</strong>
-              </div>
-              <div class="rpm-track"><div id="hud-rpm-fill" class="rpm-fill"></div></div>
-            </div>
-          </div>
-        </div>
-
         <!-- Section 6 TOP-CENTER: Race Timer, Sector Progress Bar, Countdown & Wrong-Way Alert -->
         <div class="hud-top-center">
           <div class="telemetry-card center-timer">
@@ -246,11 +232,11 @@ export class GameHUD {
 
         <div id="wrong-way-banner" class="wrong-way-banner hidden">WRONG WAY — TURN AROUND</div>
         <div id="lap-toast" class="lap-toast hidden"></div>
-        <div id="track-debug-panel" class="hidden" style="position:fixed;left:16px;top:74px;z-index:40;padding:8px 10px;border-radius:8px;background:rgba(10,14,22,0.84);border:1px solid rgba(56,217,98,0.45);color:#d1fae5;font:600 11px/1.45 monospace;pointer-events:none"></div>
+        <div id="track-debug-panel" class="hidden" style="position:fixed;left:24px;top:68px;z-index:40;padding:8px 10px;border-radius:8px;background:rgba(10,14,22,0.84);border:1px solid rgba(56,217,98,0.45);color:#d1fae5;font:600 11px/1.45 monospace;pointer-events:none"></div>
 
-        <!-- Section 6 BOTTOM-RIGHT: Nitro Boost, Traction Control & Surface/Driving Warnings -->
+        <!-- Section 5 & 6 BOTTOM-RIGHT: Crystal Analog Speedometer + Nitro Boost & Status Pills -->
         <div class="hud-bottom-right">
-          <div class="status-card">
+          <div class="status-card crystal-panel">
             <div class="status-card-head">
               <span>NITRO BOOST</span>
               <strong id="hud-nitro-pct">100%</strong>
@@ -262,6 +248,16 @@ export class GameHUD {
               <span id="hud-pill-drift" class="status-pill">DRIFT</span>
               <span id="hud-pill-offroad" class="status-pill">OFF-TRACK</span>
               <span id="hud-pill-tunnel" class="status-pill hidden">TUNNEL</span>
+            </div>
+          </div>
+          <div class="analog-speedo-card crystal-speedo">
+            <canvas id="speedo-canvas" width="240" height="240"></canvas>
+            <div class="speedo-rpm-footer">
+              <div class="rpm-row-head">
+                <span>ENGINE RPM</span>
+                <strong id="hud-rpm-val">1.0k</strong>
+              </div>
+              <div class="rpm-track"><div id="hud-rpm-fill" class="rpm-fill"></div></div>
             </div>
           </div>
         </div>
