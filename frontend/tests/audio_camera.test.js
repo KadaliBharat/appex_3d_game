@@ -200,7 +200,7 @@ test('Camera Rig: spring-damped dynamic chase framing, accel/brake shift, corner
   assert.ok(brakeKin.targetFov < boostKin.targetFov, 'Braking FOV should be narrower than max boost FOV');
 
   // Verify Rapier barrier raycast obstruction pulls camera safely in front of wall and below tunnel ceiling
-  const circuit = buildCircuitCoreData('tunnel-expressway');
+  const circuit = buildCircuitCoreData('gp-circuit');
   const physics = await createPhysicsWorld(circuit);
   try {
     const cam = new THREE.PerspectiveCamera(56, 16 / 9, 0.25, 950);
@@ -270,7 +270,7 @@ test('Camera Rig: spring-damped dynamic chase framing, accel/brake shift, corner
   }
 });
 
-test('Track Cutouts & Colliders: zero terrain or shoulder overlap over asphalt and pit lane across all 4 circuits', async () => {
+test('Track Cutouts & Colliders: zero terrain or shoulder overlap over asphalt and pit lane across GP circuit', async () => {
   function evalTriYAtXZ(p0, p1, p2, x, z) {
     const det = (p1.z - p2.z) * (p0.x - p2.x) + (p2.x - p1.x) * (p0.z - p2.z);
     if (Math.abs(det) < 1e-9) return null;

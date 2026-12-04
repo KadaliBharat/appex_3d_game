@@ -119,32 +119,15 @@ test('transmission gear & RPM scale smoothly across speed bands', () => {
   assert.equal(rev.gear, 'R');
 });
 
-test('all 4 selectable circuits build closed splines, grid slots, and tunnel zones', () => {
-  assert.equal(TRACK_PRESETS.length, 4);
+test('GP Circuit preset builds closed spline, grid slots, and ordered checkpoints cleanly', () => {
+  assert.equal(TRACK_PRESETS.length, 1);
+  assert.equal(TRACK_PRESETS[0].id, 'gp-circuit');
   for (const preset of TRACK_PRESETS) {
     const core = buildCircuitCoreData(preset.id);
     assert.equal(core.trackId, preset.id);
     assert.equal(core.gridSlots.length, 6);
     assert.equal(core.checkpoints.length, 6);
     assert.ok(core.totalLength > 700, `Track ${preset.id} length too short`);
-
-    if (preset.tunnels.length > 0) {
-      assert.equal(core.tunnelSegments.length, preset.tunnels.length);
-      const midIdx = Math.floor(
-        (core.tunnelSegments[0].startIdx + core.tunnelSegments[0].endIdx) / 2
-      );
-      const midPt = core.samples[midIdx].point;
-      assert.equal(
-        core.isPointInTunnel(midPt.x, midPt.z),
-        true,
-        `Track ${preset.id} should detect vehicle inside tunnel midpoint`
-      );
-      assert.equal(
-        core.isPointInTunnel(core.gridSlots[0].x, core.gridSlots[0].z),
-        false,
-        `Track ${preset.id} start grid must remain outside tunnel`
-      );
-    }
   }
 });
 

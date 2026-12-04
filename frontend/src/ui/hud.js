@@ -118,7 +118,7 @@ export class GameHUD {
 
           <div class="showroom-session-dock">
             <div class="session-head-row">
-              <span class="dock-mini-label">SELECT CIRCUIT</span>
+              <span class="dock-mini-label">CIRCUIT</span>
               <div class="session-toggles">
                 <button id="btn-menu-cam" type="button" class="mini-chip-btn">AERIAL VIEW</button>
                 <button id="btn-lighting" type="button" class="mini-chip-btn">DAYLIGHT</button>

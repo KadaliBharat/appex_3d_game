@@ -4,7 +4,7 @@ import { createRenderEngine } from './core/engine.js';
 import { InputController } from './core/input.js';
 import { RaceAudioEngine } from './audio/audioEngine.js';
 import { CameraRig } from './cameras/cameraRig.js';
-import { createCircuit } from './tracks/circuit.js';
+import { createCircuit, getTrackPreset } from './tracks/circuit.js';
 import { createCarPaintFlakeNormalMap, loadCircuitPBRTextures } from './tracks/pbrTextures.js';
 import { createSportsCar, preloadVehicleModels, updateCarVisual } from './vehicles/carBuilder.js';
 import { AI_DRIVER_NAMES, SPORTS_CARS, getCarSpec } from './vehicles/carSpecs.js';
@@ -40,7 +40,7 @@ async function bootstrap() {
   let cameraRig = null;
   let pbrTextures = null;
   let flakeNormalMap = null;
-  let activeTrackId = params.get('track') || 'gp-circuit';
+  let activeTrackId = getTrackPreset(params.get('track')).id;
   let trackSwapToken = 0;
 
   hud = new GameHUD(uiRoot, {
