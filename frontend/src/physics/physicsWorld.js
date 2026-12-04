@@ -13,6 +13,7 @@ const CAMERA_RAY_MASK = 0x00080003; // Camera probe hits ground (bit 0) + walls/
 const _tmpVec = new THREE.Vector3();
 const _tmpQuat = new THREE.Quaternion();
 const _tmpForward = new THREE.Vector3();
+const _tmpRight = new THREE.Vector3();
 
 function yawToQuat(yaw) {
   const half = yaw * 0.5;
@@ -349,11 +350,18 @@ export async function createPhysicsWorld(circuit) {
     const isKerb = surfInfo.surface === 'kerb';
     entry.offTrack = isOffTrack;
 
-    // Speed-sensitive steering limit
+    const rightX = _tmpRight.set(1, 0, 0).applyQuaternion(_tmpQuat);
+    const latSpeed = _tmpVec.x * rightX.x + _tmpVec.z * rightX.z;
+    const signedSlip = Math.atan2(latSpeed, Math.max(2.5, Math.abs(forwardSpeed)));
+    const absSlip = Math.abs(signedSlip);
+    const counterSteering = controls.steer * signedSlip > 0.005 && absSlip > 0.14;
+
+    // Speed-sensitive steering limit with extra counter-steer lock during active drifts
     const speedRatio = Math.min(1, Math.abs(forwardSpeed) / 60);
-    const maxSteer = 0.56 - speedRatio * 0.34;
+    const driftSteerBonus = counterSteering ? Math.min(0.18, absSlip * 0.34) : (controls.handbrake ? 0.08 : 0);
+    const maxSteer = Math.min(0.68, 0.56 - speedRatio * 0.34 + driftSteerBonus);
     const targetSteer = controls.steer * maxSteer;
-    const steerRate = 1 - Math.exp(-9.5 * dt);
+    const steerRate = 1 - Math.exp(-(counterSteering ? 12.0 : 9.5) * dt);
     entry.steerAngle += (targetSteer - entry.steerAngle) * steerRate;
     vc.setWheelSteering(0, entry.steerAngle);
     vc.setWheelSteering(1, entry.steerAngle);
@@ -379,15 +387,25 @@ export async function createPhysicsWorld(circuit) {
     const maxSpd = spec.maxSpeedMs * surfaceSpeedCap * (canBoost ? 1.08 : 1.0);
     const speedCapFactor = Math.max(0, 1 - Math.max(0, forwardSpeed - maxSpd * 0.74) / (maxSpd * 0.3));
 
-    // Traction Control reduces wheelspin torque when steering sharply at power
+    // Traction Control reduces wheelspin torque when steering sharply at power (disabled during manual handbrake drift)
     const lateralSlipDemand = Math.abs(entry.steerAngle) * Math.max(0, forwardSpeed / 30);
-    const tcTorqueCut = tractionControl ? Math.max(0.76, 1 - lateralSlipDemand * 0.28) : 1.0;
+    const tcTorqueCut = tractionControl && !controls.handbrake ? Math.max(0.76, 1 - lateralSlipDemand * 0.28) : 1.0;
 
     let driveForce = 0;
     let brakeImpulse = 0;
 
+    // Progressive drift state ramps smoothly on manual handbrake or sustained TC-OFF full-lock power-oversteer
+    const wantsDrift =
+      (Boolean(controls.handbrake) && forwardSpeed > 5.5) ||
+      (!tractionControl && Math.abs(entry.steerAngle) > 0.18 && controls.throttle > 0.65 && forwardSpeed > 16);
+    const driftRampRate = wantsDrift ? 11.0 : 5.5;
+    entry.driftFactor = (entry.driftFactor || 0) + ((wantsDrift ? 1 : 0) - (entry.driftFactor || 0)) * (1 - Math.exp(-driftRampRate * dt));
+    const driftFactor = entry.driftFactor;
+    const activeThrottleDrift = Boolean(controls.handbrake) && controls.throttle > 0.15 && forwardSpeed > 5.5;
+
     if (controls.throttle > 0.05) {
-      driveForce = spec.engineForce * controls.throttle * boostMult * ratioBoost * tcTorqueCut * speedCapFactor;
+      const driftTorqueBoost = activeThrottleDrift ? 1 + 0.45 * driftFactor : !tractionControl && driftFactor > 0.2 ? 1 + 0.18 * driftFactor : 1.0;
+      driveForce = spec.engineForce * controls.throttle * boostMult * ratioBoost * tcTorqueCut * speedCapFactor * driftTorqueBoost;
       entry.throttleInput = controls.throttle;
     } else if (controls.throttle < -0.05) {
       if (forwardSpeed > 1.6) {
@@ -407,7 +425,11 @@ export async function createPhysicsWorld(circuit) {
     vc.setWheelEngineForce(3, driveForce * 0.65);
 
     const frontBrake = brakeImpulse;
-    const rearBrake = controls.handbrake ? (spec.brakeForce || 90) * 1.45 : brakeImpulse * 0.85;
+    // Brief initiation brake nip under throttle until rear steps out; full rear brake only when off-throttle
+    const handbrakeBrake = activeThrottleDrift
+      ? (absSlip < 0.16 ? (spec.brakeForce || 90) * 0.22 : 0)
+      : (spec.brakeForce || 90) * 1.1;
+    const rearBrake = controls.handbrake ? handbrakeBrake : brakeImpulse * 0.85;
     vc.setWheelBrake(0, frontBrake);
     vc.setWheelBrake(1, frontBrake);
     vc.setWheelBrake(2, rearBrake);
@@ -415,11 +437,15 @@ export async function createPhysicsWorld(circuit) {
 
     const gripSurface = isGravel ? 0.54 : isRunoff ? 0.86 : isOffTrack ? 0.66 : isKerb ? 0.94 : 1.0;
     const baseSide = (spec.sideGrip || 3.1) * 0.44 * gripSurface;
-    const rearGripScale = tractionControl ? 1.06 : 0.86;
-    vc.setWheelSideFrictionStiffness(0, baseSide * 1.05);
-    vc.setWheelSideFrictionStiffness(1, baseSide * 1.05);
-    vc.setWheelSideFrictionStiffness(2, controls.handbrake ? baseSide * 0.32 : baseSide * rearGripScale);
-    vc.setWheelSideFrictionStiffness(3, controls.handbrake ? baseSide * 0.32 : baseSide * rearGripScale);
+    const tcOffSlideCut = tractionControl ? 0 : Math.min(0.18, Math.abs(entry.steerAngle) * Math.max(0, controls.throttle) * 0.36);
+    const rearGripScale = tractionControl ? 1.06 : 0.88 - tcOffSlideCut;
+    const frontStiff = baseSide * (1.02 + 0.08 * driftFactor);
+    const rearDriftStiff = controls.handbrake ? baseSide * 0.48 : baseSide * (rearGripScale - 0.18 * driftFactor);
+    const rearStiff = baseSide * rearGripScale + (rearDriftStiff - baseSide * rearGripScale) * driftFactor;
+    vc.setWheelSideFrictionStiffness(0, frontStiff);
+    vc.setWheelSideFrictionStiffness(1, frontStiff);
+    vc.setWheelSideFrictionStiffness(2, rearStiff);
+    vc.setWheelSideFrictionStiffness(3, rearStiff);
 
     // Weight transfer approximation shifts grip forward during braking & rear during acceleration
     const weightTransfer = Math.max(-0.28, Math.min(0.28, longAccel * 0.018));
@@ -432,9 +458,10 @@ export async function createPhysicsWorld(circuit) {
           ? 1.55
           : tractionControl
             ? 2.3
-            : 1.9;
-    const slipFront = Math.max(1.15, slipBaseFront - weightTransfer);
-    const slipRear = controls.handbrake ? 0.72 : slipBaseRear + weightTransfer;
+            : 1.9 - tcOffSlideCut * 1.4;
+    const slipFront = Math.max(1.15, slipBaseFront - weightTransfer + 0.08 * driftFactor);
+    const targetSlipRear = controls.handbrake ? 1.08 : slipBaseRear - 0.35 * driftFactor + weightTransfer;
+    const slipRear = Math.max(0.95, (slipBaseRear + weightTransfer) + (targetSlipRear - (slipBaseRear + weightTransfer)) * driftFactor);
     vc.setWheelFrictionSlip(0, slipFront);
     vc.setWheelFrictionSlip(1, slipFront);
     vc.setWheelFrictionSlip(2, slipRear);
@@ -444,16 +471,37 @@ export async function createPhysicsWorld(circuit) {
     const speedSq = lv.x * lv.x + lv.z * lv.z;
     const dragK = isGravel ? 3.5 : isRunoff ? 0.65 : isOffTrack ? 1.6 : 0.36;
     const downforce = -(spec.downforceCoeff || 2.3) * speedSq;
+    // Sustain forward drive carry during active throttle drift so cornering scrub doesn't stall speed
+    const driftCarry =
+      activeThrottleDrift && absSlip > 0.18 && forwardSpeed < maxSpd * 0.62 && !isOffTrack
+        ? (spec.massKg || 1260) * 2.8 * driftFactor * controls.throttle * dt
+        : 0;
     chassisBody.applyImpulse(
       {
-        x: -lv.x * Math.sqrt(speedSq) * dragK * dt,
+        x: (-lv.x * Math.sqrt(speedSq) * dragK * dt) + _tmpForward.x * driftCarry,
         y: downforce * dt,
-        z: -lv.z * Math.sqrt(speedSq) * dragK * dt,
+        z: (-lv.z * Math.sqrt(speedSq) * dragK * dt) + _tmpForward.z * driftCarry,
       },
       true
     );
 
     vc.updateVehicle(dt, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC, WHEEL_RAY_MASK);
+
+    // Controlled drift yaw-rate limiter & self-aligning slip stabilizer (holds smooth 18-32deg slides, zero spin-outs)
+    if (forwardSpeed > 4.5 && (driftFactor > 0.02 || absSlip > 0.16) && (vc.wheelIsInContact(2) || vc.wheelIsInContact(3))) {
+      const av = chassisBody.angvel();
+      const maxDriftYaw = 1.28;
+      const clampedSteerYaw = Math.max(-maxDriftYaw, Math.min(maxDriftYaw, controls.steer * (0.88 + 0.26 * driftFactor)));
+      const driftTargetMaxSlip = controls.handbrake ? 0.42 : 0.36;
+      const excessSlip = Math.max(0, absSlip - driftTargetMaxSlip);
+      const slipRestoreYaw = Math.sign(signedSlip) * Math.min(3.2, excessSlip * 6.4);
+      const selfAlignYaw = !controls.handbrake && Math.abs(controls.steer) < 0.25 ? signedSlip * 3.4 : 0;
+      const targetYaw = clampedSteerYaw + slipRestoreYaw + selfAlignYaw;
+      const yawDampRate = controls.handbrake ? 11.5 : absSlip > 0.26 ? 13.0 : 5.5;
+      const blend = 1 - Math.exp(-yawDampRate * dt);
+      const newYaw = Math.max(-maxDriftYaw * 1.15, Math.min(maxDriftYaw * 1.15, av.y + (targetYaw - av.y) * blend));
+      chassisBody.setAngvel({ x: av.x, y: newYaw, z: av.z }, true);
+    }
   }
 
   function stepFixed(dt = 1 / 60) {
@@ -494,10 +542,10 @@ export async function createPhysicsWorld(circuit) {
       const rawLatAccel = Math.max(-35, Math.min(35, (latSpeed - prevLat) / safeDt + forwardSpeed * av.y));
       v.longAccel = (v.longAccel || 0) * 0.65 + rawLongAccel * 0.35;
       v.latAccel = (v.latAccel || 0) * 0.65 + rawLatAccel * 0.35;
-      v.braking = (v.controls.throttle < -0.08 && forwardSpeed > 1.8) || (Boolean(v.controls.handbrake) && postSpeed > 2.0);
+      v.braking = (v.controls.throttle < -0.08 && forwardSpeed > 1.8) || (Boolean(v.controls.handbrake) && v.controls.throttle <= 0.15 && postSpeed > 2.0);
       const slipAngle = Math.atan2(Math.abs(latSpeed), Math.max(2.2, Math.abs(forwardSpeed)));
-      v.drifting = (Math.abs(latSpeed) > 3.2 || (Boolean(v.controls.handbrake) && Math.abs(v.steerAngle) > 0.08)) && postSpeed > 7.5;
-      v.wheelSlip = Math.min(2.0, slipAngle * 2.2 + (v.controls.handbrake && postSpeed > 4.0 ? 0.85 : 0) + (v.braking && postSpeed > 20 ? 0.28 : 0));
+      v.drifting = (Math.abs(latSpeed) > 2.4 || (Boolean(v.controls.handbrake) && Math.abs(v.steerAngle) > 0.06)) && postSpeed > 7.5;
+      v.wheelSlip = Math.min(2.0, slipAngle * 2.2 + (v.controls.handbrake && postSpeed > 4.0 ? 0.72 : 0) + (v.braking && postSpeed > 20 ? 0.28 : 0));
       if (!v.worldVel) v.worldVel = { x: 0, y: 0, z: 0 };
       v.worldVel.x = lv.x;
       v.worldVel.y = lv.y;

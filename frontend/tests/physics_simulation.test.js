@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { SPORTS_CARS, AI_DRIVER_NAMES } from '../src/vehicles/carSpecs.js';
-import { buildCircuitCoreData } from '../src/tracks/circuit.js';
+import { buildCircuitCoreData, TRACK_PRESETS, ROAD_HALF_WIDTH } from '../src/tracks/circuitData.js';
 import { createPhysicsWorld } from '../src/physics/physicsWorld.js';
 import { AIRacerController } from '../src/ai/aiDriver.js';
 import { RACE_STATES, RaceManager } from '../src/race/raceManager.js';
@@ -270,6 +270,100 @@ test('GP Circuit banking, gravel/kerb surface zones, and high-speed AI lap progr
       assert.ok(p.y > -0.5 && p.y < 18, `Vehicle ${idx} elevation finite on hillside circuit (y=${p.y})`);
       assert.ok(lat <= near.sample.getBarrierHalfWidth(1) + 3.0, `Vehicle ${idx} contained within barriers (lat=${lat})`);
     }
+  } finally {
+    physics.destroy();
+  }
+});
+
+test('All tracks maintain smooth corner radii above roadHalfWidth with zero suppressed barriers', () => {
+  for (const preset of TRACK_PRESETS) {
+    const circuit = buildCircuitCoreData(preset.id);
+    let minRadius = Infinity;
+    let suppressedSides = 0;
+
+    for (const s of circuit.samples) {
+      const r = s.curvature > 1e-4 ? 1 / s.curvature : 9999;
+      if (r < minRadius) minRadius = r;
+      if (s.isBarrierSuppressed('left')) suppressedSides += 1;
+      if (s.isBarrierSuppressed('right')) suppressedSides += 1;
+    }
+
+    assert.ok(
+      minRadius > ROAD_HALF_WIDTH + 2.0,
+      `${preset.id} min corner radius must exceed road half-width (${ROAD_HALF_WIDTH}m) smoothly; got ${minRadius.toFixed(2)}m`
+    );
+    assert.equal(suppressedSides, 0, `${preset.id} must not suppress barriers cleanly around corners`);
+  }
+});
+
+test('Controlled handbrake drift holds stable slip angle without spinning out and recovers on release', async () => {
+  const baseCircuit = buildCircuitCoreData('gp-circuit');
+  const openCircuit = {
+    ...baseCircuit,
+    roadHalfWidth: 500,
+    barrierHalfWidth: 500,
+    getSurfaceInfoAt: (x, z, hint) => ({
+      surface: 'asphalt',
+      offTrack: false,
+      nearest: baseCircuit.getNearestSample(x, z, hint),
+      barrierHW: 500,
+    }),
+  };
+
+  const physics = await createPhysicsWorld(openCircuit);
+  const toRemove = [];
+  physics.world.forEachCollider((c) => {
+    const cg = c.collisionGroups() >>> 16;
+    if ((cg & 2) !== 0) toRemove.push(c);
+  });
+  for (const c of toRemove) physics.world.removeCollider(c, false);
+
+  try {
+    const s0 = baseCircuit.samples[0];
+    const v = physics.addVehicle(SPORTS_CARS[0], {
+      x: s0.point.x,
+      y: s0.point.y,
+      z: s0.point.z,
+      yaw: Math.atan2(s0.tangent.x, s0.tangent.z),
+    });
+
+    for (let i = 0; i < 190; i += 1) {
+      v.setControls({ throttle: 1, steer: 0, handbrake: false, nitro: false });
+      physics.stepFixed(DT);
+    }
+
+    let maxSlipDeg = 0;
+    let activeDriftFrames = 0;
+    for (let i = 0; i < 90; i += 1) {
+      v.setControls({ throttle: 1, steer: 1, handbrake: true, nitro: false });
+      physics.stepFixed(DT);
+      if (v.drifting) activeDriftFrames += 1;
+      const lv = v.chassisBody.linvel();
+      const q = v.chassisBody.rotation();
+      const fwdX = 2 * (q.x * q.z + q.w * q.y);
+      const fwdZ = 1 - 2 * (q.x * q.x + q.y * q.y);
+      const dot = Math.max(-1, Math.min(1, (lv.x * fwdX + lv.z * fwdZ) / Math.max(0.1, Math.hypot(lv.x, lv.z))));
+      const slipDeg = (Math.acos(dot) * 180) / Math.PI;
+      if (slipDeg > maxSlipDeg) maxSlipDeg = slipDeg;
+      assert.equal(v.braking, false, 'Throttle handbrake drift must not flag deceleration braking');
+    }
+
+    const driftEndKmh = v.actualSpeedMs * 3.6;
+    assert.ok(activeDriftFrames >= 60, `Expected sustained drift frames >= 60, got ${activeDriftFrames}`);
+    assert.ok(maxSlipDeg >= 18 && maxSlipDeg <= 38, `Expected controllable 18-38deg slip peak, got ${maxSlipDeg.toFixed(1)}deg`);
+    assert.ok(driftEndKmh >= 42 && v.speedMs > 8, `Drift must sustain forward speed >= 42 km/h, got ${driftEndKmh.toFixed(1)} km/h`);
+
+    for (let i = 0; i < 20; i += 1) {
+      v.setControls({ throttle: 1, steer: 0, handbrake: false, nitro: false });
+      physics.stepFixed(DT);
+    }
+    const lv = v.chassisBody.linvel();
+    const q = v.chassisBody.rotation();
+    const fwdX = 2 * (q.x * q.z + q.w * q.y);
+    const fwdZ = 1 - 2 * (q.x * q.x + q.y * q.y);
+    const dot = Math.max(-1, Math.min(1, (lv.x * fwdX + lv.z * fwdZ) / Math.max(0.1, Math.hypot(lv.x, lv.z))));
+    const postRecoverySlipDeg = (Math.acos(dot) * 180) / Math.PI;
+    assert.ok(postRecoverySlipDeg < 6, `Car must recover straight cleanly (<6deg slip), got ${postRecoverySlipDeg.toFixed(1)}deg`);
   } finally {
     physics.destroy();
   }

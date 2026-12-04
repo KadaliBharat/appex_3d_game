@@ -24,12 +24,13 @@ const GP_CIRCUIT_POINTS = [
   new THREE.Vector3(-20, 9.6, -182),   // Turn 7 ridge kink left
   new THREE.Vector3(-98, 11.2, -204),  // Turn 8 back straight braking crest
   new THREE.Vector3(-196, 7.6, -168),  // Turn 8 parabolic bowl corner (alpine grandstand)
-  new THREE.Vector3(-238, 3.6, -94),   // Turn 9 sweeping parabolic descent
-  new THREE.Vector3(-156, 2.2, -48),   // Turn 10 tight infield hairpin switchback
-  new THREE.Vector3(-206, 1.2, 10),    // Stadium Bowl Entry (Turn 11)
-  new THREE.Vector3(-152, 0.65, 38),   // Foro Sol Stadium Bowl Chicane Apex
-  new THREE.Vector3(-204, 0.25, 76),   // Final Horseshoe Hairpin (Turn 13)
-  new THREE.Vector3(-156, 0.0, 104),   // Final Corner accelerating onto flat Y=0 Main Straight
+  new THREE.Vector3(-224, 3.6, -104),  // Turn 9 sweeping parabolic descent
+  new THREE.Vector3(-196, 2.5, -62),   // Turn 10 fast braking entry
+  new THREE.Vector3(-156, 1.9, -28),   // Turn 10 smooth infield apex
+  new THREE.Vector3(-174, 1.3, 12),    // Stadium Bowl Entry (Turn 11)
+  new THREE.Vector3(-200, 0.8, 44),    // Foro Sol Stadium Bowl West Sweep
+  new THREE.Vector3(-184, 0.35, 82),   // Final Horseshoe Bend (Turn 13)
+  new THREE.Vector3(-144, 0.0, 105),   // Final Corner accelerating onto flat Y=0 Main Straight
 ];
 
 export const TRACK_PRESETS = [
@@ -63,9 +64,9 @@ export const TRACK_PRESETS = [
     controlPoints: [
       new THREE.Vector3(-88, 0.0, 108),
       new THREE.Vector3(60, 0.0, 108),
-      new THREE.Vector3(144, 1.2, 100),
-      new THREE.Vector3(210, 5.2, 52),
-      new THREE.Vector3(162, 10.4, 2),
+      new THREE.Vector3(156, 1.4, 96),
+      new THREE.Vector3(198, 5.2, 50),
+      new THREE.Vector3(166, 9.8, 0),
       new THREE.Vector3(212, 13.8, -68),
       new THREE.Vector3(164, 11.4, -158),
       new THREE.Vector3(68, 6.2, -192),
@@ -132,9 +133,9 @@ export const TRACK_PRESETS = [
     controlPoints: [
       new THREE.Vector3(-88, 0.0, 108),
       new THREE.Vector3(60, 0.0, 108),
-      new THREE.Vector3(144, 0.2, 96),
-      new THREE.Vector3(204, 2.0, 32),
-      new THREE.Vector3(138, 4.2, -16),
+      new THREE.Vector3(152, 0.3, 92),
+      new THREE.Vector3(198, 2.0, 32),
+      new THREE.Vector3(146, 4.2, -16),
       new THREE.Vector3(188, 5.2, -102),
       new THREE.Vector3(106, 2.4, -188),
       new THREE.Vector3(-14, 1.2, -162),
