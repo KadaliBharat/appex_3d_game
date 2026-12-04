@@ -3,129 +3,204 @@ import { createTimingBoardTexture } from './pbrTextures.js';
 import { seededRand } from './circuitData.js';
 
 /**
- * Merges an array of indexed/non-indexed BufferGeometries with matching attributes into one BufferGeometry,
- * tagging a per-vertex `aArmMask` scalar attribute so shaders animate cheering arms & swaying heads cleanly.
+ * Merges multi-part anatomical BufferGeometries with baked linear vertex colors and per-vertex masks:
+ * `aArmMask` (subtle wave weight) and `aMemberMask` (`x = jacket/cloth tint mask`, `y = skin tone mask`).
  */
 function mergePartGeometries(parts) {
   let totalVerts = 0;
-  const nonIndexed = parts.map(({ geo, armMask = 0 }) => {
+  const prepared = parts.map(({ geo, color = 0xe5e7eb, clothMask = 0, skinMask = 0, armMask = 0 }) => {
     const g = geo.index ? geo.toNonIndexed() : geo.clone();
     if (!g.attributes.normal) g.computeVertexNormals();
+    const col = color instanceof THREE.Color ? color : new THREE.Color(color);
     totalVerts += g.attributes.position.count;
-    return { g, armMask };
+    return { g, col, clothMask, skinMask, armMask };
   });
 
   const pos = new Float32Array(totalVerts * 3);
   const norm = new Float32Array(totalVerts * 3);
+  const colors = new Float32Array(totalVerts * 3);
   const arm = new Float32Array(totalVerts);
+  const masks = new Float32Array(totalVerts * 2);
 
   let offset = 0;
-  for (const { g, armMask } of nonIndexed) {
+  for (const { g, col, clothMask, skinMask, armMask } of prepared) {
     const p = g.attributes.position;
     const n = g.attributes.normal;
+    const count = p.count;
     pos.set(p.array, offset * 3);
     norm.set(n.array, offset * 3);
-    arm.fill(armMask, offset, offset + p.count);
-    offset += p.count;
+    for (let k = 0; k < count; k += 1) {
+      const i3 = (offset + k) * 3;
+      const i2 = (offset + k) * 2;
+      colors[i3] = col.r;
+      colors[i3 + 1] = col.g;
+      colors[i3 + 2] = col.b;
+      masks[i2] = clothMask;
+      masks[i2 + 1] = skinMask;
+    }
+    arm.fill(armMask, offset, offset + count);
+    offset += count;
     g.dispose();
   }
 
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   merged.setAttribute('aArmMask', new THREE.BufferAttribute(arm, 1));
+  merged.setAttribute('aMemberMask', new THREE.BufferAttribute(masks, 2));
   return merged;
 }
 
-/**
- * Seated spectator silhouette (~36 tris): seat legs/laps, torso, head, cap, relaxed watching arms.
- */
+function addUpperBodyAndHeadParts(parts, { hipY, leanX = 0, hasCap = true, armPose = 'relaxed' }) {
+  // Sculpted torso jacket & rounded shoulders
+  const torso = new THREE.CylinderGeometry(0.175, 0.145, 0.48, 8);
+  torso.scale(1.18, 1.0, 0.72);
+  torso.translate(0, hipY + 0.25, 0);
+  if (leanX) torso.rotateX(leanX);
+  parts.push({ geo: torso, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.18 });
+
+  const shoulders = new THREE.SphereGeometry(0.145, 8, 5);
+  shoulders.scale(1.42, 0.48, 0.78);
+  shoulders.translate(0, hipY + 0.45, leanX * 0.35);
+  parts.push({ geo: shoulders, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.22 });
+
+  // Inner dark shirt collar + neck + sculpted ovoid human head
+  const collar = new THREE.CylinderGeometry(0.068, 0.095, 0.07, 7);
+  collar.translate(0, hipY + 0.50, leanX * 0.42);
+  parts.push({ geo: collar, color: 0x1e242e, clothMask: 0.0, armMask: 0.22 });
+
+  const neck = new THREE.CylinderGeometry(0.048, 0.056, 0.09, 7);
+  neck.translate(0, hipY + 0.55, leanX * 0.44);
+  parts.push({ geo: neck, color: 0xffffff, skinMask: 1.0, armMask: 0.26 });
+
+  const head = new THREE.SphereGeometry(0.098, 8, 6);
+  head.scale(0.88, 1.08, 0.96);
+  head.translate(0, hipY + 0.67, leanX * 0.46 + 0.01);
+  parts.push({ geo: head, color: 0xffffff, skinMask: 1.0, armMask: 0.32 });
+
+  if (hasCap) {
+    // Motorsport baseball cap crown + curved visor brim
+    const crown = new THREE.SphereGeometry(0.103, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.55);
+    crown.scale(0.92, 0.96, 1.0);
+    crown.translate(0, hipY + 0.69, leanX * 0.46);
+    parts.push({ geo: crown, color: 0xd1d5db, clothMask: 0.72, armMask: 0.32 });
+
+    const brim = new THREE.CylinderGeometry(0.095, 0.105, 0.018, 7, 1, false, -Math.PI * 0.42, Math.PI * 0.84);
+    brim.rotateX(0.14);
+    brim.translate(0, hipY + 0.70, leanX * 0.46 + 0.085);
+    parts.push({ geo: brim, color: 0x1e2530, clothMask: 0.25, armMask: 0.32 });
+  } else {
+    // Natural styled dark hair crown
+    const hair = new THREE.SphereGeometry(0.102, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    hair.scale(0.93, 1.02, 1.03);
+    hair.rotateX(-0.22);
+    hair.translate(0, hipY + 0.69, leanX * 0.46 - 0.014);
+    parts.push({ geo: hair, color: 0x221b17, clothMask: 0.0, armMask: 0.32 });
+  }
+
+  // Sleeves + forearms + hands by natural spectator pose
+  for (const sgn of [-1, 1]) {
+    if (armPose === 'cheering') {
+      const upper = new THREE.CylinderGeometry(0.056, 0.048, 0.25, 6);
+      upper.rotateZ(sgn * 0.85);
+      upper.rotateX(-0.45);
+      upper.translate(sgn * 0.24, hipY + 0.50, 0.08);
+      parts.push({ geo: upper, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.65 });
+
+      const fore = new THREE.CylinderGeometry(0.044, 0.036, 0.24, 6);
+      fore.rotateZ(sgn * 0.28);
+      fore.rotateX(-0.35);
+      fore.translate(sgn * 0.32, hipY + 0.68, 0.15);
+      parts.push({ geo: fore, color: 0xffffff, skinMask: 1.0, armMask: 0.92 });
+    } else if (armPose === 'lap') {
+      const upper = new THREE.CylinderGeometry(0.056, 0.048, 0.24, 6);
+      upper.rotateX(0.32);
+      upper.rotateZ(-sgn * 0.12);
+      upper.translate(sgn * 0.21, hipY + 0.34, 0.05);
+      parts.push({ geo: upper, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.35 });
+
+      const fore = new THREE.CylinderGeometry(0.044, 0.035, 0.22, 6);
+      fore.rotateX(1.22);
+      fore.rotateY(-sgn * 0.24);
+      fore.translate(sgn * 0.16, hipY + 0.19, 0.20);
+      parts.push({ geo: fore, color: 0xffffff, skinMask: 1.0, armMask: 0.42 });
+    } else {
+      // Relaxed standing arms beside torso
+      const upper = new THREE.CylinderGeometry(0.056, 0.048, 0.26, 6);
+      upper.rotateZ(-sgn * 0.08);
+      upper.translate(sgn * 0.22, hipY + 0.32, 0.01);
+      parts.push({ geo: upper, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.32 });
+
+      const fore = new THREE.CylinderGeometry(0.044, 0.034, 0.23, 6);
+      fore.rotateX(0.18);
+      fore.translate(sgn * 0.23, hipY + 0.12, 0.04);
+      parts.push({ geo: fore, color: 0xffffff, skinMask: 1.0, armMask: 0.45 });
+    }
+  }
+}
+
 function createSeatedSpectatorGeo() {
-  const legs = new THREE.BoxGeometry(0.42, 0.36, 0.44);
-  legs.translate(0, 0.18, 0.08);
-  const torso = new THREE.BoxGeometry(0.44, 0.56, 0.28);
-  torso.translate(0, 0.58, -0.02);
-  const head = new THREE.IcosahedronGeometry(0.145, 0);
-  head.translate(0, 0.99, 0.0);
-  const cap = new THREE.BoxGeometry(0.24, 0.06, 0.28);
-  cap.translate(0, 1.07, 0.05);
-  const armL = new THREE.BoxGeometry(0.11, 0.38, 0.11);
-  armL.rotateZ(-0.12);
-  armL.translate(-0.26, 0.56, 0.04);
-  const armR = new THREE.BoxGeometry(0.11, 0.38, 0.11);
-  armR.rotateZ(0.12);
-  armR.translate(0.26, 0.56, 0.04);
+  const parts = [];
+  for (const sgn of [-1, 1]) {
+    // Seated thighs on grandstand bench + calves dropping to riser floor + shoes
+    const thigh = new THREE.CylinderGeometry(0.082, 0.070, 0.36, 7);
+    thigh.rotateX(Math.PI * 0.5);
+    thigh.translate(sgn * 0.105, 0.16, 0.18);
+    parts.push({ geo: thigh, color: 0x1e2a3a, clothMask: 0.18 });
 
-  return mergePartGeometries([
-    { geo: legs, armMask: 0.0 },
-    { geo: torso, armMask: 0.25 },
-    { geo: head, armMask: 0.35 },
-    { geo: cap, armMask: 0.35 },
-    { geo: armL, armMask: 0.55 },
-    { geo: armR, armMask: 0.55 },
-  ]);
+    const calf = new THREE.CylinderGeometry(0.068, 0.052, 0.38, 7);
+    calf.translate(sgn * 0.105, -0.02, 0.34);
+    parts.push({ geo: calf, color: 0x1e2a3a, clothMask: 0.18 });
+
+    const shoe = new THREE.BoxGeometry(0.095, 0.065, 0.19);
+    shoe.translate(sgn * 0.105, -0.22, 0.38);
+    parts.push({ geo: shoe, color: 0x14171d, clothMask: 0.0 });
+  }
+  addUpperBodyAndHeadParts(parts, { hipY: 0.17, leanX: 0.06, hasCap: true, armPose: 'lap' });
+  return mergePartGeometries(parts);
 }
 
-/**
- * Standing watching spectator silhouette (~40 tris) with arms at sides or clapping.
- */
 function createStandingWatchingGeo() {
-  const legs = new THREE.BoxGeometry(0.38, 0.74, 0.26);
-  legs.translate(0, 0.37, 0);
-  const torso = new THREE.BoxGeometry(0.46, 0.58, 0.28);
-  torso.translate(0, 1.02, 0);
-  const head = new THREE.IcosahedronGeometry(0.15, 0);
-  head.translate(0, 1.44, 0);
-  const armL = new THREE.BoxGeometry(0.11, 0.46, 0.11);
-  armL.rotateZ(-0.08);
-  armL.translate(-0.28, 0.96, 0.04);
-  const armR = new THREE.BoxGeometry(0.11, 0.46, 0.11);
-  armR.rotateZ(0.08);
-  armR.translate(0.28, 0.96, 0.04);
+  const parts = [];
+  for (const sgn of [-1, 1]) {
+    const leg = new THREE.CylinderGeometry(0.086, 0.060, 0.78, 7);
+    leg.translate(sgn * 0.105, 0.40, 0);
+    parts.push({ geo: leg, color: 0x1f2b3b, clothMask: 0.16 });
 
-  return mergePartGeometries([
-    { geo: legs, armMask: 0.0 },
-    { geo: torso, armMask: 0.2 },
-    { geo: head, armMask: 0.35 },
-    { geo: armL, armMask: 0.5 },
-    { geo: armR, armMask: 0.5 },
-  ]);
+    const shoe = new THREE.BoxGeometry(0.098, 0.068, 0.20);
+    shoe.translate(sgn * 0.105, 0.034, 0.04);
+    parts.push({ geo: shoe, color: 0x14171d, clothMask: 0.0 });
+  }
+  addUpperBodyAndHeadParts(parts, { hipY: 0.76, leanX: 0.04, hasCap: false, armPose: 'relaxed' });
+  return mergePartGeometries(parts);
 }
 
-/**
- * Standing cheering spectator silhouette (~44 tris): legs, torso, head, caps, and raised cheering V-arms.
- */
 function createStandingSpectatorGeo() {
-  const legs = new THREE.BoxGeometry(0.38, 0.74, 0.26);
-  legs.translate(0, 0.37, 0);
-  const torso = new THREE.BoxGeometry(0.46, 0.58, 0.28);
-  torso.translate(0, 1.02, 0);
-  const head = new THREE.IcosahedronGeometry(0.15, 0);
-  head.translate(0, 1.44, 0);
-  const armL = new THREE.BoxGeometry(0.11, 0.54, 0.11);
-  armL.rotateZ(0.38);
-  armL.translate(-0.30, 1.44, 0.06);
-  const armR = new THREE.BoxGeometry(0.11, 0.54, 0.11);
-  armR.rotateZ(-0.38);
-  armR.translate(0.30, 1.44, 0.06);
+  const parts = [];
+  for (const sgn of [-1, 1]) {
+    const leg = new THREE.CylinderGeometry(0.086, 0.060, 0.78, 7);
+    leg.translate(sgn * 0.105, 0.40, 0);
+    parts.push({ geo: leg, color: 0x262932, clothMask: 0.16 });
 
-  return mergePartGeometries([
-    { geo: legs, armMask: 0.0 },
-    { geo: torso, armMask: 0.35 },
-    { geo: head, armMask: 0.45 },
-    { geo: armL, armMask: 1.0 },
-    { geo: armR, armMask: 1.0 },
-  ]);
+    const shoe = new THREE.BoxGeometry(0.098, 0.068, 0.20);
+    shoe.translate(sgn * 0.105, 0.034, 0.04);
+    parts.push({ geo: shoe, color: 0x14171d, clothMask: 0.0 });
+  }
+  addUpperBodyAndHeadParts(parts, { hipY: 0.76, leanX: 0.02, hasCap: true, armPose: 'cheering' });
+  return mergePartGeometries(parts);
 }
 
 /**
- * GPU-animated spectator material driven purely by vertex shader (`uCrowdTime`) with zero per-frame CPU uploads.
+ * GPU-animated multi-part crowd shader preserving natural skin tones, dark trousers, hair/caps,
+ * and tailored team/spectator apparel while keeping natural breathing/applause motion.
  */
 function createAnimatedCrowdMaterial(uniforms) {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.76,
-    metalness: 0.04,
+    vertexColors: true,
+    roughness: 0.85,
+    metalness: 0.02,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -135,22 +210,47 @@ function createAnimatedCrowdMaterial(uniforms) {
         '#include <common>',
         `#include <common>
          attribute float aArmMask;
+         attribute vec2 aMemberMask;
          attribute vec4 aCrowdParam;
          uniform float uCrowdTime;`
+      )
+      .replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+         vec3 basePart = vec3(1.0);
+         #ifdef USE_COLOR
+           basePart = color.rgb;
+         #endif
+         vec3 jacketTint = vec3(0.22, 0.26, 0.32);
+         #ifdef USE_INSTANCING_COLOR
+           jacketTint = instanceColor.rgb;
+         #endif
+         vec3 skinFair = vec3(0.74, 0.50, 0.38);
+         vec3 skinTan  = vec3(0.52, 0.32, 0.21);
+         vec3 skinDeep = vec3(0.24, 0.14, 0.09);
+         float st = clamp(aCrowdParam.w, 0.0, 1.0);
+         vec3 skinCol = st < 0.5 ? mix(skinFair, skinTan, st * 2.0) : mix(skinTan, skinDeep, (st - 0.5) * 2.0);
+         vec3 clothCol = basePart * jacketTint;
+         vec3 nonCloth = mix(basePart, skinCol, aMemberMask.y);
+         #if defined( USE_COLOR_ALPHA )
+           vColor.rgb = mix(nonCloth, clothCol, aMemberMask.x);
+         #elif defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+           vColor.rgb = mix(nonCloth, clothCol, aMemberMask.x);
+         #endif`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
          float wave = uCrowdTime * aCrowdParam.y + aCrowdParam.x;
          float bounce = max(0.0, sin(wave)) * aCrowdParam.z;
-         float sway = sin(wave * 0.7) * 0.045;
-         float armPump = sin(wave * 2.15) * 0.16 * aArmMask;
-         transformed.y += bounce * (0.06 + 0.16 * aArmMask);
-         transformed.x += (sway + armPump * sign(transformed.x + 0.001));
-         transformed.z += cos(wave * 1.3) * 0.03 * aArmMask;`
+         float sway = sin(wave * 0.6) * 0.022;
+         float armClap = sin(wave * 1.9) * 0.055 * aArmMask;
+         transformed.y += bounce * (0.015 + 0.045 * aArmMask);
+         transformed.x += (sway + armClap * sign(transformed.x + 0.001));
+         transformed.z += cos(wave * 0.9) * 0.015 * aArmMask;`
       );
   };
-  mat.customProgramCacheKey = () => 'apex_crowd_instanced_v1';
+  mat.customProgramCacheKey = () => 'apex_realistic_crowd_v2';
   return mat;
 }
 
@@ -410,8 +510,9 @@ function buildGrandstandArchitecture(
       const jitterZ = (seededRand(c, t + 13) - 0.5) * 0.1;
       localPosToWorld(localMat, sx + jitterX, ry, rz + jitterZ, worldPos);
 
-      const isCheering = r > 0.84;
-      const isStanding = r > 0.68 || t === 0;
+      // Occasional cheering fans (~6%) + standing (~18%) + seated members (~76%) for authentic grandstand realism
+      const isCheering = r > 0.935;
+      const isStanding = r > 0.76 || t === 0;
       const scale = 0.92 + seededRand(c + t, 37) * 0.18;
       const yawJitter = (seededRand(c * 3, t + 41) - 0.5) * 0.28;
 
@@ -427,8 +528,8 @@ function buildGrandstandArchitecture(
         seed: c * 37 + t * 19 + Math.round(Math.abs(x + z)),
       });
 
-      // Add occasional waving team flags in cheering rows
-      if (isStanding && seededRand(c * 17, t + 53) > 0.945) {
+      // Sparse authentic team banners in upper stands only
+      if (isStanding && t >= 2 && seededRand(c * 17, t + 53) > 0.985) {
         crowdCollectors.flags.push({
           pos: worldPos.clone().add(new THREE.Vector3(0, 1.55 * scale, 0)),
           quat: worldQuat.clone(),
@@ -787,15 +888,18 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   // -------------------------------------------------------------------------
   // 4. Batched GPU-Instanced Animated Crowd Meshes (~6,000+ Spectators!)
   // -------------------------------------------------------------------------
+  // Authentic muted motorsport spectator & paddock apparel palette (no arcade rainbow blocks)
   const shirtPalette = [
-    new THREE.Color(0xdc2626), // Corsa Red
-    new THREE.Color(0x1d4ed8), // Racing Blue
-    new THREE.Color(0xf8fafc), // Crisp White
-    new THREE.Color(0xfacc15), // Paddock Yellow
-    new THREE.Color(0x16a34a), // Racing Green
-    new THREE.Color(0xf97316), // Papaya Orange
-    new THREE.Color(0x334155), // Dark Teamwear
-    new THREE.Color(0x0ea5e9), // Sky Cyan
+    new THREE.Color(0x282d36), // Charcoal Hoodie
+    new THREE.Color(0x1d2d44), // Motorsport Navy Jacket
+    new THREE.Color(0x88242b), // Scuderia Matte Burgundy
+    new THREE.Color(0x3a4a3a), // Racing Olive / Paddock Green
+    new THREE.Color(0xd2cfc7), // Stone / Off-White Tee
+    new THREE.Color(0x525b68), // Heather Graphite
+    new THREE.Color(0x2b4b6f), // Alpine Slate Blue
+    new THREE.Color(0x8a452d), // Terracotta Jacket
+    new THREE.Color(0x1a1e24), // Obsidian Black
+    new THREE.Color(0x4a3b31), // Espresso Leather Jacket
   ];
 
   const crowdMat = createAnimatedCrowdMaterial(crowdUniforms);
@@ -819,9 +923,9 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       mesh.setColorAt(i, shirtPalette[Math.floor(seededRand(it.seed, 91) * shirtPalette.length)]);
 
       params[i * 4] = seededRand(it.seed, 101) * Math.PI * 2;
-      params[i * 4 + 1] = 2.4 + seededRand(it.seed, 103) * 3.8;
-      params[i * 4 + 2] = 0.35 + seededRand(it.seed, 107) * 0.95;
-      params[i * 4 + 3] = 1.0;
+      params[i * 4 + 1] = 1.6 + seededRand(it.seed, 103) * 2.2;
+      params[i * 4 + 2] = 0.25 + seededRand(it.seed, 107) * 0.75;
+      params[i * 4 + 3] = seededRand(it.seed, 113); // Diverse natural human skin tone index
     }
 
     instGeo.setAttribute('aCrowdParam', new THREE.InstancedBufferAttribute(params, 4));

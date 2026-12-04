@@ -9,16 +9,31 @@ import {
 } from './pbrTextures.js';
 import { sampleTerrainHillHeight, seededRand } from './circuitData.js';
 
-function isPointClearOfOtherSegments(bx, bz, sampleIdx, samples, minClearDist = 20) {
+function isPointClearOfOtherSegments(bx, bz, sampleIdx, samples, minClearDist = 20, minIdxGap = 16) {
   const minD2 = minClearDist * minClearDist;
   const n = samples.length;
-  for (let k = 0; k < n; k += 2) {
-    const dIdx = Math.abs(k - sampleIdx);
-    if (dIdx < 16 || dIdx > n - 16) continue;
-    const sp = samples[k].point;
-    if ((bx - sp.x) ** 2 + (bz - sp.z) ** 2 < minD2) return false;
+  for (let k = 0; k < n; k += 1) {
+    const dIdx = Math.min((k - sampleIdx + n) % n, (sampleIdx - k + n) % n);
+    if (dIdx < minIdxGap) continue;
+    const a = samples[k].point;
+    const b = samples[(k + 1) % n].point;
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lenSq = dx * dx + dz * dz;
+    const t = lenSq > 1e-8 ? Math.max(0, Math.min(1, ((bx - a.x) * dx + (bz - a.z) * dz) / lenSq)) : 0;
+    const px = a.x + dx * t;
+    const pz = a.z + dz * t;
+    if ((bx - px) ** 2 + (bz - pz) ** 2 < minD2) return false;
   }
   return true;
+}
+
+function isBarrierSpanClear(p0x, p0z, midX, midZ, p1x, p1z, sampleIdx, samples, minRoadDist = 8.4) {
+  return (
+    isPointClearOfOtherSegments(p0x, p0z, sampleIdx, samples, minRoadDist, 3) &&
+    isPointClearOfOtherSegments(midX, midZ, sampleIdx, samples, minRoadDist, 3) &&
+    isPointClearOfOtherSegments(p1x, p1z, sampleIdx, samples, minRoadDist, 3)
+  );
 }
 
 /**
@@ -44,7 +59,7 @@ function isExcludedFacilityFootprint(x, z, hasStadiumBowl) {
  * multi-row tyre stacks, spectator catch fencing, FIA corner chevron boards, circuit sector bridges,
  * braking distance boards, marshal posts, and overhead lighting towers.
  */
-export function buildSafetyInfrastructure(group, samples, preset, pbr) {
+export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSamples = []) {
   const armcoTex = createArmcoTexture(128);
   const railMat = new THREE.MeshStandardMaterial({
     map: armcoTex,
@@ -103,6 +118,8 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr) {
     }
 
     for (const side of [-1, 1]) {
+      if (s.isBarrierSuppressed?.(side) || sNext.isBarrierSuppressed?.(side)) continue;
+
       const hw0 = s.getBarrierHalfWidth(side);
       const hw1 = sNext.getBarrierHalfWidth(side);
 
@@ -117,16 +134,41 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr) {
       const midX = (p0x + p1x) * 0.5;
       const midY = (p0y + p1y) * 0.5;
       const midZ = (p0z + p1z) * 0.5;
+      if (!isBarrierSpanClear(p0x, p0z, midX, midZ, p1x, p1z, i, samples, 8.4)) continue;
+
+      const onPitMerge = s.point.z > 94 && s.point.x > -120 && s.point.x < 130;
+      if (!onPitMerge && pitSamples.length > 1) {
+        let onPit = false;
+        for (let p = 0; p < pitSamples.length - 1; p += 1) {
+          const a = pitSamples[p].point;
+          const b = pitSamples[p + 1].point;
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const lenSq = dx * dx + dz * dz;
+          const t = lenSq > 1e-8 ? Math.max(0, Math.min(1, ((midX - a.x) * dx + (midZ - a.z) * dz) / lenSq)) : 0;
+          if ((midX - (a.x + dx * t)) ** 2 + (midZ - (a.z + dz * t)) ** 2 < 3.1 * 3.1) {
+            onPit = true;
+            break;
+          }
+        }
+        if (onPit) continue;
+      }
+
       const segDx = p1x - p0x;
       const segDy = p1y - p0y;
       const segDz = p1z - p0z;
       const yaw = Math.atan2(segDx, segDz);
       const segLen = Math.hypot(segDx, segDy, segDz) + 0.16;
 
-      // Pit straight & Stadium Bowl get concrete FIA barrier bases; corners/straights get double Armco rails
-      const nearConcreteZone =
-        (s.point.z > 96 && s.point.x > -104 && s.point.x < 108) ||
-        (preset.hasStadiumBowl && s.point.x < -140 && s.point.z > -4 && s.point.z < 90);
+      // Pit straight & open Stadium outer perimeter get concrete FIA walls; keep tight inner chicane islands fence-free
+      const onMainStraight = s.point.z > 96 && s.point.x > -104 && s.point.x < 108;
+      const wideOuterStadiumWall =
+        preset.hasStadiumBowl &&
+        s.point.x < -140 &&
+        s.point.z > -4 &&
+        s.point.z < 90 &&
+        isPointClearOfOtherSegments(midX, midZ, i, samples, 24, 6);
+      const nearConcreteZone = onMainStraight || wideOuterStadiumWall;
 
       if (nearConcreteZone) {
         dummy.position.set(midX, midY + 0.54, midZ);
@@ -135,7 +177,7 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr) {
         dummy.updateMatrix();
         wallTransforms.push(dummy.matrix.clone());
 
-        // Tall Catch Fencing above concrete barrier in high-crowd straight & Stadium Bowl
+        // Tall Catch Fencing above concrete barrier on high-crowd outer walls only
         const fenceLen = Math.hypot(segDx, segDy, segDz);
         dummy.position.set(midX, midY + 2.3, midZ);
         dummy.rotation.set(0, yaw + Math.PI * 0.5, 0);
@@ -167,21 +209,23 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr) {
         }
       }
 
-      // Multi-row impact-absorbing Tyre Stacks outside flared braking/sweeper corners
+      // Multi-row impact-absorbing Tyre Stacks outside flared braking/sweeper corners (verified clear of tarmac)
       if (s.isGravelSide(side) && i % 2 === 0) {
         const inward = -side;
         const tx = midX + s.right.x * inward * 0.85;
         const tz = midZ + s.right.z * inward * 0.85;
-        for (let tier = 0; tier < 3; tier += 1) {
-          dummy.position.set(tx, midY + 0.34 + tier * 0.5, tz);
-          dummy.rotation.set(0, yaw, 0);
-          dummy.scale.setScalar(1.0);
-          dummy.updateMatrix();
-          tyreTransforms.push(dummy.matrix.clone());
-          const band = Math.floor(i / 4) % 3;
-          tyreColors.push(
-            new THREE.Color(band === 0 ? 0xc81e1e : band === 1 ? 0xe5e7eb : 0x1e222a)
-          );
+        if (isPointClearOfOtherSegments(tx, tz, i, samples, 8.6, 3)) {
+          for (let tier = 0; tier < 3; tier += 1) {
+            dummy.position.set(tx, midY + 0.34 + tier * 0.5, tz);
+            dummy.rotation.set(0, yaw, 0);
+            dummy.scale.setScalar(1.0);
+            dummy.updateMatrix();
+            tyreTransforms.push(dummy.matrix.clone());
+            const band = Math.floor(i / 4) % 3;
+            tyreColors.push(
+              new THREE.Color(band === 0 ? 0xc81e1e : band === 1 ? 0xe5e7eb : 0x1e222a)
+            );
+          }
         }
       }
     }
@@ -340,10 +384,11 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr) {
     const s = samples[i];
     if (s.curvature < 0.024) continue;
     const outerSide = s.signedCurvature <= 0 ? -1 : 1;
+    if (s.isBarrierSuppressed?.(outerSide)) continue;
     const hw = s.getBarrierHalfWidth(outerSide);
     const cx = s.point.x + s.right.x * outerSide * (hw + 0.45);
     const cz = s.point.z + s.right.z * outerSide * (hw + 0.45);
-    if (!isPointClearOfOtherSegments(cx, cz, i, samples, 20)) continue;
+    if (!isPointClearOfOtherSegments(cx, cz, i, samples, 10.5, 4)) continue;
     const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
     dummy.position.set(cx, s.point.y + 1.35, cz);
     dummy.rotation.set(0, yaw, 0);

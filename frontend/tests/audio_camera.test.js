@@ -354,6 +354,23 @@ test('Track Cutouts & Colliders: zero terrain or shoulder overlap over asphalt a
     assert.equal(terrainHits, 0, `${preset.id} terrain must never protrude above asphalt (${terrainHits})`);
     assert.equal(shoulderHits, 0, `${preset.id} shoulders must never protrude above asphalt (${shoulderHits})`);
     assert.equal(pitHits, 0, `${preset.id} terrain must never protrude above pit lane (${pitHits})`);
+
+    let badBarriers = 0;
+    for (const s of core.samples) {
+      for (const side of [-1, 1]) {
+        if (s.isBarrierSuppressed?.(side)) continue;
+        const hw = s.getBarrierHalfWidth(side);
+        const bx = s.point.x + s.bankedRight.x * side * hw;
+        const bz = s.point.z + s.bankedRight.z * side * hw;
+        let minD = Infinity;
+        for (const other of core.samples) {
+          const d = Math.hypot(bx - other.point.x, bz - other.point.z);
+          if (d < minD) minD = d;
+        }
+        if (minD < core.roadHalfWidth + 0.70) badBarriers += 1;
+      }
+    }
+    assert.equal(badBarriers, 0, `${preset.id} active barriers must never encroach onto asphalt (${badBarriers})`);
   }
 
   const gpCore = buildCircuitCoreData('gp-circuit');

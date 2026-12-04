@@ -35,6 +35,9 @@ function buildBarrierWallTrimesh(samples, defaultHalfWidth, sideSign) {
   }
 
   for (let i = 0; i < n; i += 1) {
+    const s = samples[i];
+    const sNext = samples[(i + 1) % n];
+    if (s.isBarrierSuppressed?.(sideSign) || sNext.isBarrierSuppressed?.(sideSign)) continue;
     const a = i * 2;
     const b = a + 1;
     const c = a + 2;

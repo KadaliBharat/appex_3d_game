@@ -166,6 +166,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   const {
     preset,
     samples,
+    pitSamples,
     pitLaneGeo,
     terrainGeo,
     asphaltGeo,
@@ -366,7 +367,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   }
 
   // 7. Variable Safety Barriers, Concrete Walls, Catch Fencing, Tyre Stacks, Marshal Posts & Braking Signs
-  const infra = buildSafetyInfrastructure(group, samples, preset, pbrTextures);
+  const infra = buildSafetyInfrastructure(group, samples, preset, pbrTextures, pitSamples);
 
   // 8. Mega Grandstands, Pit Complex, Foro Sol Stadium Bowl & 6,000+ GPU-Animated Spectators
   const sponsorTextures = [

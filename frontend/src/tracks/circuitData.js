@@ -839,6 +839,73 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     return g;
   })();
 
+  // Third pass: clamp barrier half-widths strictly clear of adjacent road legs & pit apron,
+  // and flag tight hairpin inside tips where a median wall would bisect tarmac.
+  const minRoadBarrierClear = ROAD_HALF_WIDTH + 0.85;
+  const minRoadBarrierClearSq = minRoadBarrierClear * minRoadBarrierClear;
+  const minPitBarrierClearSq = 3.1 * 3.1;
+
+  function minClearanceFromCorridors(px, pz, selfIdx) {
+    let bestRoadD2 = Infinity;
+    for (let k = 0; k < SAMPLES_COUNT; k += 1) {
+      const dIdx = Math.min(
+        (k - selfIdx + SAMPLES_COUNT) % SAMPLES_COUNT,
+        (selfIdx - k + SAMPLES_COUNT) % SAMPLES_COUNT
+      );
+      if (dIdx < 3) continue;
+      const a = samples[k].point;
+      const b = samples[(k + 1) % SAMPLES_COUNT].point;
+      const { distSq } = pointSegDistXZ(px, pz, a.x, a.z, b.x, b.z);
+      if (distSq < bestRoadD2) bestRoadD2 = distSq;
+    }
+    let bestPitD2 = Infinity;
+    for (let p = 0; p < pitSamples.length - 1; p += 1) {
+      const a = pitSamples[p].point;
+      const b = pitSamples[p + 1].point;
+      const { distSq } = pointSegDistXZ(px, pz, a.x, a.z, b.x, b.z);
+      if (distSq < bestPitD2) bestPitD2 = distSq;
+    }
+    return { bestRoadD2, bestPitD2 };
+  }
+
+  for (let i = 0; i < SAMPLES_COUNT; i += 1) {
+    const s = samples[i];
+    const safeHW = { '-1': s.getBarrierHalfWidth(-1), '1': s.getBarrierHalfWidth(1) };
+    const suppressed = { '-1': false, '1': false };
+
+    for (const side of [-1, 1]) {
+      const targetHW = safeHW[String(side)];
+      const bxTarget = s.point.x + s.bankedRight.x * side * targetHW;
+      const bzTarget = s.point.z + s.bankedRight.z * side * targetHW;
+      const clr = minClearanceFromCorridors(bxTarget, bzTarget, i);
+
+      const inPitBlendZone = s.point.z > 94 && s.point.x > -120 && s.point.x < 130;
+      const pitBlocked = !inPitBlendZone && clr.bestPitD2 < minPitBarrierClearSq;
+      if (clr.bestRoadD2 < minRoadBarrierClearSq || pitBlocked) {
+        let foundHW = null;
+        for (let testHW = targetHW - 0.5; testHW >= ROAD_HALF_WIDTH + 0.55; testHW -= 0.4) {
+          const tx = s.point.x + s.bankedRight.x * side * testHW;
+          const tz = s.point.z + s.bankedRight.z * side * testHW;
+          const c2 = minClearanceFromCorridors(tx, tz, i);
+          const pitOk = inPitBlendZone || c2.bestPitD2 >= minPitBarrierClearSq;
+          if (c2.bestRoadD2 >= minRoadBarrierClearSq && pitOk) {
+            foundHW = testHW;
+            break;
+          }
+        }
+        if (foundHW !== null) {
+          safeHW[String(side)] = foundHW;
+        } else {
+          safeHW[String(side)] = ROAD_HALF_WIDTH + 0.45;
+          suppressed[String(side)] = true;
+        }
+      }
+    }
+
+    s.getBarrierHalfWidth = (sideSign) => safeHW[sideSign > 0 ? '1' : '-1'];
+    s.isBarrierSuppressed = (sideSign) => suppressed[sideSign > 0 ? '1' : '-1'];
+  }
+
   // Core unified drivable ribbons shared directly with Rapier PhysicsWorld:
   // Terrain has explicit road+pit cutouts; left/right shoulders are strictly separated outside asphalt edges
   const terrainGeo = buildTerrainGeometry(samples, pitSamples, preset);
