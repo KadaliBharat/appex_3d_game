@@ -102,25 +102,25 @@ function mergePartGeometries(parts) {
 }
 
 function addUpperBodyAndHeadParts(parts, { hipY, leanX = 0, hasCap = true, armPose = 'relaxed' }) {
-  // Sculpted 5-sided tapered torso jacket (~20 tris)
-  const torso = new THREE.CylinderGeometry(0.18, 0.145, 0.48, 5);
+  // Sculpted 4-sided tapered torso jacket
+  const torso = new THREE.CylinderGeometry(0.18, 0.145, 0.48, 4);
   torso.scale(1.22, 1.0, 0.72);
   torso.translate(0, hipY + 0.25, 0);
   if (leanX) torso.rotateX(leanX);
   parts.push({ geo: torso, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.18 });
 
-  // Neck + sculpted ovoid human head (6x4 sphere = 36 tris)
-  const neck = new THREE.CylinderGeometry(0.052, 0.072, 0.11, 5, 1, true);
+  // Neck + sculpted ovoid human head
+  const neck = new THREE.CylinderGeometry(0.052, 0.072, 0.11, 4, 1, true);
   neck.translate(0, hipY + 0.54, leanX * 0.44);
   parts.push({ geo: neck, color: 0xffffff, skinMask: 1.0, armMask: 0.25 });
 
-  const head = new THREE.SphereGeometry(0.10, 6, 4);
+  const head = new THREE.SphereGeometry(0.10, 5, 3);
   head.scale(0.88, 1.08, 0.96);
   head.translate(0, hipY + 0.67, leanX * 0.46 + 0.01);
   parts.push({ geo: head, color: 0xffffff, skinMask: 1.0, armMask: 0.32 });
 
   if (hasCap) {
-    const crown = new THREE.SphereGeometry(0.105, 6, 3, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    const crown = new THREE.SphereGeometry(0.105, 5, 2, 0, Math.PI * 2, 0, Math.PI * 0.52);
     crown.scale(0.92, 0.96, 1.0);
     crown.translate(0, hipY + 0.69, leanX * 0.46);
     parts.push({ geo: crown, color: 0xd1d5db, clothMask: 0.72, armMask: 0.32 });
@@ -130,7 +130,7 @@ function addUpperBodyAndHeadParts(parts, { hipY, leanX = 0, hasCap = true, armPo
     brim.translate(0, hipY + 0.70, leanX * 0.46 + 0.10);
     parts.push({ geo: brim, color: 0x1e2530, clothMask: 0.25, armMask: 0.32 });
   } else {
-    const hair = new THREE.SphereGeometry(0.103, 6, 3, 0, Math.PI * 2, 0, Math.PI * 0.6);
+    const hair = new THREE.SphereGeometry(0.103, 5, 2, 0, Math.PI * 2, 0, Math.PI * 0.6);
     hair.scale(0.93, 1.02, 1.03);
     hair.rotateX(-0.22);
     hair.translate(0, hipY + 0.69, leanX * 0.46 - 0.014);
@@ -231,11 +231,9 @@ function createStandingSpectatorGeo() {
  * and tailored team/spectator apparel while keeping natural breathing/applause motion.
  */
 function createAnimatedCrowdMaterial(uniforms) {
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.85,
-    metalness: 0.02,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -293,9 +291,8 @@ function createAnimatedCrowdMaterial(uniforms) {
  * Animated fluttering spectator flag material driven by `uCrowdTime`.
  */
 function createAnimatedFlagMaterial(uniforms) {
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     color: 0xffffff,
-    roughness: 0.62,
     side: THREE.DoubleSide,
   });
 
@@ -963,7 +960,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
     if (!items.length) return;
     const zones = new Map();
     for (const it of items) {
-      const key = `${Math.round(it.pos.x / 150)},${Math.round(it.pos.z / 150)}`;
+      const key = `${Math.round(it.pos.x / 95)},${Math.round(it.pos.z / 95)}`;
       let list = zones.get(key);
       if (!list) {
         list = [];

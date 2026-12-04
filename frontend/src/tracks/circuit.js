@@ -45,9 +45,9 @@ function buildTunnels(group, samples, tunnelSegments, pbr) {
   const innerConcreteMat = new THREE.MeshStandardMaterial({
     map: pbr?.concrete?.map || null,
     normalMap: pbr?.concrete?.normalMap || null,
-    color: 0x5a6373,
-    emissive: 0x332b20,
-    emissiveIntensity: 0.42,
+    color: 0x626c7c,
+    emissive: 0x453726,
+    emissiveIntensity: 0.68,
     roughness: 0.82,
     side: THREE.DoubleSide,
   });
@@ -59,7 +59,7 @@ function buildTunnels(group, samples, tunnelSegments, pbr) {
   const lampStripMat = new THREE.MeshStandardMaterial({
     color: 0xfff8dc,
     emissive: 0xffd584,
-    emissiveIntensity: 3.4,
+    emissiveIntensity: 3.6,
     roughness: 0.25,
   });
 
@@ -140,15 +140,8 @@ function buildTunnels(group, samples, tunnelSegments, pbr) {
         stripInst.setMatrixAt(idx, d.matrix);
       });
       stripInst.instanceMatrix.needsUpdate = true;
+      stripInst.computeBoundingSphere();
       group.add(stripInst);
-    }
-
-    for (const frac of [0.22, 0.5, 0.78]) {
-      const lIdx = Math.round(startIdx + (endIdx - startIdx) * frac);
-      const ls = samples[lIdx];
-      const ptLight = new THREE.PointLight(0xffe0b2, 78, 76, 1.3);
-      ptLight.position.set(ls.point.x, ls.point.y + archHeight - 1.2, ls.point.z);
-      group.add(ptLight);
     }
   }
 }

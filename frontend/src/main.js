@@ -254,6 +254,7 @@ async function bootstrap() {
       cameraRig.snap(playerRacer.mesh, circuit.getGroundHeightAt);
       engine.updateShadowFocus(playerRacer.slot.x, playerRacer.slot.z);
     }
+    engine.invalidateShadows();
     hud.updateRaceTelemetry(raceManager.getSnapshot(), circuit, 0);
   }
 
@@ -307,7 +308,21 @@ async function bootstrap() {
   hud.setLoadingProgress(0.92, 'Spawning Grid & Compiling Shaders...');
   await nextFrame();
   buildGrid(hud.selectedCarId, hud.selectedColor);
+  // Pre-warm all AI LOD levels so LOD transitions never compile shaders mid-race
+  const _lodRestore = [];
+  engine.scene.traverse((obj) => {
+    if (obj.isLOD) {
+      for (const ch of obj.children) {
+        if (!ch.visible) {
+          _lodRestore.push(ch);
+          ch.visible = true;
+        }
+      }
+    }
+  });
   engine.renderer.compile(engine.scene, engine.camera);
+  for (const ch of _lodRestore) ch.visible = false;
+  engine.invalidateShadows();
 
   const input = new InputController({
     onCameraToggle() {
@@ -383,7 +398,7 @@ async function bootstrap() {
   function tick() {
     window.requestAnimationFrame(tick);
 
-    const frameDt = Math.min(0.05, clock.getDelta());
+    const frameDt = Math.min(0.036, clock.getDelta());
     elapsed += frameDt;
     smoothedFrameMs = smoothedFrameMs * 0.9 + frameDt * 1000 * 0.1;
     if (collisionAudioCooldown > 0) collisionAudioCooldown = Math.max(0, collisionAudioCooldown - frameDt);
@@ -436,7 +451,7 @@ async function bootstrap() {
       } else {
         cameraRig.updateMenuOrbit(playerRacer.mesh, elapsed);
       }
-      engine.renderer.render(engine.scene, engine.camera);
+      engine.render(false);
       return;
     }
 
@@ -479,7 +494,7 @@ async function bootstrap() {
     accumulator += frameDt;
     const tPhyStart = performance.now();
     let phySteps = 0;
-    while (accumulator >= FIXED_DT && phySteps < 3) {
+    while (accumulator >= FIXED_DT && phySteps < 2) {
       physics.stepFixed(FIXED_DT);
       accumulator -= FIXED_DT;
       phySteps += 1;
@@ -632,7 +647,7 @@ async function bootstrap() {
     hud.updateRaceTelemetry(snapshot, circuit, frameDt, { inTunnel, trackDebug });
 
     engine.updateSky(elapsed);
-    engine.renderer.render(engine.scene, engine.camera);
+    engine.render();
   }
 
   tick();

@@ -80,13 +80,11 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
   });
 
   const fenceTex = createCatchFenceTexture(128);
-  const fenceMat = new THREE.MeshStandardMaterial({
+  const fenceMat = new THREE.MeshLambertMaterial({
     map: fenceTex,
     alphaTest: 0.35,
     transparent: false,
     side: THREE.DoubleSide,
-    roughness: 0.45,
-    metalness: 0.6,
   });
 
   const railTransforms = [];
@@ -250,14 +248,25 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
 
   function addInstanced(geo, mat, mats, cast = true) {
     if (!mats.length) return null;
-    const inst = new THREE.InstancedMesh(geo, mat, mats.length);
-    mats.forEach((m, idx) => inst.setMatrixAt(idx, m));
-    inst.instanceMatrix.needsUpdate = true;
-    inst.castShadow = cast;
-    inst.receiveShadow = true;
-    inst.frustumCulled = false;
-    group.add(inst);
-    return inst;
+    const quadBuckets = [[], [], [], []];
+    for (const m of mats) {
+      const qIdx = (m.elements[12] >= 0 ? 1 : 0) + (m.elements[14] >= 0 ? 2 : 0);
+      quadBuckets[qIdx].push(m);
+    }
+    let lastInst = null;
+    for (const bucket of quadBuckets) {
+      if (!bucket.length) continue;
+      const inst = new THREE.InstancedMesh(geo, mat, bucket.length);
+      bucket.forEach((m, idx) => inst.setMatrixAt(idx, m));
+      inst.instanceMatrix.needsUpdate = true;
+      inst.castShadow = cast;
+      inst.receiveShadow = true;
+      inst.computeBoundingSphere();
+      inst.frustumCulled = true;
+      group.add(inst);
+      lastInst = inst;
+    }
+    return lastInst;
   }
 
   addInstanced(new THREE.BoxGeometry(1, 1, 1), railMat, railTransforms, false);
@@ -350,31 +359,43 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       poleSpots.push({ s, side, hw, px, pz });
     }
   }
-  const poleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.26, 12.2, 8), postMat, poleSpots.length);
   const lampHeadMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
     emissive: 0xfff3d1,
     emissiveIntensity: 0.95,
   });
-  const headInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.9, 0.36, 0.6), lampHeadMat, poleSpots.length);
-  poleSpots.forEach(({ s, side, hw, px, pz }, idx) => {
-    const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
-    dummy.position.set(px, s.point.y + 5.8, pz);
-    dummy.rotation.set(0, yaw, 0);
-    dummy.scale.setScalar(1);
-    dummy.updateMatrix();
-    poleInst.setMatrixAt(idx, dummy.matrix);
+  const poleGeo = new THREE.CylinderGeometry(0.14, 0.26, 12.2, 8);
+  const headGeo = new THREE.BoxGeometry(1.9, 0.36, 0.6);
+  const poleQuadBuckets = [[], [], [], []];
+  for (const spot of poleSpots) {
+    const qIdx = (spot.px >= 0 ? 1 : 0) + (spot.pz >= 0 ? 2 : 0);
+    poleQuadBuckets[qIdx].push(spot);
+  }
+  for (const bucket of poleQuadBuckets) {
+    if (!bucket.length) continue;
+    const poleInst = new THREE.InstancedMesh(poleGeo, postMat, bucket.length);
+    const headInst = new THREE.InstancedMesh(headGeo, lampHeadMat, bucket.length);
+    bucket.forEach(({ s, side, hw, px, pz }, idx) => {
+      const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
+      dummy.position.set(px, s.point.y + 5.8, pz);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      poleInst.setMatrixAt(idx, dummy.matrix);
 
-    dummy.position.set(s.point.x + s.right.x * side * (hw + 0.85), s.point.y + 11.8, s.point.z + s.right.z * side * (hw + 0.85));
-    dummy.rotation.set(0, yaw + Math.PI * 0.5, 0);
-    dummy.updateMatrix();
-    headInst.setMatrixAt(idx, dummy.matrix);
-  });
-  poleInst.instanceMatrix.needsUpdate = true;
-  headInst.instanceMatrix.needsUpdate = true;
-  poleInst.frustumCulled = false;
-  headInst.frustumCulled = false;
-  group.add(poleInst, headInst);
+      dummy.position.set(s.point.x + s.right.x * side * (hw + 0.85), s.point.y + 11.8, s.point.z + s.right.z * side * (hw + 0.85));
+      dummy.rotation.set(0, yaw + Math.PI * 0.5, 0);
+      dummy.updateMatrix();
+      headInst.setMatrixAt(idx, dummy.matrix);
+    });
+    poleInst.instanceMatrix.needsUpdate = true;
+    headInst.instanceMatrix.needsUpdate = true;
+    poleInst.computeBoundingSphere();
+    headInst.computeBoundingSphere();
+    poleInst.frustumCulled = true;
+    headInst.frustumCulled = true;
+    group.add(poleInst, headInst);
+  }
 
   // FIA Corner Apex Chevron Warning Boards outside sharp braking curves
   const chevronTexL = createApexChevronTexture(false);
@@ -523,17 +544,17 @@ export function buildLandscapeScenery(group, samples, preset) {
     }
   }
 
-  const barkMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1e, roughness: 0.94 });
-  const pineCoreMat = new THREE.MeshStandardMaterial({ color: 0x183418, roughness: 0.92 });
-  const oakCoreMat = new THREE.MeshStandardMaterial({ color: 0x22461d, roughness: 0.90 });
+  const barkMat = new THREE.MeshLambertMaterial({ color: 0x3b2a1e });
+  const pineCoreMat = new THREE.MeshLambertMaterial({ color: 0x183418 });
+  const oakCoreMat = new THREE.MeshLambertMaterial({ color: 0x22461d });
 
-  const pineTex = createFoliageTexture(512, 'pine');
-  const oakTex = createFoliageTexture(512, 'oak');
-  const bushTex = createFoliageTexture(512, 'bush');
+  const pineTex = createFoliageTexture(256, 'pine');
+  const oakTex = createFoliageTexture(256, 'oak');
+  const bushTex = createFoliageTexture(256, 'bush');
 
-  const pineMat = new THREE.MeshStandardMaterial({ map: pineTex, alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.86 });
-  const oakMat = new THREE.MeshStandardMaterial({ map: oakTex, alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.84 });
-  const bushMat = new THREE.MeshStandardMaterial({ map: bushTex, alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.88 });
+  const pineMat = new THREE.MeshLambertMaterial({ map: pineTex, alphaTest: 0.36, side: THREE.DoubleSide });
+  const oakMat = new THREE.MeshLambertMaterial({ map: oakTex, alphaTest: 0.36, side: THREE.DoubleSide });
+  const bushMat = new THREE.MeshLambertMaterial({ map: bushTex, alphaTest: 0.36, side: THREE.DoubleSide });
 
   const treeGroups = [[], [], [], []];
   for (const t of validTrees) {
@@ -549,20 +570,18 @@ export function buildLandscapeScenery(group, samples, preset) {
     new THREE.Color(0xaec89d),
   ];
 
-  const trunkGeoPine = new THREE.CylinderGeometry(0.14, 0.42, 7.6, 6);
-  const coreGeoPine = new THREE.ConeGeometry(1.65, 6.8, 6);
+  const trunkGeoPine = new THREE.CylinderGeometry(0.14, 0.42, 7.6, 5);
+  const coreGeoPine = new THREE.ConeGeometry(1.65, 6.8, 5);
   const boughGeoPine = new THREE.PlaneGeometry(5.2, 4.8);
-  const trunkGeoOak = new THREE.CylinderGeometry(0.24, 0.56, 4.8, 6);
+  const trunkGeoOak = new THREE.CylinderGeometry(0.24, 0.56, 4.8, 5);
   const coreGeoOak = new THREE.DodecahedronGeometry(2.05, 0);
   const crownGeoOak = new THREE.PlaneGeometry(5.8, 4.9);
   const bushCardGeo = new THREE.PlaneGeometry(3.1, 2.2);
   const oakOffsets = [
     [0, 5.4, 0],
-    [1.2, 4.8, 0.8],
-    [-1.1, 4.9, -0.9],
-    [0.7, 5.9, -1.0],
-    [-0.8, 5.3, 1.1],
-    [0, 6.4, 0.1],
+    [1.1, 4.8, 0.8],
+    [-1.0, 5.0, -0.9],
+    [0, 6.2, 0.1],
   ];
 
   for (const qTrees of treeGroups) {
@@ -574,7 +593,7 @@ export function buildLandscapeScenery(group, samples, preset) {
     if (pines.length > 0) {
       const trunkInst = new THREE.InstancedMesh(trunkGeoPine, barkMat, pines.length);
       const coreInst = new THREE.InstancedMesh(coreGeoPine, pineCoreMat, pines.length);
-      const boughsPerTree = 6;
+      const boughsPerTree = 4;
       const boughInst = new THREE.InstancedMesh(boughGeoPine, pineMat, pines.length * boughsPerTree);
 
       pines.forEach((p, idx) => {
@@ -594,8 +613,8 @@ export function buildLandscapeScenery(group, samples, preset) {
 
         for (let b = 0; b < boughsPerTree; b += 1) {
           const tier = Math.floor(b / 2);
-          const yOff = (3.4 + tier * 2.0) * p.scale;
-          const wScale = (1.22 - tier * 0.24) * p.scale;
+          const yOff = (3.3 + tier * 2.8) * p.scale;
+          const wScale = (1.22 - tier * 0.34) * p.scale;
           dummy.position.set(p.x, p.y + yOff, p.z);
           dummy.rotation.set(0.14, p.rot + (b % 2) * (Math.PI * 0.5) + tier * 0.42, 0);
           dummy.scale.set(wScale, wScale, wScale);
@@ -674,23 +693,30 @@ export function buildLandscapeScenery(group, samples, preset) {
     }
   }
 
-  // Granite / Limestone Hillside Boulder Outcrops
+  // Granite / Limestone Hillside Boulder Outcrops (quadrant frustum culled)
   if (validRocks.length > 0) {
-    const rockInst = new THREE.InstancedMesh(
-      new THREE.DodecahedronGeometry(1.0, 0),
-      new THREE.MeshStandardMaterial({ color: 0x6f685f, roughness: 0.92 }),
-      validRocks.length
-    );
-    validRocks.forEach((r, idx) => {
-      dummy.position.set(r.x, r.y, r.z);
-      dummy.rotation.set(r.rot * 0.3, r.rot, r.rot * 0.2);
-      dummy.scale.set(r.sx, r.sy, r.sz);
-      dummy.updateMatrix();
-      rockInst.setMatrixAt(idx, dummy.matrix);
-    });
-    rockInst.receiveShadow = true;
-    rockInst.frustumCulled = false;
-    group.add(rockInst);
+    const rockGeo = new THREE.DodecahedronGeometry(1.0, 0);
+    const rockMat = new THREE.MeshLambertMaterial({ color: 0x6f685f });
+    const rockBuckets = [[], [], [], []];
+    for (const r of validRocks) {
+      rockBuckets[(r.x >= 0 ? 1 : 0) + (r.z >= 0 ? 2 : 0)].push(r);
+    }
+    for (const bucket of rockBuckets) {
+      if (!bucket.length) continue;
+      const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, bucket.length);
+      bucket.forEach((r, idx) => {
+        dummy.position.set(r.x, r.y, r.z);
+        dummy.rotation.set(r.rot * 0.3, r.rot, r.rot * 0.2);
+        dummy.scale.set(r.sx, r.sy, r.sz);
+        dummy.updateMatrix();
+        rockInst.setMatrixAt(idx, dummy.matrix);
+      });
+      rockInst.instanceMatrix.needsUpdate = true;
+      rockInst.receiveShadow = true;
+      rockInst.computeBoundingSphere();
+      rockInst.frustumCulled = true;
+      group.add(rockInst);
+    }
   }
 
   // Outer Perimeter Service Road ring outside circuit (matching Reference 1 perimeter service lane)

@@ -84,7 +84,7 @@ export class RaceAudioEngine {
     this.inFlightFetches = new Map();
     this.loopBounds = new Map(); // url -> { loopStart, loopEnd }
     this.manifestLoaded = false;
-    this.totalExpectedBuffers = SPORTS_CARS.length * (ENGINE_LOOP_KEYS.length + ENGINE_ONESHOT_KEYS.length) + SFX_KEYS.length;
+    this.totalExpectedBuffers = (ENGINE_LOOP_KEYS.length + ENGINE_ONESHOT_KEYS.length) + (SPORTS_CARS.length - 1) * 2 + SFX_KEYS.length;
     this.loadedCount = 0;
 
     this.activePlayerCarId = SPORTS_CARS[0].id;
@@ -96,6 +96,11 @@ export class RaceAudioEngine {
     this.backfireCooldown = 0;
     this.wasActive = false;
     this.preloadPromise = null;
+    this._playerNodesDirty = true;
+    this._sfxNodesDirty = true;
+    this._aiBuffersDirty = true;
+    this._audioUpdateAcc = 0;
+    this._aiAudioUpdateAcc = 0;
   }
 
   _initGraph() {
@@ -188,11 +193,13 @@ export class RaceAudioEngine {
     return task;
   }
 
-  async preloadCarBank(carId) {
+  async preloadCarBank(carId, customKeys = null) {
     const spec = getCarSpec(carId);
     const base = spec.audioProfile?.basePath || `./audio/engines/${spec.id}`;
-    const keys = [...ENGINE_LOOP_KEYS, ...ENGINE_ONESHOT_KEYS];
+    const keys = customKeys || [...ENGINE_LOOP_KEYS, ...ENGINE_ONESHOT_KEYS];
     const results = await Promise.all(keys.map((k) => this._fetchAndDecode(`${base}/${k}.ogg`)));
+    this._playerNodesDirty = true;
+    this._aiBuffersDirty = true;
     return results.every(Boolean);
   }
 
@@ -202,6 +209,7 @@ export class RaceAudioEngine {
     if (irBuf && this.tunnelConvolver && !this.tunnelConvolver.buffer) {
       this.tunnelConvolver.buffer = irBuf;
     }
+    this._sfxNodesDirty = true;
     this._ensureSfxLoopNodes();
     return results.every(Boolean);
   }
@@ -251,12 +259,14 @@ export class RaceAudioEngine {
       await this._loadManifest();
       await Promise.all([this.preloadSfxBank(), this.preloadCarBank(priorityCarId || this.activePlayerCarId)]);
       this._ensurePlayerLoopNodes();
-      // Background-load remaining AI vehicles cleanly
+      // Only decode mid + high OGGs for AI cars (AI rigs never play idle/redline/shift/start stems)
       for (const car of SPORTS_CARS) {
         if (car.id !== this.activePlayerCarId) {
-          await this.preloadCarBank(car.id);
+          await this.preloadCarBank(car.id, ['mid', 'high']);
+          await new Promise((r) => setTimeout(r, 12));
         }
       }
+      this._aiBuffersDirty = true;
       this._refreshAiLoopBuffers();
     })();
     return this.preloadPromise;
@@ -298,11 +308,12 @@ export class RaceAudioEngine {
 
   _rebuildPlayerLoopNodes() {
     this._stopPlayerLoopNodes();
+    this._playerNodesDirty = true;
     this._ensurePlayerLoopNodes();
   }
 
   _ensurePlayerLoopNodes() {
-    if (!this.ready || !this.ctx) return;
+    if (!this.ready || !this.ctx || !this._playerNodesDirty) return;
     const spec = getCarSpec(this.activePlayerCarId);
     const base = spec.audioProfile?.basePath || `./audio/engines/${spec.id}`;
     const existingCar = this.playerLayers.get('_carId');
@@ -310,12 +321,16 @@ export class RaceAudioEngine {
       this._stopPlayerLoopNodes();
     }
 
+    let missingAny = false;
     for (let kIdx = 0; kIdx < ENGINE_LOOP_KEYS.length; kIdx += 1) {
       const key = ENGINE_LOOP_KEYS[kIdx];
       if (this.playerLayers.has(key)) continue;
       const url = `${base}/${key}.ogg`;
       const buf = this.bufferCache.get(url);
-      if (!buf) continue;
+      if (!buf) {
+        missingAny = true;
+        continue;
+      }
       const gain = this.ctx.createGain();
       gain.gain.value = 0;
       const src = this.ctx.createBufferSource();
@@ -327,10 +342,11 @@ export class RaceAudioEngine {
     if (this.playerLayers.size > 0) {
       this.playerLayers.set('_carId', spec.id);
     }
+    if (!missingAny) this._playerNodesDirty = false;
   }
 
   _ensureSfxLoopNodes() {
-    if (!this.ready || !this.ctx) return;
+    if (!this.ready || !this.ctx || !this._sfxNodesDirty) return;
     const loopConfigs = [
       { key: 'tyre_screech', bus: this.sfxBus, offset: 0.0 },
       { key: 'tyre_rolling', bus: this.sfxBus, offset: 0.1 },
@@ -341,12 +357,16 @@ export class RaceAudioEngine {
       { key: 'crowd_ambience', bus: this.ambienceBus, offset: 0.0 },
       { key: 'tunnel_ambience', bus: this.ambienceBus, offset: 0.3 },
     ];
+    let missingAny = false;
     for (let i = 0; i < loopConfigs.length; i += 1) {
       const cfg = loopConfigs[i];
       if (this.sfxLoops.has(cfg.key)) continue;
       const url = `./audio/sfx/${cfg.key}.ogg`;
       const buf = this.bufferCache.get(url);
-      if (!buf) continue;
+      if (!buf) {
+        missingAny = true;
+        continue;
+      }
       const gain = this.ctx.createGain();
       gain.gain.value = 0;
       const src = this.ctx.createBufferSource();
@@ -355,6 +375,7 @@ export class RaceAudioEngine {
       this._configureAndStartLoop(src, url, buf, cfg.offset);
       this.sfxLoops.set(cfg.key, { src, gain });
     }
+    if (!missingAny) this._sfxNodesDirty = false;
   }
 
   _ensureAiRigCount(count) {
@@ -389,18 +410,25 @@ export class RaceAudioEngine {
   }
 
   _refreshAiLoopBuffers(aiCars = null) {
-    if (!this.ready || !this.ctx || !this.aiVoices.length) return;
+    if (!this.ready || !this.ctx || !this.aiVoices.length || !this._aiBuffersDirty) return;
+    let missingAny = false;
     for (let i = 0; i < this.aiVoices.length; i += 1) {
       const rig = this.aiVoices[i];
       const targetCarId = aiCars?.[i]?.carSpec?.id || rig.carId;
-      if (!targetCarId) continue;
+      if (!targetCarId) {
+        missingAny = true;
+        continue;
+      }
       const spec = getCarSpec(targetCarId);
       const base = spec.audioProfile?.basePath || `./audio/engines/${spec.id}`;
       const lowUrl = `${base}/mid.ogg`;
       const highUrl = `${base}/high.ogg`;
       const lowBuf = this.bufferCache.get(lowUrl);
       const highBuf = this.bufferCache.get(highUrl);
-      if (!lowBuf || !highBuf) continue;
+      if (!lowBuf || !highBuf) {
+        missingAny = true;
+        continue;
+      }
       if (rig.carId === spec.id && rig.lowSrc && rig.highSrc) continue;
 
       try {
@@ -419,6 +447,7 @@ export class RaceAudioEngine {
 
       rig.carId = spec.id;
     }
+    if (!missingAny) this._aiBuffersDirty = false;
   }
 
   _playBufferOneShot(url, volume = 0.25, playbackRate = 1.0, bus = null) {
@@ -581,9 +610,8 @@ export class RaceAudioEngine {
     if (this.backfireCooldown > 0) this.backfireCooldown = Math.max(0, this.backfireCooldown - dt);
 
     if (!active) {
-      if (this.wasActive) {
-        this.wasActive = false;
-      }
+      if (!this.wasActive) return;
+      this.wasActive = false;
       for (const key of ENGINE_LOOP_KEYS) {
         const node = this.playerLayers.get(key);
         node?.gain?.gain.setTargetAtTime(0, now, 0.08);
@@ -632,20 +660,18 @@ export class RaceAudioEngine {
       ? clamp((layerState.normRpm - 0.25) * 0.58, 0, 0.46)
       : 0;
 
-    const gainMap = {
-      ...layerState.gains,
-      overrun: overrunGain,
-    };
-    const rateMap = {
-      ...layerState.rates,
-      overrun: layerState.rates.decel,
-    };
+    // Pace continuous Web Audio parameter scheduling at ~30 Hz without dropping responsiveness
+    this._audioUpdateAcc += dt;
+    if (this._audioUpdateAcc < 0.032) return;
+    this._audioUpdateAcc = 0;
 
     for (const key of ENGINE_LOOP_KEYS) {
       const node = this.playerLayers.get(key);
       if (!node) continue;
-      node.gain.gain.setTargetAtTime((gainMap[key] || 0) * 0.36 * carGainMult, now, 0.045);
-      node.src.playbackRate.setTargetAtTime(rateMap[key] || 1, now, 0.05);
+      const gainVal = key === 'overrun' ? overrunGain : (layerState.gains[key] || 0);
+      const rateVal = key === 'overrun' ? layerState.rates.decel : (layerState.rates[key] || 1);
+      node.gain.gain.setTargetAtTime(gainVal * 0.36 * carGainMult, now, 0.045);
+      node.src.playbackRate.setTargetAtTime(rateVal, now, 0.05);
     }
 
     const road = computeSurfaceAndRoadState({
@@ -698,11 +724,16 @@ export class RaceAudioEngine {
 
     const now = this.ctx.currentTime;
     if (!active || !listenerPos) {
+      if (!this._aiWasActive) return;
+      this._aiWasActive = false;
       for (const rig of this.aiVoices) {
         rig.masterGain.gain.setTargetAtTime(0, now, 0.08);
       }
       return;
     }
+    this._aiWasActive = true;
+    this._aiAudioFrame = (this._aiAudioFrame || 0) + 1;
+    if ((this._aiAudioFrame & 1) === 1) return;
 
     // Prioritize only up to 3 closest audible AI racers so 5 opponents never mask player audio
     let audibleCount = 0;
@@ -745,6 +776,9 @@ export class RaceAudioEngine {
 
   updateCrowdAmbience({ active = false, excitement = 0.25 } = {}) {
     if (!this.ready || !this.ctx || this.ctx.state !== 'running') return;
+    if (this._crowdWasActive === active && Math.abs((this._lastCrowdExcite ?? -1) - excitement) < 0.03) return;
+    this._crowdWasActive = active;
+    this._lastCrowdExcite = excitement;
     this._ensureSfxLoopNodes();
     const node = this.sfxLoops.get('crowd_ambience');
     if (!node) return;

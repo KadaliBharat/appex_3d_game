@@ -3,8 +3,8 @@ import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 export const QUALITY_PRESETS = Object.freeze({
   low: { label: 'LOW', maxDpr: 0.85, shadowSize: 512, shadows: true, envIntensity: 0.85, fogDensity: 0.00105 },
-  medium: { label: 'MEDIUM', maxDpr: 1.0, shadowSize: 1024, shadows: true, envIntensity: 1.0, fogDensity: 0.00086 },
-  high: { label: 'HIGH', maxDpr: 1.2, shadowSize: 1024, shadows: true, envIntensity: 1.15, fogDensity: 0.00072 },
+  medium: { label: 'MEDIUM', maxDpr: 0.95, shadowSize: 768, shadows: true, envIntensity: 1.0, fogDensity: 0.00086 },
+  high: { label: 'HIGH', maxDpr: 1.1, shadowSize: 1024, shadows: true, envIntensity: 1.15, fogDensity: 0.00072 },
 });
 
 export const LIGHTING_THEMES = Object.freeze({
@@ -110,6 +110,8 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
   renderer.toneMappingExposure = 1.04;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0xb6cde0, preset.fogDensity);
@@ -138,13 +140,15 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
   let hasHdrBg = false;
   let lastShadowX = 0;
   let lastShadowZ = 108;
+  let shadowFrame = 0;
+  let shadowDirty = true;
   const sunDir = new THREE.Vector3(...LIGHTING_THEMES.daylight.sunDir).normalize();
   const sunLight = new THREE.DirectionalLight(LIGHTING_THEMES.daylight.sunColor, LIGHTING_THEMES.daylight.sunIntensity);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
   sunLight.shadow.camera.near = 10;
-  sunLight.shadow.camera.far = 360;
-  const span = 62;
+  sunLight.shadow.camera.far = 240;
+  const span = 46;
   sunLight.shadow.camera.left = -span;
   sunLight.shadow.camera.right = span;
   sunLight.shadow.camera.top = span;
@@ -164,12 +168,15 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
   const updateSunTarget = (x, z) => {
     lastShadowX = x;
     lastShadowZ = z;
-    const snap = 2.0;
+    const snap = 4.0;
     const sx = Math.round(x / snap) * snap;
     const sz = Math.round(z / snap) * snap;
-    sunLight.target.position.set(sx, 0, sz);
-    sunLight.position.set(sx + sunDir.x * 160, sunDir.y * 160, sz + sunDir.z * 160);
-    sunLight.target.updateMatrixWorld();
+    if (sunLight.target.position.x !== sx || sunLight.target.position.z !== sz) {
+      sunLight.target.position.set(sx, 0, sz);
+      sunLight.position.set(sx + sunDir.x * 130, sunDir.y * 130, sz + sunDir.z * 130);
+      sunLight.target.updateMatrixWorld();
+      shadowDirty = true;
+    }
   };
   updateSunTarget(0, 108);
 
@@ -195,6 +202,7 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
     sky.mesh.visible = currentLighting === 'sunset' || !hasHdrBg;
     scene.environmentIntensity = preset.envIntensity * (currentLighting === 'sunset' ? 0.68 : 1.0);
     updateSunTarget(lastShadowX, lastShadowZ);
+    shadowDirty = true;
     return currentLighting;
   };
 
@@ -239,6 +247,7 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
         sunLight.shadow.map = null;
       }
     }
+    shadowDirty = true;
   };
 
   const handleResize = () => {
@@ -276,6 +285,17 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
     },
     updateShadowFocus(x, z) {
       updateSunTarget(x, z);
+    },
+    render(periodicShadow = true) {
+      shadowFrame += 1;
+      if (shadowDirty || (periodicShadow && (shadowFrame & 1) === 0)) {
+        renderer.shadowMap.needsUpdate = true;
+        shadowDirty = false;
+      }
+      renderer.render(scene, camera);
+    },
+    invalidateShadows() {
+      shadowDirty = true;
     },
     handleResize,
   };

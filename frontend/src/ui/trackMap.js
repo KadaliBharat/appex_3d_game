@@ -35,6 +35,27 @@ function hexNumToCss(hex) {
   return `#${n.toString(16).padStart(6, '0')}`;
 }
 
+const _baseLayerCache = new Map();
+
+function getCachedCircuitBaseCanvas(circuit, bounds, w, h, pad, expanded) {
+  if (typeof document === 'undefined') return null;
+  const key = `${circuit.trackId || 'track'}|${w}x${h}|${expanded ? 1 : 0}`;
+  const cached = _baseLayerCache.get(key);
+  if (cached) return cached;
+  const offscreen = document.createElement('canvas');
+  offscreen.width = w;
+  offscreen.height = h;
+  const offCtx = offscreen.getContext('2d');
+  if (!offCtx) return null;
+  drawCircuitBase(offCtx, circuit, bounds, w, h, pad, { expanded });
+  if (_baseLayerCache.size >= 8) {
+    const oldestKey = _baseLayerCache.keys().next().value;
+    _baseLayerCache.delete(oldestKey);
+  }
+  _baseLayerCache.set(key, offscreen);
+  return offscreen;
+}
+
 function drawCircuitBase(ctx, circuit, bounds, w, h, pad, { expanded = false, preview = false } = {}) {
   const samples = circuit.samples;
 
@@ -143,7 +164,12 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
   const pad = expanded ? 52 : 22;
 
   ctx.clearRect(0, 0, w, h);
-  drawCircuitBase(ctx, circuit, bounds, w, h, pad, { expanded });
+  const baseCanvas = getCachedCircuitBaseCanvas(circuit, bounds, w, h, pad, expanded);
+  if (baseCanvas) {
+    ctx.drawImage(baseCanvas, 0, 0);
+  } else {
+    drawCircuitBase(ctx, circuit, bounds, w, h, pad, { expanded });
+  }
 
   // Render all checkpoints (1..5), highlighting next active gate prominently
   const cps = circuit.checkpoints || [];
