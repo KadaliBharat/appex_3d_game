@@ -101,7 +101,7 @@ const WHEEL_SLOT_CANDIDATES = [
  * stationary brake calipers/rotors, clearcoat metallic paint, polycarbonate
  * light lenses, tinted windows, and brake glow materials for one template mesh.
  */
-function wireVehicleRig(spec, templateScene, { color, flakeNormalMap }) {
+function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex = 0 }) {
   const bodyPivot = new THREE.Group();
   const modelRoot = templateScene.clone(true);
   const scale = spec.modelScale || 1.0;
@@ -118,11 +118,13 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap }) {
   let primaryPaintMat = null;
   const brakeLightMats = [];
   let headlightMat = null;
+  const isDetailLod = lodIndex === 0;
+  const castMainShadow = lodIndex <= 1;
 
   modelRoot.traverse((obj) => {
     if (!obj.isMesh) return;
-    obj.castShadow = true;
-    obj.receiveShadow = true;
+    obj.castShadow = castMainShadow;
+    obj.receiveShadow = lodIndex <= 1;
 
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     const nextMats = mats.map((orig) => {
@@ -131,16 +133,23 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap }) {
 
       const mName = orig.name || '';
       if (isPaintMaterialName(mName)) {
-        const cloned = new THREE.MeshPhysicalMaterial({
-          color: paintColor.clone(),
-          metalness: spec.paintMetalness ?? 0.42,
-          roughness: spec.paintRoughness ?? 0.15,
-          clearcoat: spec.paintClearcoat ?? 1.0,
-          clearcoatRoughness: 0.04,
-          envMapIntensity: 1.45,
-          normalMap: flakeNormalMap || null,
-          normalScale: flakeNormalMap ? new THREE.Vector2(0.1, 0.1) : new THREE.Vector2(1, 1),
-        });
+        const cloned = isDetailLod
+          ? new THREE.MeshPhysicalMaterial({
+              color: paintColor.clone(),
+              metalness: spec.paintMetalness ?? 0.42,
+              roughness: spec.paintRoughness ?? 0.15,
+              clearcoat: spec.paintClearcoat ?? 1.0,
+              clearcoatRoughness: 0.04,
+              envMapIntensity: 1.45,
+              normalMap: flakeNormalMap || null,
+              normalScale: flakeNormalMap ? new THREE.Vector2(0.1, 0.1) : new THREE.Vector2(1, 1),
+            })
+          : new THREE.MeshStandardMaterial({
+              color: paintColor.clone(),
+              metalness: spec.paintMetalness ?? 0.42,
+              roughness: Math.max(0.14, (spec.paintRoughness ?? 0.15) * 1.15),
+              envMapIntensity: 1.35,
+            });
         cloned.name = mName;
         primaryPaintMat = cloned;
         sharedClonedMats.set(orig.uuid, cloned);
@@ -167,35 +176,52 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap }) {
       }
 
       if (isLightLensMaterialName(mName)) {
-        const cloned = new THREE.MeshPhysicalMaterial({
-          color: new THREE.Color(0xeef6ff),
-          metalness: 0.02,
-          roughness: 0.04,
-          transparent: true,
-          opacity: 0.14,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.03,
-          envMapIntensity: 1.8,
-          depthWrite: false,
-        });
+        obj.castShadow = false;
+        const cloned = isDetailLod
+          ? new THREE.MeshPhysicalMaterial({
+              color: new THREE.Color(0xeef6ff),
+              metalness: 0.02,
+              roughness: 0.04,
+              transparent: true,
+              opacity: 0.14,
+              clearcoat: 1.0,
+              clearcoatRoughness: 0.03,
+              envMapIntensity: 1.8,
+              depthWrite: false,
+            })
+          : new THREE.MeshStandardMaterial({
+              color: new THREE.Color(0xdbeafe),
+              metalness: 0.1,
+              roughness: 0.15,
+              transparent: true,
+              opacity: 0.25,
+              depthWrite: false,
+            });
         cloned.name = mName;
         sharedClonedMats.set(orig.uuid, cloned);
         return cloned;
       }
 
       if (isGlassMaterialName(mName)) {
-        const cloned = new THREE.MeshPhysicalMaterial({
-          color: new THREE.Color(0x0b1522),
-          metalness: 0.08,
-          roughness: 0.05,
-          transparent: true,
-          opacity: 0.42,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.03,
-          envMapIntensity: 1.75,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        });
+        obj.castShadow = false;
+        const cloned = isDetailLod
+          ? new THREE.MeshPhysicalMaterial({
+              color: new THREE.Color(0x0b1522),
+              metalness: 0.08,
+              roughness: 0.05,
+              transparent: true,
+              opacity: 0.42,
+              clearcoat: 1.0,
+              clearcoatRoughness: 0.03,
+              envMapIntensity: 1.75,
+              depthWrite: false,
+              side: THREE.DoubleSide,
+            })
+          : new THREE.MeshStandardMaterial({
+              color: new THREE.Color(0x0b1522),
+              metalness: 0.15,
+              roughness: 0.12,
+            });
         cloned.name = mName;
         sharedClonedMats.set(orig.uuid, cloned);
         return cloned;
@@ -297,15 +323,15 @@ function configureCarInstance(spec, templates, { color, flakeNormalMap }) {
   const rigs = [];
   if (templates.length > 1) {
     const lod = new THREE.LOD();
-    const distances = [0, 18, 48];
+    const distances = [0, 14, 28];
     templates.forEach((tpl, idx) => {
-      const rig = wireVehicleRig(spec, tpl, { color, flakeNormalMap });
-      lod.addLevel(rig.bodyPivot, distances[idx] ?? idx * 24);
+      const rig = wireVehicleRig(spec, tpl, { color, flakeNormalMap, lodIndex: idx });
+      lod.addLevel(rig.bodyPivot, distances[idx] ?? idx * 14);
       rigs.push(rig);
     });
     carRoot.add(lod);
   } else {
-    const rig = wireVehicleRig(spec, templates[0], { color, flakeNormalMap });
+    const rig = wireVehicleRig(spec, templates[0], { color, flakeNormalMap, lodIndex: 0 });
     carRoot.add(rig.bodyPivot);
     rigs.push(rig);
   }

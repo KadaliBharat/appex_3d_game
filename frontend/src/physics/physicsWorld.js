@@ -68,10 +68,10 @@ export async function createPhysicsWorld(circuit) {
   const vehicles = [];
   let tractionControl = true;
 
-  // Fallback deep safety ground plane covering full circuit terrain basin
-  const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1.5, 0));
+  // Fallback deep safety ground plane covering full ~4.0 km circuit terrain basin
+  const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(40, -1.5, -300));
   world.createCollider(
-    RAPIER.ColliderDesc.cuboid(700, 1.0, 700)
+    RAPIER.ColliderDesc.cuboid(1200, 1.0, 1200)
       .setFriction(0.85)
       .setCollisionGroups(GROUP_GROUND),
     groundBody

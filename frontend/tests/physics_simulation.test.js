@@ -252,8 +252,8 @@ test('GP Circuit banking, gravel/kerb surface zones, and high-speed AI lap progr
     rm.startCountdown(2);
     for (let i = 0; i < 200; i += 1) rm.update(DT);
 
-    // Simulate up to 75s (4500 ticks) until leader crosses into Lap 2 cleanly
-    for (let step = 0; step < 4500; step += 1) {
+    // Simulate up to 130s (7800 ticks) until leader crosses into Lap 2 cleanly across the ~4 km GP lap
+    for (let step = 0; step < 7800; step += 1) {
       for (const ai of ais) ai.update(DT, vehicles, true);
       physics.stepFixed(DT);
       rm.update(DT);
@@ -261,7 +261,7 @@ test('GP Circuit banking, gravel/kerb surface zones, and high-speed AI lap progr
     }
 
     const lapSnap = rm.getSnapshot();
-    assert.ok(lapSnap.playerLap >= 2, `AI must complete a full 1.6km GP lap cleanly (got lap=${lapSnap.playerLap}, cp=${lapSnap.playerCheckpoint})`);
+    assert.ok(lapSnap.playerLap >= 2, `AI must complete a full 4.0km GP lap cleanly (got lap=${lapSnap.playerLap}, cp=${lapSnap.playerCheckpoint})`);
 
     for (const [idx, v] of vehicles.entries()) {
       const p = v.chassisBody.translation();
@@ -298,15 +298,23 @@ test('All tracks maintain smooth corner radii above roadHalfWidth with zero supp
 
 test('Controlled handbrake drift holds stable slip angle without spinning out and recovers on release', async () => {
   const baseCircuit = buildCircuitCoreData('gp-circuit');
+  const s0 = baseCircuit.samples[0];
   const openCircuit = {
     ...baseCircuit,
-    roadHalfWidth: 500,
-    barrierHalfWidth: 500,
+    samples: baseCircuit.samples.map((s) => ({ ...s, getBarrierHalfWidth: () => 900 })),
+    roadHalfWidth: 900,
+    barrierHalfWidth: 900,
+    getTrackSurfaceGeometryData: () => ({
+      roadPos: new Float32Array([-900, 0, -900, -900, 0, 900, 900, 0, 900, 900, 0, -900]),
+      roadIdx: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    }),
+    getNearestSample: () => ({ index: 0, sample: { ...s0, getBarrierHalfWidth: () => 900 } }),
+    getGroundHeightAt: () => 0,
     getSurfaceInfoAt: (x, z, hint) => ({
       surface: 'asphalt',
       offTrack: false,
       nearest: baseCircuit.getNearestSample(x, z, hint),
-      barrierHW: 500,
+      barrierHW: 900,
     }),
   };
 
@@ -319,12 +327,11 @@ test('Controlled handbrake drift holds stable slip angle without spinning out an
   for (const c of toRemove) physics.world.removeCollider(c, false);
 
   try {
-    const s0 = baseCircuit.samples[0];
     const v = physics.addVehicle(SPORTS_CARS[0], {
-      x: s0.point.x,
-      y: s0.point.y,
-      z: s0.point.z,
-      yaw: Math.atan2(s0.tangent.x, s0.tangent.z),
+      x: 0,
+      y: 0,
+      z: 0,
+      yaw: 0,
     });
 
     for (let i = 0; i < 190; i += 1) {

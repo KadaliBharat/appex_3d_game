@@ -106,7 +106,8 @@ async function bootstrap() {
   hud.setVolumeValues(audio.getVolumes());
 
   hud.setLoadingProgress(0.08, 'Initializing WebGL2 Engine...');
-  engine = createRenderEngine(canvas, 'high');
+  engine = createRenderEngine(canvas, hud.selectedQuality);
+  if (circuit?.setQuality) circuit.setQuality(hud.selectedQuality);
   if (!engine) {
     document.getElementById('loading-overlay')?.classList.add('hidden');
     webglError?.classList.remove('hidden');
@@ -122,6 +123,7 @@ async function bootstrap() {
   hud.setLoadingProgress(0.38, 'Building Grand Prix Circuit & Scenery...');
   await nextFrame();
   circuit = createCircuit(engine.scene, pbrTextures, activeTrackId);
+  circuit.setQuality?.(hud.selectedQuality);
   if (debugTrack) circuit.setTrackDebugMode?.(true);
   flakeNormalMap = createCarPaintFlakeNormalMap(128);
 

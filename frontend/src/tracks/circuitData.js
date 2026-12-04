@@ -2,31 +2,31 @@ import * as THREE from 'three';
 
 export const ROAD_HALF_WIDTH = 7.6;
 export const BARRIER_HALF_WIDTH = 11.6;
-export const SAMPLES_COUNT = 640;
+export const SAMPLES_COUNT = 800;
 
 /**
- * Primary International Grand Prix Circuit spline inspired by undulating Iberian/European
- * circuits (Portimao elevation sweeps + Foro Sol twin-grandstand stadium bowl chicane +
- * technical hairpins + fast S-bends), sharing the flat Y=0 Main Pit Straight along Z=108.
+ * Full-scale (~4.0 km) International Grand Prix Circuit spline inspired by undulating
+ * Iberian/European circuits (fast DRS straight, Portimao elevation sweeps, technical hairpins,
+ * Alpine Ridge sweepers, and Foro Sol twin-grandstand Stadium Bowl finish).
  */
 const GP_CIRCUIT_POINTS = [
-  new THREE.Vector3(-96, 0.0, 108),    // Pit Exit / Final Corner exit onto Main Straight (Y=0)
-  new THREE.Vector3(-18, 0.0, 108),    // Starting Grid area (flat Y=0)
-  new THREE.Vector3(64, 0.0, 108),     // Start/Finish Gantry (x=40) into T1 braking run (flat Y=0)
-  new THREE.Vector3(148, 0.5, 106),    // Turn 1 heavy braking entry
-  new THREE.Vector3(212, 3.8, 72),     // Turn 1 sweeping uphill right-hander
-  new THREE.Vector3(234, 9.2, 6),      // Turn 2 climbing fast sweeper
-  new THREE.Vector3(174, 13.6, -42),   // Turn 3 ridge crest S-bend apex
-  new THREE.Vector3(226, 10.2, -108),  // Turn 4 downhill fast S-bend exit
-  new THREE.Vector3(208, 4.6, -182),   // Turn 5 downhill braking zone (gravel trap)
-  new THREE.Vector3(122, 1.8, -206),   // Turn 5 wide hairpin apex & exit
-  new THREE.Vector3(52, 5.4, -144),    // Turn 6 uphill mid-sector curve
-  new THREE.Vector3(-20, 9.6, -182),   // Turn 7 ridge kink left
-  new THREE.Vector3(-98, 11.2, -204),  // Turn 8 back straight braking crest
-  new THREE.Vector3(-196, 7.6, -168),  // Turn 8 parabolic bowl corner (alpine grandstand)
-  new THREE.Vector3(-224, 3.6, -104),  // Turn 9 sweeping parabolic descent
-  new THREE.Vector3(-196, 2.5, -62),   // Turn 10 fast braking entry
-  new THREE.Vector3(-156, 1.9, -28),   // Turn 10 smooth infield apex
+  new THREE.Vector3(-88, 0.0, 108),    // Pit Exit / Final Corner exit onto Main Straight (Y=0)
+  new THREE.Vector3(105, 0.0, 108),    // Starting Grid & Gantry (Y=0)
+  new THREE.Vector3(440, 0.0, 106),    // Long flat-out DRS straight (~530m straight)
+  new THREE.Vector3(650, 3.6, 55),     // Turn 1 heavy braking & sweeping crest
+  new THREE.Vector3(730, 9.2, -95),    // Turn 2 uphill fast sweeper (Hilltop Stand)
+  new THREE.Vector3(565, 13.8, -245),  // Turn 3 Portimao Ridge crest drop
+  new THREE.Vector3(665, 16.5, -430),  // Turn 4 fast S-bend exit
+  new THREE.Vector3(500, 12.8, -620),  // Turn 5 downhill braking zone (gravel trap)
+  new THREE.Vector3(280, 8.6, -715),   // Turn 5 Hairpin apex & exit (Grandstand)
+  new THREE.Vector3(120, 6.4, -540),   // Turn 6 infield sweeping left
+  new THREE.Vector3(-60, 10.4, -690),  // Turn 7 long climbing curve
+  new THREE.Vector3(-320, 14.2, -700), // Back Ridge high-speed straight
+  new THREE.Vector3(-565, 11.2, -560), // Turn 8 Alpine Bowl outer sweep
+  new THREE.Vector3(-640, 6.8, -320),  // Turn 8-9 parabolic descent
+  new THREE.Vector3(-470, 3.8, -165),  // Turn 9 sweeping fast bend
+  new THREE.Vector3(-255, 2.4, -102),  // Turn 10 fast infield entry
+  new THREE.Vector3(-156, 1.8, -32),   // Turn 10 smooth infield apex
   new THREE.Vector3(-174, 1.3, 12),    // Stadium Bowl Entry (Turn 11)
   new THREE.Vector3(-200, 0.8, 44),    // Foro Sol Stadium Bowl West Sweep
   new THREE.Vector3(-184, 0.35, 82),   // Final Horseshoe Bend (Turn 13)
@@ -38,22 +38,22 @@ export const TRACK_PRESETS = [
     id: 'gp-circuit',
     name: 'Apex International Circuit',
     shortName: 'GP CIRCUIT',
-    subtitle: 'Grand Prix Stadium & Ridge',
+    subtitle: 'Full 4.0 km Grand Prix Stadium & Ridge',
     controlPoints: GP_CIRCUIT_POINTS,
     hillAmplitude: 1.05,
-    treeCount: 1150,
+    treeCount: 700,
     grassPalette: [0x527a37, 0x3b5e28, 0x6f6e4b],
     asphaltTint: 0x515761,
     tunnels: [],
     hasStadiumBowl: true,
     cornerNames: [
-      [0.08, 'TURN 1 · CREST'],
-      [0.21, 'TURN 3 · RIDGE ESSES'],
-      [0.34, 'TURN 5 · HAIRPIN'],
-      [0.52, 'TURN 8 · ALPINE BOWL'],
-      [0.72, 'TURN 10 · INFIELD'],
-      [0.82, 'STADIUM CHICANE'],
-      [0.92, 'FINAL HORSESHOE'],
+      [0.12, 'TURN 1 · DRS CREST'],
+      [0.26, 'TURN 3 · RIDGE ESSES'],
+      [0.40, 'TURN 5 · HAIRPIN'],
+      [0.68, 'TURN 8 · ALPINE BOWL'],
+      [0.83, 'TURN 10 · INFIELD'],
+      [0.90, 'STADIUM CHICANE'],
+      [0.96, 'FINAL HORSESHOE'],
     ],
   },
 ];
@@ -177,9 +177,9 @@ function buildRunoffSegmentRibbon(samples, startIdx, endIdx, sideSign, innerLat,
 }
 
 const BOWL_TERRACE_PADS = [
-  { x: 256, z: 26, y: 4.65, rx: 46, rz: 46 },    // Turn 1 / Turn 2 Hilltop Crest Stand
-  { x: 162, z: -230, y: 3.25, rx: 52, rz: 44 },  // Turn 5 Hairpin Grandstand
-  { x: -222, z: -194, y: 6.05, rx: 48, rz: 46 }, // Turn 8 Alpine Amphitheater
+  { x: 644, z: 100, y: 2.35, rx: 48, rz: 46 },    // Turn 1 / Turn 2 Hilltop Crest Stand
+  { x: 568, z: -612, y: 13.15, rx: 52, rz: 46 },  // Turn 5 Hairpin Grandstand
+  { x: -496, z: -662, y: 12.25, rx: 48, rz: 46 }, // Turn 8 Alpine Amphitheater
 ];
 
 const STD_TERRACE_PADS = [
@@ -196,9 +196,9 @@ export function sampleTerrainHillHeight(x, z, minTrackDist, trackY, hillAmplitud
     const blend = Math.min(1, (minTrackDist - flatCutoff) / 48);
     const smooth = blend * blend * (3 - 2 * blend);
 
-    // Mediterranean / European GP hillside terrain (Portimao + Alpine foothills)
-    const edgeDist = Math.max(0, Math.hypot(x * 0.85, z * 0.96) - 255);
-    const rimLift = Math.min(44, edgeDist * 0.16);
+    // Mediterranean / European GP hillside terrain surrounding full 4 km basin
+    const edgeDist = Math.max(0, Math.hypot((x - 40) * 0.85, (z + 300) * 0.96) - 640);
+    const rimLift = Math.min(48, edgeDist * 0.14);
     const ridgeA = Math.sin(x * 0.013 + 0.5) * Math.cos(z * 0.012 - 0.3) * 9.8;
     const ridgeB = Math.sin((x + z) * 0.022) * 4.4 + Math.cos((x - z) * 0.018) * 3.8;
     const detail = Math.sin(x * 0.055) * Math.cos(z * 0.052) * 0.9;
@@ -249,12 +249,13 @@ function pointSegDistXZ(px, pz, ax, az, bx, bz) {
 }
 
 function buildTerrainGeometry(samples, pitSamples, preset) {
-  const sizeX = 1160;
-  const sizeZ = 1040;
-  const segsX = 180;
-  const segsZ = 160;
+  const sizeX = 2100;
+  const sizeZ = 1660;
+  const segsX = 128;
+  const segsZ = 104;
   const baseGeo = new THREE.PlaneGeometry(sizeX, sizeZ, segsX, segsZ);
   baseGeo.rotateX(-Math.PI / 2);
+  baseGeo.translate(40, 0, -300);
 
   const basePos = baseGeo.attributes.position;
   const baseIdx = baseGeo.index;
@@ -449,7 +450,7 @@ function buildTerrainGeometry(samples, pitSamples, preset) {
   const skirtIdx = [];
   let skirtVertOffset = vCount;
 
-  const skirtOffsets = [-0.5, 4.2, 11.5];
+  const skirtOffsets = [-0.5, 5.5, 19.5];
   for (const side of [-1, 1]) {
     const cols = skirtOffsets.length;
     const baseVert = skirtVertOffset;
@@ -541,7 +542,7 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
   for (let i = 0; i < SAMPLES_COUNT; i += 1) {
     const pt = curve.getPointAt(i / SAMPLES_COUNT);
     // Keep main Start/Finish straight strictly flat Y=0 so grid boxes & pit wall align seamlessly
-    if (pt.z > 98 && pt.x > -110 && pt.x < 108) {
+    if (pt.z > 98 && pt.x > -110 && pt.x < 150) {
       pt.y = 0;
     }
     rawPoints.push(pt);
@@ -699,7 +700,7 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     new THREE.Vector3(6, 0.0, 123.6),
     new THREE.Vector3(74, 0.0, 123.6),
     new THREE.Vector3(106, 0.0, 114.0),
-    new THREE.Vector3(136, 0.2, 106.5),
+    new THREE.Vector3(136, 0.0, 108.0),
   ];
   const pitCurve = new THREE.CatmullRomCurve3(pitLanePoints, false, 'catmullrom', 0.45);
   const pitSamples = [];
@@ -778,7 +779,7 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
       const bzTarget = s.point.z + s.bankedRight.z * side * targetHW;
       const clr = minClearanceFromCorridors(bxTarget, bzTarget, i);
 
-      const inPitBlendZone = s.point.z > 94 && s.point.x > -120 && s.point.x < 130;
+      const inPitBlendZone = s.point.z > 94 && s.point.x > -125 && s.point.x < 148;
       const pitBlocked = !inPitBlendZone && clr.bestPitD2 < minPitBarrierClearSq;
       if (clr.bestRoadD2 < minRoadBarrierClearSq || pitBlocked) {
         let foundHW = null;

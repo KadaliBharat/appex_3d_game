@@ -114,13 +114,13 @@ function addUpperBodyAndHeadParts(parts, { hipY, leanX = 0, hasCap = true, armPo
   neck.translate(0, hipY + 0.54, leanX * 0.44);
   parts.push({ geo: neck, color: 0xffffff, skinMask: 1.0, armMask: 0.25 });
 
-  const head = new THREE.SphereGeometry(0.10, 5, 3);
+  const head = new THREE.SphereGeometry(0.10, 4, 3);
   head.scale(0.88, 1.08, 0.96);
   head.translate(0, hipY + 0.67, leanX * 0.46 + 0.01);
   parts.push({ geo: head, color: 0xffffff, skinMask: 1.0, armMask: 0.32 });
 
   if (hasCap) {
-    const crown = new THREE.SphereGeometry(0.105, 5, 2, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    const crown = new THREE.SphereGeometry(0.105, 4, 2, 0, Math.PI * 2, 0, Math.PI * 0.52);
     crown.scale(0.92, 0.96, 1.0);
     crown.translate(0, hipY + 0.69, leanX * 0.46);
     parts.push({ geo: crown, color: 0xd1d5db, clothMask: 0.72, armMask: 0.32 });
@@ -130,7 +130,7 @@ function addUpperBodyAndHeadParts(parts, { hipY, leanX = 0, hasCap = true, armPo
     brim.translate(0, hipY + 0.70, leanX * 0.46 + 0.10);
     parts.push({ geo: brim, color: 0x1e2530, clothMask: 0.25, armMask: 0.32 });
   } else {
-    const hair = new THREE.SphereGeometry(0.103, 5, 2, 0, Math.PI * 2, 0, Math.PI * 0.6);
+    const hair = new THREE.SphereGeometry(0.103, 4, 2, 0, Math.PI * 2, 0, Math.PI * 0.6);
     hair.scale(0.93, 1.02, 1.03);
     hair.rotateX(-0.22);
     hair.translate(0, hipY + 0.69, leanX * 0.46 - 0.014);
@@ -139,36 +139,36 @@ function addUpperBodyAndHeadParts(parts, { hipY, leanX = 0, hasCap = true, armPo
 
   for (const sgn of [-1, 1]) {
     if (armPose === 'cheering') {
-      const upper = new THREE.CylinderGeometry(0.056, 0.048, 0.25, 4, 1, true);
+      const upper = new THREE.BoxGeometry(0.088, 0.24, 0.088);
       upper.rotateZ(sgn * 0.85);
       upper.rotateX(-0.45);
       upper.translate(sgn * 0.24, hipY + 0.50, 0.08);
       parts.push({ geo: upper, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.65 });
 
-      const fore = new THREE.CylinderGeometry(0.044, 0.036, 0.24, 4);
+      const fore = new THREE.BoxGeometry(0.072, 0.23, 0.072);
       fore.rotateZ(sgn * 0.28);
       fore.rotateX(-0.35);
       fore.translate(sgn * 0.32, hipY + 0.68, 0.15);
       parts.push({ geo: fore, color: 0xffffff, skinMask: 1.0, armMask: 0.92 });
     } else if (armPose === 'lap') {
-      const upper = new THREE.CylinderGeometry(0.056, 0.048, 0.24, 4, 1, true);
+      const upper = new THREE.BoxGeometry(0.088, 0.23, 0.088);
       upper.rotateX(0.32);
       upper.rotateZ(-sgn * 0.12);
       upper.translate(sgn * 0.21, hipY + 0.34, 0.05);
       parts.push({ geo: upper, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.35 });
 
-      const fore = new THREE.CylinderGeometry(0.044, 0.035, 0.22, 4);
+      const fore = new THREE.BoxGeometry(0.070, 0.21, 0.070);
       fore.rotateX(1.22);
       fore.rotateY(-sgn * 0.24);
       fore.translate(sgn * 0.16, hipY + 0.19, 0.20);
       parts.push({ geo: fore, color: 0xffffff, skinMask: 1.0, armMask: 0.42 });
     } else {
-      const upper = new THREE.CylinderGeometry(0.056, 0.048, 0.26, 4, 1, true);
+      const upper = new THREE.BoxGeometry(0.088, 0.25, 0.088);
       upper.rotateZ(-sgn * 0.08);
       upper.translate(sgn * 0.22, hipY + 0.32, 0.01);
       parts.push({ geo: upper, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.32 });
 
-      const fore = new THREE.CylinderGeometry(0.044, 0.034, 0.23, 4);
+      const fore = new THREE.BoxGeometry(0.070, 0.22, 0.070);
       fore.rotateX(0.18);
       fore.translate(sgn * 0.23, hipY + 0.12, 0.04);
       parts.push({ geo: fore, color: 0xffffff, skinMask: 1.0, armMask: 0.45 });
@@ -178,20 +178,6 @@ function addUpperBodyAndHeadParts(parts, { hipY, leanX = 0, hasCap = true, armPo
 
 function createSeatedSpectatorGeo() {
   const parts = [];
-  for (const sgn of [-1, 1]) {
-    const thigh = new THREE.CylinderGeometry(0.080, 0.070, 0.36, 4, 1, true);
-    thigh.rotateX(Math.PI * 0.5);
-    thigh.translate(sgn * 0.105, 0.16, 0.18);
-    parts.push({ geo: thigh, color: 0x1e2a3a, clothMask: 0.18 });
-
-    const calf = new THREE.CylinderGeometry(0.068, 0.052, 0.38, 4, 1, true);
-    calf.translate(sgn * 0.105, -0.02, 0.34);
-    parts.push({ geo: calf, color: 0x1e2a3a, clothMask: 0.18 });
-
-    const shoe = new THREE.BoxGeometry(0.095, 0.065, 0.19);
-    shoe.translate(sgn * 0.105, -0.22, 0.38);
-    parts.push({ geo: shoe, color: 0x14171d, clothMask: 0.0 });
-  }
   addUpperBodyAndHeadParts(parts, { hipY: 0.17, leanX: 0.06, hasCap: true, armPose: 'lap' });
   return mergePartGeometries(parts);
 }
@@ -542,7 +528,7 @@ function buildGrandstandArchitecture(
   const worldQuat = new THREE.Quaternion();
   stand.getWorldQuaternion(worldQuat);
 
-  const spacingX = 0.96;
+  const spacingX = 1.48;
   const cols = Math.floor((width - 2.4) / spacingX);
 
   for (let t = 0; t < tiers; t += 1) {
@@ -553,9 +539,9 @@ function buildGrandstandArchitecture(
       // Leave clean clear stairways down the aisles
       if (aislePositions.some((ax) => Math.abs(sx - ax) < aisleWidth * 0.56)) continue;
 
-      // Occasional empty seat gap (12%) so crowd density looks realistic rather than brick-solid
+      // Occasional empty seat gap so crowd density looks realistic while keeping GPU draw fast
       const r = seededRand(c * 131 + t * 97 + Math.round(x + z), 19);
-      if (r < 0.12) continue;
+      if (r < 0.22) continue;
 
       const jitterX = (seededRand(c, t + 7) - 0.5) * 0.14;
       const jitterZ = (seededRand(c, t + 13) - 0.5) * 0.1;
@@ -838,12 +824,12 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
 
     // Turn 1 / Turn 2 Hilltop Crest Bleacher Stand (overlooking climbing sweeping section)
     buildGrandstandArchitecture(group, {
-      x: 256,
-      y: 4.8,
-      z: 26,
-      rotY: -Math.PI * 0.46,
+      x: 644,
+      y: 2.5,
+      z: 100,
+      rotY: -2.69,
       width: 68,
-      tiers: 8,
+      tiers: 7,
       hasRoof: true,
       hasJumbotron: false,
       hasCables: false,
@@ -853,12 +839,12 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
 
     // Turn 5 Hairpin Hillside Grandstand (Portimao style sweeping ridge stand)
     buildGrandstandArchitecture(group, {
-      x: 162,
-      y: 3.4,
-      z: -230,
-      rotY: 0.16,
+      x: 568,
+      y: 13.3,
+      z: -612,
+      rotY: -0.71,
       width: 74,
-      tiers: 9,
+      tiers: 8,
       hasRoof: true,
       hasJumbotron: true,
       hasCables: false,
@@ -866,12 +852,12 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       ledTex,
     });
 
-    // Turn 8 Alpine Amphitheater Natural Hillside Spectator Bank (matching Reference 4)
+    // Turn 8 Alpine Amphitheater Natural Hillside Spectator Bank
     buildGrandstandArchitecture(group, {
-      x: -222,
-      y: 6.2,
-      z: -194,
-      rotY: Math.PI * 0.24,
+      x: -496,
+      y: 12.4,
+      z: -662,
+      rotY: 0.55,
       width: 64,
       tiers: 7,
       hasRoof: false,
@@ -960,7 +946,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
     if (!items.length) return;
     const zones = new Map();
     for (const it of items) {
-      const key = `${Math.round(it.pos.x / 95)},${Math.round(it.pos.z / 95)}`;
+      const key = `${Math.round(it.pos.x / 68)},${Math.round(it.pos.z / 68)}`;
       let list = zones.get(key);
       if (!list) {
         list = [];

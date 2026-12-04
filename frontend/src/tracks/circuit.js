@@ -20,14 +20,12 @@ import { buildLandscapeScenery, buildSafetyInfrastructure } from './environmentS
 export { TRACK_PRESETS, getTrackPreset, buildCircuitCoreData };
 
 function buildTerrainMesh(terrainGeo, pbr) {
+  // Lightweight Standard material (diffuse grass map + vertex hills + IBL sky bounce, without per-pixel normal/roughness derivatives)
   const mat = new THREE.MeshStandardMaterial({
     map: pbr?.grass?.map || null,
-    normalMap: pbr?.grass?.normalMap || null,
-    roughnessMap: pbr?.grass?.roughnessMap || null,
-    normalScale: new THREE.Vector2(1.15, 1.15),
     vertexColors: true,
     color: 0xffffff,
-    roughness: 0.92,
+    roughness: 0.94,
     metalness: 0.0,
   });
 

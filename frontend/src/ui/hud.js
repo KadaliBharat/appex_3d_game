@@ -20,7 +20,7 @@ export class GameHUD {
     this.selectedColor = SPORTS_CARS[0].defaultColor;
     this.selectedTrackId = TRACK_PRESETS[0].id;
     this.selectedLaps = 3;
-    this.selectedQuality = 'high';
+    this.selectedQuality = 'medium';
     this.selectedLighting = 'daylight';
     this.menuCameraMode = 'showroom';
     this.fpsVisible = false;
@@ -82,7 +82,7 @@ export class GameHUD {
         <div class="top-status">
           <button id="btn-tc" class="chip-btn" type="button">TC ON</button>
           <button id="btn-mute" class="chip-btn" type="button">AUDIO ON</button>
-          <span id="quality-chip" class="status-chip">HIGH</span>
+          <span id="quality-chip" class="status-chip">MEDIUM</span>
           <span id="cam-chip" class="status-chip">CHASE CAM</span>
           <span id="fps-chip" class="status-chip hidden">60 FPS</span>
         </div>
@@ -139,8 +139,8 @@ export class GameHUD {
               <button type="button" class="pill-opt active" data-laps="3">3 LAPS</button>
               <button type="button" class="pill-opt" data-laps="5">5 LAPS</button>
               <button type="button" class="pill-opt" data-qual="low">LOW</button>
-              <button type="button" class="pill-opt" data-qual="medium">MED</button>
-              <button type="button" class="pill-opt active" data-qual="high">HIGH</button>
+              <button type="button" class="pill-opt active" data-qual="medium">MED</button>
+              <button type="button" class="pill-opt" data-qual="high">HIGH</button>
             </div>
           </div>
         </div>
@@ -280,8 +280,8 @@ export class GameHUD {
           <h2>RACE PAUSED</h2>
           <div class="pill-row" style="margin-bottom:0.85rem">
             <button type="button" class="pill-opt" data-pause-qual="low">QUALITY: LOW</button>
-            <button type="button" class="pill-opt" data-pause-qual="medium">QUALITY: MED</button>
-            <button type="button" class="pill-opt active" data-pause-qual="high">QUALITY: HIGH</button>
+            <button type="button" class="pill-opt active" data-pause-qual="medium">QUALITY: MED</button>
+            <button type="button" class="pill-opt" data-pause-qual="high">QUALITY: HIGH</button>
           </div>
           <div class="audio-mixer-card">
             <div class="mixer-row">
