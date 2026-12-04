@@ -49,7 +49,7 @@ function heightBufferToNormalTexture(heightBuf, size, strength = 2.0, repeatX = 
   return tex;
 }
 
-function configureTex(tex, { isColor = false, repeatX = 1, repeatY = 1, anisotropy = isColor ? 4 : 2 } = {}) {
+function configureTex(tex, { isColor = false, repeatX = 1, repeatY = 1, anisotropy = 2 } = {}) {
   if (!tex) return null;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
@@ -149,7 +149,7 @@ export function createKerbTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -242,7 +242,7 @@ export function createRoadMarkingsTexture(size = 1024) {
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(1, 95);
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -276,7 +276,7 @@ export function createGreenRunoffTexture(size = 256) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -316,7 +316,7 @@ export function createGravelTexture(size = 256) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 

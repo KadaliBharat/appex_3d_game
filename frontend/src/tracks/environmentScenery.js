@@ -314,7 +314,7 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     });
     huts.instanceMatrix.needsUpdate = true;
     roofs.instanceMatrix.needsUpdate = true;
-    huts.castShadow = true;
+    huts.castShadow = false;
     group.add(huts, roofs);
   }
 
@@ -340,7 +340,7 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     if (tooClose) return;
     const board = new THREE.Mesh(
       new THREE.BoxGeometry(1.15, 1.15, 0.08),
-      new THREE.MeshStandardMaterial({ map: bTex, roughness: 0.45 })
+      new THREE.MeshLambertMaterial({ map: bTex, emissive: 0x181818 })
     );
     board.position.set(bx, sample.point.y + 1.45, bz);
     board.rotation.y = yaw;
@@ -571,7 +571,7 @@ export function buildLandscapeScenery(group, samples, preset) {
 
   const treeBucketMap = new Map();
   for (const t of validTrees) {
-    const key = `${Math.round(t.x / 220)},${Math.round(t.z / 220)}`;
+    const key = `${Math.round(t.x / 380)},${Math.round(t.z / 380)}`;
     let list = treeBucketMap.get(key);
     if (!list) {
       list = [];
@@ -580,6 +580,10 @@ export function buildLandscapeScenery(group, samples, preset) {
     list.push(t);
   }
   const treeGroups = Array.from(treeBucketMap.values());
+  const sceneryInsts = [];
+  const registerSceneryInst = (inst, mult = 1) => {
+    sceneryInsts.push({ inst, maxCount: inst.count, mult });
+  };
   const dummy = new THREE.Object3D();
   const paletteTints = [
     new THREE.Color(0xffffff),
@@ -598,9 +602,8 @@ export function buildLandscapeScenery(group, samples, preset) {
   const bushCardGeo = new THREE.PlaneGeometry(3.1, 2.2);
   const oakOffsets = [
     [0, 5.4, 0],
-    [1.1, 4.8, 0.8],
-    [-1.0, 5.0, -0.9],
-    [0, 6.2, 0.1],
+    [1.05, 4.9, 0.75],
+    [-0.95, 5.3, -0.8],
   ];
 
   for (const qTrees of treeGroups) {
@@ -612,7 +615,7 @@ export function buildLandscapeScenery(group, samples, preset) {
     if (pines.length > 0) {
       const trunkInst = new THREE.InstancedMesh(trunkGeoPine, barkMat, pines.length);
       const coreInst = new THREE.InstancedMesh(coreGeoPine, pineCoreMat, pines.length);
-      const boughsPerTree = 4;
+      const boughsPerTree = 3;
       const boughInst = new THREE.InstancedMesh(boughGeoPine, pineMat, pines.length * boughsPerTree);
 
       pines.forEach((p, idx) => {
@@ -632,10 +635,10 @@ export function buildLandscapeScenery(group, samples, preset) {
 
         for (let b = 0; b < boughsPerTree; b += 1) {
           const tier = Math.floor(b / 2);
-          const yOff = (3.3 + tier * 2.8) * p.scale;
+          const yOff = (3.4 + tier * 2.7) * p.scale;
           const wScale = (1.22 - tier * 0.34) * p.scale;
           dummy.position.set(p.x, p.y + yOff, p.z);
-          dummy.rotation.set(0.14, p.rot + (b % 2) * (Math.PI * 0.5) + tier * 0.42, 0);
+          dummy.rotation.set(0.14, p.rot + b * (Math.PI / 3) + tier * 0.35, 0);
           dummy.scale.set(wScale, wScale, wScale);
           dummy.updateMatrix();
           const bIdx = idx * boughsPerTree + b;
@@ -648,6 +651,9 @@ export function buildLandscapeScenery(group, samples, preset) {
       boughInst.computeBoundingSphere();
       if (coreInst.instanceColor) coreInst.instanceColor.needsUpdate = true;
       if (boughInst.instanceColor) boughInst.instanceColor.needsUpdate = true;
+      registerSceneryInst(trunkInst, 1);
+      registerSceneryInst(coreInst, 1);
+      registerSceneryInst(boughInst, boughsPerTree);
       group.add(trunkInst, coreInst, boughInst);
     }
 
@@ -688,17 +694,20 @@ export function buildLandscapeScenery(group, samples, preset) {
       crownInst.computeBoundingSphere();
       if (coreInst.instanceColor) coreInst.instanceColor.needsUpdate = true;
       if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+      registerSceneryInst(trunkInst, 1);
+      registerSceneryInst(coreInst, 1);
+      registerSceneryInst(crownInst, cardsPerOak);
       group.add(trunkInst, coreInst, crownInst);
     }
 
     if (bushes.length > 0) {
-      const cardsPerBush = 3;
+      const cardsPerBush = 2;
       const bushInst = new THREE.InstancedMesh(bushCardGeo, bushMat, bushes.length * cardsPerBush);
       bushes.forEach((b, idx) => {
         const tint = paletteTints[Math.floor(b.tintRand * paletteTints.length) % paletteTints.length];
         for (let c = 0; c < cardsPerBush; c += 1) {
           dummy.position.set(b.x, b.y + 0.9 * b.scale, b.z);
-          dummy.rotation.set(0.18, b.rot + c * (Math.PI / 3), 0);
+          dummy.rotation.set(0.18, b.rot + c * (Math.PI * 0.5), 0);
           dummy.scale.setScalar(b.scale * 0.88);
           dummy.updateMatrix();
           const bIdx = idx * cardsPerBush + c;
@@ -708,18 +717,19 @@ export function buildLandscapeScenery(group, samples, preset) {
       });
       bushInst.computeBoundingSphere();
       if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
+      registerSceneryInst(bushInst, cardsPerBush);
       group.add(bushInst);
     }
   }
 
-  // Granite / Limestone Hillside Boulder Outcrops (220m cell frustum culled)
+  // Granite / Limestone Hillside Boulder Outcrops (380m cell frustum culled)
   if (validRocks.length > 0) {
     const rockGeo = new THREE.DodecahedronGeometry(1.0, 0);
     const rockMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x161411 });
     const rockTints = [new THREE.Color(0x7d766b), new THREE.Color(0x8e8679), new THREE.Color(0x6b6760)];
     const rockMap = new Map();
     for (const r of validRocks) {
-      const key = `${Math.round(r.x / 220)},${Math.round(r.z / 220)}`;
+      const key = `${Math.round(r.x / 380)},${Math.round(r.z / 380)}`;
       let list = rockMap.get(key);
       if (!list) {
         list = [];
@@ -834,4 +844,15 @@ export function buildLandscapeScenery(group, samples, preset) {
       })
     )
   );
+
+  return {
+    setQuality(level) {
+      const ratio = level === 'low' ? 0.45 : level === 'medium' ? 0.78 : 1.0;
+      for (const entry of sceneryInsts) {
+        const groupCount = Math.max(1, Math.round(entry.maxCount / entry.mult));
+        const keptGroups = Math.max(1, Math.min(groupCount, Math.round(groupCount * ratio)));
+        entry.inst.count = Math.min(entry.maxCount, keptGroups * entry.mult);
+      }
+    },
+  };
 }

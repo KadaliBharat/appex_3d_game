@@ -41,7 +41,7 @@ export const TRACK_PRESETS = [
     subtitle: 'Full 4.0 km Grand Prix Stadium & Ridge',
     controlPoints: GP_CIRCUIT_POINTS,
     hillAmplitude: 1.05,
-    treeCount: 1650,
+    treeCount: 1450,
     grassPalette: [0x9be068, 0x76b847, 0x8cc959],
     asphaltTint: 0x565d68,
     tunnels: [],

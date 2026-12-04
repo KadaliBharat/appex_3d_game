@@ -328,13 +328,13 @@ function buildGrandstandArchitecture(
   stand.position.set(x, y, z);
   stand.rotation.y = rotY;
 
-  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x3b4454, roughness: 0.86 });
-  const concDeckMat = new THREE.MeshStandardMaterial({ color: 0x4b5566, roughness: 0.78 });
+  const concreteMat = new THREE.MeshLambertMaterial({ color: 0x3b4454, emissive: 0x0b0e14 });
+  const concDeckMat = new THREE.MeshLambertMaterial({ color: 0x4b5566, emissive: 0x0e1218 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.72 });
   const roofMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.48 });
-  const railMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.65 });
-  const seatBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.58 });
-  const stairMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.8 });
+  const railMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, emissive: 0x141820 });
+  const seatBaseMat = new THREE.MeshLambertMaterial({ color: 0x1e3a5f, emissive: 0x060c14 });
+  const stairMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, emissive: 0x12161d });
 
   const tierDepth = 1.65;
   const tierRise = 0.86;
@@ -346,7 +346,7 @@ function buildGrandstandArchitecture(
     concreteMat
   );
   podiumWall.position.set(0, 0.9, frontSetback - 0.5);
-  podiumWall.castShadow = true;
+  podiumWall.castShadow = false;
   podiumWall.receiveShadow = true;
   stand.add(podiumWall);
 
@@ -607,16 +607,15 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   apron.receiveShadow = true;
   group.add(apron);
 
-  const concreteMat = new THREE.MeshStandardMaterial({
+  const concreteMat = new THREE.MeshLambertMaterial({
     map: pbr?.concrete?.map || null,
-    normalMap: pbr?.concrete?.normalMap || null,
     color: 0xcbd5e1,
-    roughness: 0.74,
+    emissive: 0x161a22,
   });
-  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x222c3d, roughness: 0.44, metalness: 0.62 });
-  const whiteTrim = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4 });
-  const redAccent = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42 });
-  const bayDark = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.78 });
+  const darkMetal = new THREE.MeshLambertMaterial({ color: 0x222c3d, emissive: 0x070a0f });
+  const whiteTrim = new THREE.MeshLambertMaterial({ color: 0xf1f5f9, emissive: 0x20242c });
+  const redAccent = new THREE.MeshLambertMaterial({ color: 0xdc2626, emissive: 0x1e0505 });
+  const bayDark = new THREE.MeshLambertMaterial({ color: 0x0f172a });
   const vipGlass = new THREE.MeshPhysicalMaterial({
     color: 0x0d2137,
     roughness: 0.08,
@@ -628,21 +627,26 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   // Main Pit Concrete Dividing Wall along Z = 119.2 (separating Pit Straight & Pit Lane)
   const pitWall = new THREE.Mesh(new THREE.BoxGeometry(162, 1.18, 0.82), concreteMat);
   pitWall.position.set(4, 0.59, 119.2);
-  pitWall.castShadow = true;
+  pitWall.castShadow = false;
   pitWall.receiveShadow = true;
   group.add(pitWall);
 
-  // Team Pit Wall Timing Stands along Z = 120.2
+  // Team Pit Wall Timing Stands along Z = 120.2 (instanced into 2 draw calls)
+  const pitPodDummy = new THREE.Object3D();
+  const standPodsInst = new THREE.InstancedMesh(new THREE.BoxGeometry(8.5, 2.2, 1.8), darkMetal, 6);
+  const roofPodsInst = new THREE.InstancedMesh(new THREE.BoxGeometry(9.0, 0.24, 2.4), whiteTrim, 6);
   for (let p = 0; p < 6; p += 1) {
     const px = -46 + p * 22;
-    const standPod = new THREE.Mesh(new THREE.BoxGeometry(8.5, 2.2, 1.8), darkMetal);
-    standPod.position.set(px, 1.1, 120.4);
-    standPod.castShadow = true;
-    group.add(standPod);
-    const roofPod = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.24, 2.4), whiteTrim);
-    roofPod.position.set(px, 2.6, 120.2);
-    group.add(roofPod);
+    pitPodDummy.position.set(px, 1.1, 120.4);
+    pitPodDummy.updateMatrix();
+    standPodsInst.setMatrixAt(p, pitPodDummy.matrix);
+    pitPodDummy.position.set(px, 2.6, 120.2);
+    pitPodDummy.updateMatrix();
+    roofPodsInst.setMatrixAt(p, pitPodDummy.matrix);
   }
+  standPodsInst.instanceMatrix.needsUpdate = true;
+  roofPodsInst.instanceMatrix.needsUpdate = true;
+  group.add(standPodsInst, roofPodsInst);
 
   // 8-Bay Multi-Story Pit Garages + Upper VIP Hospitality Suite Terrace
   const pitBuilding = new THREE.Group();
@@ -650,28 +654,28 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
 
   const lowerShell = new THREE.Mesh(new THREE.BoxGeometry(148, 5.4, 15.5), darkMetal);
   lowerShell.position.set(0, 2.7, 0);
-  lowerShell.castShadow = true;
   lowerShell.receiveShadow = true;
   pitBuilding.add(lowerShell);
 
+  const doorInst = new THREE.InstancedMesh(new THREE.BoxGeometry(12.4, 3.8, 0.45), bayDark, 8);
+  const doorLightMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, emissive: 0xfff5dc, emissiveIntensity: 1.4 });
+  const doorLightInst = new THREE.InstancedMesh(new THREE.BoxGeometry(12.0, 0.25, 0.5), doorLightMat, 8);
   for (let b = 0; b < 8; b += 1) {
     const bx = -62 + b * 17.6;
-    const door = new THREE.Mesh(new THREE.BoxGeometry(12.4, 3.8, 0.45), bayDark);
-    door.position.set(bx, 1.9, -7.8);
-    pitBuilding.add(door);
-
-    const doorLight = new THREE.Mesh(
-      new THREE.BoxGeometry(12.0, 0.25, 0.5),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, emissive: 0xfff5dc, emissiveIntensity: 1.4 })
-    );
-    doorLight.position.set(bx, 4.15, -7.85);
-    pitBuilding.add(doorLight);
+    pitPodDummy.position.set(bx, 1.9, -7.8);
+    pitPodDummy.updateMatrix();
+    doorInst.setMatrixAt(b, pitPodDummy.matrix);
+    pitPodDummy.position.set(bx, 4.15, -7.85);
+    pitPodDummy.updateMatrix();
+    doorLightInst.setMatrixAt(b, pitPodDummy.matrix);
   }
+  doorInst.instanceMatrix.needsUpdate = true;
+  doorLightInst.instanceMatrix.needsUpdate = true;
+  pitBuilding.add(doorInst, doorLightInst);
 
   // Upper 2nd-floor VIP Lounge Glass Gallery & Balconies
   const vipFloor = new THREE.Mesh(new THREE.BoxGeometry(152, 0.55, 19.5), whiteTrim);
   vipFloor.position.set(0, 5.6, -1.5);
-  vipFloor.castShadow = true;
   pitBuilding.add(vipFloor);
 
   const vipLounge = new THREE.Mesh(new THREE.BoxGeometry(142, 3.8, 13.5), vipGlass);
@@ -680,7 +684,6 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
 
   const vipRoof = new THREE.Mesh(new THREE.BoxGeometry(156, 0.72, 22), whiteTrim);
   vipRoof.position.set(0, 10.1, -2.0);
-  vipRoof.castShadow = true;
   pitBuilding.add(vipRoof);
 
   const redFascia = new THREE.Mesh(new THREE.BoxGeometry(156, 0.42, 0.35), redAccent);
@@ -707,7 +710,6 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   rcTower.position.set(-84, 0, 146);
   const rcPodium = new THREE.Mesh(new THREE.BoxGeometry(14, 15, 11), darkMetal);
   rcPodium.position.set(0, 7.5, 0);
-  rcPodium.castShadow = true;
   rcTower.add(rcPodium);
 
   const rcDeck = new THREE.Mesh(new THREE.BoxGeometry(18, 4.6, 14), vipGlass);
@@ -770,7 +772,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   trailerInst.instanceMatrix.needsUpdate = true;
   if (trailerInst.instanceColor) trailerInst.instanceColor.needsUpdate = true;
   cabInst.instanceMatrix.needsUpdate = true;
-  trailerInst.castShadow = true;
+  trailerInst.castShadow = false;
   group.add(trailerInst, cabInst);
 
   // -------------------------------------------------------------------------
@@ -1031,7 +1033,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       crowdUniforms.uCrowdTime.value = elapsedSeconds * (0.95 + Math.min(0.65, crowdExcitement * 0.35));
     },
     setQuality(level) {
-      const ratio = level === 'low' ? 0.32 : level === 'medium' ? 0.65 : 1.0;
+      const ratio = level === 'low' ? 0.25 : level === 'medium' ? 0.48 : 0.85;
       for (const entry of instancedCrowdMeshes) {
         entry.mesh.count = Math.max(1, Math.floor(entry.maxCount * ratio));
       }

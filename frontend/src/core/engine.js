@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 export const QUALITY_PRESETS = Object.freeze({
-  low: { label: 'LOW', maxDpr: 0.78, shadowSize: 512, shadows: false, envIntensity: 0.85, fogDensity: 0.00105 },
-  medium: { label: 'MEDIUM', maxDpr: 0.92, shadowSize: 512, shadows: true, envIntensity: 1.0, fogDensity: 0.00088 },
-  high: { label: 'HIGH', maxDpr: 1.0, shadowSize: 768, shadows: true, envIntensity: 1.15, fogDensity: 0.00076 },
+  low: { label: 'LOW', maxDpr: 0.72, shadowSize: 512, shadows: false, envIntensity: 0.0, fogDensity: 0.00125, cameraFar: 580, shadowInterval: 0 },
+  medium: { label: 'MEDIUM', maxDpr: 0.90, shadowSize: 512, shadows: true, envIntensity: 0.88, fogDensity: 0.00095, cameraFar: 780, shadowInterval: 4 },
+  high: { label: 'HIGH', maxDpr: 1.0, shadowSize: 768, shadows: true, envIntensity: 1.15, fogDensity: 0.00076, cameraFar: 1020, shadowInterval: 2 },
 });
 
 export const LIGHTING_THEMES = Object.freeze({
@@ -85,22 +85,23 @@ function createFallbackSkyDome() {
  * Core WebGL2 rendering engine with equirectangular .hdr sky IBL reflections,
  * ACES Filmic tone mapping, player-centered PCFSoftShadowMap, and runtime quality presets.
  */
-export function createRenderEngine(canvas, initialQuality = 'high') {
+export function createRenderEngine(canvas, initialQuality = 'medium') {
+  let currentQuality = QUALITY_PRESETS[initialQuality] ? initialQuality : 'medium';
+  let preset = QUALITY_PRESETS[currentQuality];
+  const useAntialias = currentQuality === 'high';
+
   let gl2 = null;
   try {
-    gl2 = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' });
+    gl2 = canvas.getContext('webgl2', { antialias: useAntialias, powerPreference: 'high-performance' });
   } catch {
     gl2 = null;
   }
   if (!gl2) return null;
 
-  let currentQuality = QUALITY_PRESETS[initialQuality] ? initialQuality : 'high';
-  let preset = QUALITY_PRESETS[currentQuality];
-
   const renderer = new THREE.WebGLRenderer({
     canvas,
     context: gl2,
-    antialias: true,
+    antialias: useAntialias,
     powerPreference: 'high-performance',
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.maxDpr));
@@ -162,13 +163,13 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
     58,
     window.innerWidth / Math.max(1, window.innerHeight),
     0.15,
-    1150
+    preset.cameraFar
   );
 
   const updateSunTarget = (x, z) => {
     lastShadowX = x;
     lastShadowZ = z;
-    const snap = 4.0;
+    const snap = 8.0;
     const sx = Math.round(x / snap) * snap;
     const sz = Math.round(z / snap) * snap;
     if (sunLight.target.position.x !== sx || sunLight.target.position.z !== sz) {
@@ -239,6 +240,10 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     scene.environmentIntensity = preset.envIntensity;
     scene.fog.density = preset.fogDensity;
+    if (camera.far !== preset.cameraFar) {
+      camera.far = preset.cameraFar;
+      camera.updateProjectionMatrix();
+    }
     sunLight.castShadow = Boolean(preset.shadows);
     renderer.shadowMap.enabled = Boolean(preset.shadows);
 
@@ -290,7 +295,8 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
     },
     render(periodicShadow = true) {
       shadowFrame += 1;
-      if (shadowDirty || (periodicShadow && (shadowFrame & 1) === 0)) {
+      const interval = preset.shadowInterval;
+      if (preset.shadows && (shadowDirty || (periodicShadow && interval > 0 && shadowFrame % interval === 0))) {
         renderer.shadowMap.needsUpdate = true;
         shadowDirty = false;
       }

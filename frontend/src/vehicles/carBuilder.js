@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SPORTS_CARS, getCarSpec } from './carSpecs.js';
 
 const _templateCache = new Map();
@@ -101,7 +102,7 @@ const WHEEL_SLOT_CANDIDATES = [
  * stationary brake calipers/rotors, clearcoat metallic paint, polycarbonate
  * light lenses, tinted windows, and brake glow materials for one template mesh.
  */
-function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex = 0 }) {
+function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex = 0, allowShadows = true }) {
   const bodyPivot = new THREE.Group();
   const modelRoot = templateScene.clone(true);
   const scale = spec.modelScale || 1.0;
@@ -119,12 +120,12 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
   const brakeLightMats = [];
   let headlightMat = null;
   const isDetailLod = lodIndex === 0;
-  const castMainShadow = lodIndex <= 1;
+  const castMainShadow = Boolean(allowShadows && lodIndex === 0);
 
   modelRoot.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.castShadow = castMainShadow;
-    obj.receiveShadow = lodIndex <= 1;
+    obj.receiveShadow = Boolean(allowShadows && lodIndex <= 1);
 
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     const nextMats = mats.map((orig) => {
@@ -296,6 +297,8 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
     null;
   const baseSteeringZ = steeringWheel ? steeringWheel.rotation.z : 0;
 
+  mergeStaticBodyMeshes(bodyPivot, [...steerPivots, ...spinPivots], steeringWheel);
+
   return {
     bodyPivot,
     modelRoot,
@@ -312,26 +315,92 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
   };
 }
 
+function isUnderExcludedBranch(obj, excludedSet) {
+  let cur = obj;
+  while (cur) {
+    if (excludedSet.has(cur)) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function mergeStaticBodyMeshes(bodyPivot, dynamicPivots, steeringWheel) {
+  const excluded = new Set(dynamicPivots || []);
+  if (steeringWheel) excluded.add(steeringWheel);
+
+  bodyPivot.updateMatrixWorld(true);
+  const invBody = new THREE.Matrix4().copy(bodyPivot.matrixWorld).invert();
+  const relMat = new THREE.Matrix4();
+  const buckets = new Map();
+
+  bodyPivot.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry || Array.isArray(obj.material) || !obj.material) return;
+    if (isUnderExcludedBranch(obj, excluded)) return;
+    const attrSig = Object.keys(obj.geometry.attributes).sort().join(',');
+    const idxSig = obj.geometry.index ? 'I' : 'N';
+    const key = `${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${idxSig}|${attrSig}`;
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(obj);
+  });
+
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue;
+    const sample = list[0];
+    const clonedGeos = [];
+    let compatible = true;
+    for (const m of list) {
+      const cg = m.geometry.clone();
+      relMat.multiplyMatrices(invBody, m.matrixWorld);
+      cg.applyMatrix4(relMat);
+      if (Boolean(cg.index) !== Boolean(sample.geometry.index)) {
+        compatible = false;
+        cg.dispose();
+        break;
+      }
+      clonedGeos.push(cg);
+    }
+    if (!compatible) {
+      for (const cg of clonedGeos) cg.dispose();
+      continue;
+    }
+    const merged = mergeGeometries(clonedGeos, false);
+    for (const cg of clonedGeos) cg.dispose();
+    if (!merged) continue;
+
+    const mergedMesh = new THREE.Mesh(merged, sample.material);
+    mergedMesh.castShadow = sample.castShadow;
+    mergedMesh.receiveShadow = sample.receiveShadow;
+    bodyPivot.add(mergedMesh);
+    for (const oldMesh of list) {
+      oldMesh.parent?.remove(oldMesh);
+    }
+  }
+}
+
 /**
  * Configures a complete vehicle instance (optionally backed by THREE.LOD for AI cars)
  * with soft ambient occlusion card and unified visual animation controls.
  */
-function configureCarInstance(spec, templates, { color, flakeNormalMap }) {
+function configureCarInstance(spec, templates, { color, flakeNormalMap, allowShadows = true }) {
   const carRoot = new THREE.Group();
   carRoot.name = `Car_${spec.id}`;
 
   const rigs = [];
   if (templates.length > 1) {
     const lod = new THREE.LOD();
-    const distances = [0, 14, 28];
+    const distances = [0, 9, 20];
     templates.forEach((tpl, idx) => {
-      const rig = wireVehicleRig(spec, tpl, { color, flakeNormalMap, lodIndex: idx });
-      lod.addLevel(rig.bodyPivot, distances[idx] ?? idx * 14);
+      const rig = wireVehicleRig(spec, tpl, { color, flakeNormalMap, lodIndex: idx, allowShadows });
+      lod.addLevel(rig.bodyPivot, distances[idx] ?? idx * 10);
       rigs.push(rig);
     });
     carRoot.add(lod);
   } else {
-    const rig = wireVehicleRig(spec, templates[0], { color, flakeNormalMap, lodIndex: 0 });
+    const rig = wireVehicleRig(spec, templates[0], { color, flakeNormalMap, lodIndex: 0, allowShadows });
     carRoot.add(rig.bodyPivot);
     rigs.push(rig);
   }
@@ -452,7 +521,10 @@ export function createSportsCar(carId, options = {}) {
     if (lod1) templates.push(lod1);
     if (lod2) templates.push(lod2);
   }
-  return configureCarInstance(spec, templates, options);
+  return configureCarInstance(spec, templates, {
+    ...options,
+    allowShadows: options.allowShadows ?? !options.useLod,
+  });
 }
 
 /**

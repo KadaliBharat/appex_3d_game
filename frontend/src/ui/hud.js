@@ -644,9 +644,16 @@ export class GameHUD {
       const kmhQuant = Math.round(velMs * 3.6);
       const rpmPctNum = Math.min(100, Math.max(8, (v.rpm / (v.spec.redlineRpm || 8500)) * 100));
       const speedoKey = `${kmhQuant}|${Math.round(rpmPctNum)}|${v.gear ?? 1}`;
+      const el = this._uiEls || (this._uiEls = {
+        speedo: document.getElementById('speedo-canvas'),
+        rpmFill: document.getElementById('hud-rpm-fill'),
+        rpmVal: document.getElementById('hud-rpm-val'),
+        nitroFill: document.getElementById('hud-nitro-fill'),
+        nitroPct: document.getElementById('hud-nitro-pct'),
+      });
       if (speedoKey !== prev.speedoKey) {
         prev.speedoKey = speedoKey;
-        renderAnalogSpeedometer(document.getElementById('speedo-canvas'), {
+        renderAnalogSpeedometer(el.speedo, {
           speedMs: velMs,
           rpm: v.rpm,
           redlineRpm: v.spec.redlineRpm || 8500,
@@ -654,24 +661,22 @@ export class GameHUD {
         });
       }
 
-      const rpmWidth = `${rpmPctNum.toFixed(0)}%`;
-      if (rpmWidth !== prev.rpmWidth) {
-        prev.rpmWidth = rpmWidth;
-        document.getElementById('hud-rpm-fill').style.width = rpmWidth;
+      const rpmScale = (rpmPctNum / 100).toFixed(2);
+      if (rpmScale !== prev.rpmScale) {
+        prev.rpmScale = rpmScale;
+        if (el.rpmFill) el.rpmFill.style.transform = `scaleX(${rpmScale})`;
       }
       const rpmValText = `${((v.rpm || 950) / 1000).toFixed(1)}k`;
       if (rpmValText !== prev.rpmValText) {
         prev.rpmValText = rpmValText;
-        const rpmValEl = document.getElementById('hud-rpm-val');
-        if (rpmValEl) rpmValEl.textContent = rpmValText;
+        if (el.rpmVal) el.rpmVal.textContent = rpmValText;
       }
 
       const nitroInt = Math.round(Math.max(0, Math.min(100, v.nitro ?? 100)));
       if (nitroInt !== prev.nitroInt) {
         prev.nitroInt = nitroInt;
-        document.getElementById('hud-nitro-fill').style.width = `${nitroInt}%`;
-        const nitroPctEl = document.getElementById('hud-nitro-pct');
-        if (nitroPctEl) nitroPctEl.textContent = `${nitroInt}%`;
+        if (el.nitroFill) el.nitroFill.style.transform = `scaleX(${(nitroInt / 100).toFixed(2)})`;
+        if (el.nitroPct) el.nitroPct.textContent = `${nitroInt}%`;
       }
 
       const bBrake = Boolean(v.braking);
@@ -738,13 +743,14 @@ export class GameHUD {
     }
 
     this._uiRedrawAcc += dt;
-    if (circuit && this._uiRedrawAcc >= 0.032) {
+    if (circuit && this._uiRedrawAcc >= 0.045) {
       this._uiRedrawAcc = 0;
       if (!this.minimapBounds) {
         this.minimapBounds = computeTrackMapBounds(circuit.samples);
       }
+      const miniEl = this._uiEls?.minimap || ((this._uiEls = this._uiEls || {}).minimap = document.getElementById('minimap-canvas'));
       renderTrackMap(
-        document.getElementById('minimap-canvas'),
+        miniEl,
         circuit,
         snapshot,
         this.minimapBounds,

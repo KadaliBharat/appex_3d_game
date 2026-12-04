@@ -21,13 +21,12 @@ export { TRACK_PRESETS, getTrackPreset, buildCircuitCoreData };
 
 function buildTerrainMesh(terrainGeo, pbr) {
   // Lightweight Standard material (diffuse grass map + vertex hills + IBL sky bounce, without per-pixel normal/roughness derivatives)
-  const mat = new THREE.MeshStandardMaterial({
+  // Lightweight Lambert terrain shader (diffuse grass map + vertex hills + emissive sky bounce; skips PBR cubemap ALU)
+  const mat = new THREE.MeshLambertMaterial({
     map: pbr?.grass?.map || null,
     vertexColors: true,
-    color: 0xe6fad0,
-    emissive: 0x0f1a08,
-    roughness: 0.92,
-    metalness: 0.0,
+    color: 0xecfcd6,
+    emissive: 0x16280d,
   });
 
   const mesh = new THREE.Mesh(terrainGeo, mat);
@@ -220,11 +219,10 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   }
 
   // 3. Outer Verge Grass-Earth Transitional Shoulder
-  const shoulderMat = new THREE.MeshStandardMaterial({
+  const shoulderMat = new THREE.MeshLambertMaterial({
     map: pbrTextures?.hillside?.map || null,
-    normalMap: pbrTextures?.hillside?.normalMap || null,
     color: 0xa2d664,
-    roughness: 0.88,
+    emissive: 0x111f0a,
     polygonOffset: true,
     polygonOffsetFactor: 2,
     polygonOffsetUnits: 2,
@@ -237,10 +235,9 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   const greenRunoffTex = createGreenRunoffTexture();
   let greenMat = null;
   if (greenRunoffGeo) {
-    greenMat = new THREE.MeshStandardMaterial({
+    greenMat = new THREE.MeshLambertMaterial({
       map: greenRunoffTex,
-      roughness: 0.72,
-      metalness: 0.05,
+      emissive: 0x05180d,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -253,10 +250,9 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   const gravelTex = createGravelTexture();
   let gravelMat = null;
   if (gravelGeo) {
-    gravelMat = new THREE.MeshStandardMaterial({
+    gravelMat = new THREE.MeshLambertMaterial({
       map: gravelTex,
-      roughness: 0.98,
-      metalness: 0.0,
+      emissive: 0x15110c,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -270,9 +266,9 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   const kerbTex = createKerbTexture();
   let kerbMat = null;
   if (kerbGeo) {
-    kerbMat = new THREE.MeshStandardMaterial({
+    kerbMat = new THREE.MeshLambertMaterial({
       map: kerbTex,
-      roughness: 0.68,
+      emissive: 0x161616,
     });
     const kerbMesh = new THREE.Mesh(kerbGeo, kerbMat);
     kerbMesh.receiveShadow = true;
@@ -344,19 +340,29 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   }
   group.add(gantry);
 
-  const gridMarkMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 });
-  for (const slot of gridSlots) {
-    const lineF = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 2.1), gridMarkMat);
-    lineF.rotation.x = -Math.PI / 2;
-    lineF.position.set(slot.x + 2.35, 0.047, slot.z);
-    group.add(lineF);
+  const gridMarkMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc, emissive: 0x333840 });
+  if (gridSlots.length > 0) {
+    const gridGeo = new THREE.PlaneGeometry(1, 1);
+    gridGeo.rotateX(-Math.PI / 2);
+    const gridInst = new THREE.InstancedMesh(gridGeo, gridMarkMat, gridSlots.length * 3);
+    const gDummy = new THREE.Object3D();
+    let gIdx = 0;
+    for (const slot of gridSlots) {
+      gDummy.position.set(slot.x + 2.35, 0.047, slot.z);
+      gDummy.rotation.set(0, 0, 0);
+      gDummy.scale.set(0.16, 1, 2.1);
+      gDummy.updateMatrix();
+      gridInst.setMatrixAt(gIdx++, gDummy.matrix);
 
-    for (const sgn of [-1, 1]) {
-      const side = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.16), gridMarkMat);
-      side.rotation.x = -Math.PI / 2;
-      side.position.set(slot.x + 1.65, 0.047, slot.z + sgn * 1.0);
-      group.add(side);
+      for (const sgn of [-1, 1]) {
+        gDummy.position.set(slot.x + 1.65, 0.047, slot.z + sgn * 1.0);
+        gDummy.scale.set(1.4, 1, 0.16);
+        gDummy.updateMatrix();
+        gridInst.setMatrixAt(gIdx++, gDummy.matrix);
+      }
     }
+    gridInst.instanceMatrix.needsUpdate = true;
+    group.add(gridInst);
   }
 
   // 7. Variable Safety Barriers, Concrete Walls, Catch Fencing, Tyre Stacks, Marshal Posts & Braking Signs
@@ -375,7 +381,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   buildTunnels(group, samples, tunnelSegments, pbrTextures);
 
   // 10. Natural Multi-Species Trees, Shrubs, Rocks, Perimeter Roads & Horizon Mountains
-  buildLandscapeScenery(group, samples, preset);
+  const landscapeCtrl = buildLandscapeScenery(group, samples, preset);
 
   return {
     ...core,
@@ -392,6 +398,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
     },
     setQuality(level) {
       stadiumCtrl.setQuality(level);
+      landscapeCtrl?.setQuality?.(level);
     },
     /**
      * Future-ready wet-weather / sunset surface material response hook.
@@ -419,8 +426,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
       asphaltMat.needsUpdate = true;
 
       shoulderMat.map = dbg ? null : (pbrTextures?.hillside?.map || null);
-      shoulderMat.normalMap = dbg ? null : (pbrTextures?.hillside?.normalMap || null);
-      shoulderMat.color.setHex(dbg ? 0x38d962 : 0x677250);
+      shoulderMat.color.setHex(dbg ? 0x38d962 : 0xa2d664);
       shoulderMat.needsUpdate = true;
 
       if (greenMat) {
