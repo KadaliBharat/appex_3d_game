@@ -10,17 +10,17 @@ export const QUALITY_PRESETS = Object.freeze({
 export const LIGHTING_THEMES = Object.freeze({
   daylight: {
     label: 'DAYLIGHT',
-    topColor: 0x1b4d89,
-    horizonColor: 0xb4d2e8,
-    groundColor: 0x3a4932,
-    sunColor: 0xfff3de,
-    fogColor: 0xb6cde0,
+    topColor: 0x164b8d,
+    horizonColor: 0xc8dff0,
+    groundColor: 0x465a38,
+    sunColor: 0xfff4df,
+    fogColor: 0xc0d6e6,
     sunDir: [0.42, 0.72, 0.36],
-    sunIntensity: 2.95,
-    hemiSky: 0xc2e2ff,
-    hemiGround: 0x3b482e,
-    hemiIntensity: 0.78,
-    exposure: 1.08,
+    sunIntensity: 3.18,
+    hemiSky: 0xd0e9ff,
+    hemiGround: 0x4b5c37,
+    hemiIntensity: 0.96,
+    exposure: 1.12,
   },
   sunset: {
     label: 'SUNSET',
@@ -147,8 +147,8 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
   sunLight.castShadow = Boolean(preset.shadows);
   sunLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
   sunLight.shadow.camera.near = 10;
-  sunLight.shadow.camera.far = 220;
-  const span = 40;
+  sunLight.shadow.camera.far = 200;
+  const span = 44;
   sunLight.shadow.camera.left = -span;
   sunLight.shadow.camera.right = span;
   sunLight.shadow.camera.top = span;

@@ -86,9 +86,9 @@ export async function loadCircuitPBRTextures() {
     safeLoad('./textures/pbr/asphalt_track_diff_1k.jpg', { isColor: true, repeatX: 4.5, repeatY: 880 }),
     safeLoad('./textures/pbr/asphalt_track_nor_gl_1k.jpg', { isColor: false, repeatX: 4.5, repeatY: 880 }),
     safeLoad('./textures/pbr/asphalt_track_rough_1k.jpg', { isColor: false, repeatX: 4.5, repeatY: 880 }),
-    safeLoad('./textures/pbr/sparse_grass_diff_1k.jpg', { isColor: true, repeatX: 110, repeatY: 110 }),
-    safeLoad('./textures/pbr/sparse_grass_nor_gl_1k.jpg', { isColor: false, repeatX: 110, repeatY: 110 }),
-    safeLoad('./textures/pbr/sparse_grass_rough_1k.jpg', { isColor: false, repeatX: 110, repeatY: 110 }),
+    safeLoad('./textures/pbr/sparse_grass_diff_1k.jpg', { isColor: true, repeatX: 175, repeatY: 175 }),
+    safeLoad('./textures/pbr/sparse_grass_nor_gl_1k.jpg', { isColor: false, repeatX: 175, repeatY: 175 }),
+    safeLoad('./textures/pbr/sparse_grass_rough_1k.jpg', { isColor: false, repeatX: 175, repeatY: 175 }),
     safeLoad('./textures/pbr/aerial_grass_rock_diff_1k.jpg', { isColor: true, repeatX: 44, repeatY: 44 }),
     safeLoad('./textures/pbr/aerial_grass_rock_nor_gl_1k.jpg', { isColor: false, repeatX: 44, repeatY: 44 }),
     safeLoad('./textures/pbr/concrete_barrier_diff_1k.jpg', { isColor: true, repeatX: 6, repeatY: 1 }),
@@ -436,14 +436,15 @@ export function createFoliageTexture(size = 512, species = 'oak') {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
+  const k = size / 512;
   ctx.clearRect(0, 0, size, size);
   const cx = size * 0.5;
   const cy = size * 0.52;
 
   if (species === 'pine') {
     // Central woody branch stems radiating outward + upward
-    ctx.strokeStyle = '#3a2819';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#4a3320';
+    ctx.lineWidth = Math.max(1.5, 4 * k);
     for (let b = 0; b < 9; b += 1) {
       const ang = -Math.PI * 0.88 + (b / 8) * Math.PI * 0.76 - Math.PI * 0.0;
       const bLen = size * (0.28 + hash2d(b, 2, 81) * 0.14);
@@ -452,21 +453,21 @@ export function createFoliageTexture(size = 512, species = 'oak') {
       ctx.lineTo(cx + Math.cos(ang) * bLen, size * 0.52 + Math.sin(ang) * bLen);
       ctx.stroke();
     }
-    // Layered dark conifer needle clusters forming conical pine boughs
+    // Layered sunlit conifer needle clusters forming lush conical pine boughs
     for (let i = 0; i < 420; i += 1) {
       const yFrac = hash2d(i, 1, 173); // 0 top .. 1 bottom
       const coneHalfW = (0.10 + yFrac * 0.36) * size;
       const lx = cx + (hash2d(i, 2, 173) - 0.5) * 2 * coneHalfW;
       const ly = size * (0.12 + yFrac * 0.74);
-      const sprayLen = 14 + hash2d(i, 3, 173) * 18;
+      const sprayLen = (16 + hash2d(i, 3, 173) * 20) * k;
       const ang = (hash2d(i, 4, 173) - 0.5) * Math.PI * 0.9 - Math.PI * 0.5;
       const shade = hash2d(i, 5, 173);
 
       ctx.save();
       ctx.translate(lx, ly);
       ctx.rotate(ang);
-      ctx.strokeStyle = shade < 0.35 ? '#163018' : shade < 0.75 ? '#264d24' : '#3d6e2e';
-      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = shade < 0.32 ? '#234c22' : shade < 0.72 ? '#39732e' : '#58963e';
+      ctx.lineWidth = Math.max(1.3, 2.8 * k);
       for (let n = -3; n <= 3; n += 1) {
         ctx.beginPath();
         ctx.moveTo(0, 0);
@@ -476,9 +477,9 @@ export function createFoliageTexture(size = 512, species = 'oak') {
       ctx.restore();
     }
   } else {
-    // Dark inner crooked oak branches
-    ctx.strokeStyle = '#382718';
-    ctx.lineWidth = 6;
+    // Crooked woodland oak branches
+    ctx.strokeStyle = '#47321f';
+    ctx.lineWidth = Math.max(2, 6 * k);
     for (let b = 0; b < 7; b += 1) {
       const ang = (b / 7) * Math.PI * 2;
       ctx.beginPath();
@@ -493,20 +494,20 @@ export function createFoliageTexture(size = 512, species = 'oak') {
       const ang = hash2d(i, 2, 71) * Math.PI * 2;
       const lx = cx + Math.cos(ang) * r;
       const ly = cy + Math.sin(ang) * r * (species === 'bush' ? 0.78 : 0.92);
-      const leafR = 8 + hash2d(i, 3, 71) * 15;
+      const leafR = (9 + hash2d(i, 3, 71) * 16) * k;
       const shade = hash2d(i, 4, 71);
 
       ctx.save();
       ctx.translate(lx, ly);
       ctx.rotate(ang + hash2d(i, 6, 71) * 0.8);
       if (shade < 0.28) {
-        ctx.fillStyle = species === 'bush' ? '#25421b' : '#1b3818';
+        ctx.fillStyle = species === 'bush' ? '#2e5520' : '#264f20';
       } else if (shade < 0.68) {
-        ctx.fillStyle = species === 'bush' ? '#3d6326' : '#315d24';
+        ctx.fillStyle = species === 'bush' ? '#4d7c2f' : '#40752b';
       } else {
-        ctx.fillStyle = species === 'bush' ? '#5e8534' : '#538231';
+        ctx.fillStyle = species === 'bush' ? '#76a442' : '#699b3c';
       }
-      ctx.globalAlpha = 0.92;
+      ctx.globalAlpha = 0.94;
       ctx.beginPath();
       ctx.moveTo(-leafR, 0);
       ctx.quadraticCurveTo(0, -leafR * 0.82, leafR, 0);

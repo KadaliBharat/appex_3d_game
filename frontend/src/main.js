@@ -7,6 +7,7 @@ import { CameraRig } from './cameras/cameraRig.js';
 import { createCircuit, getTrackPreset } from './tracks/circuit.js';
 import { createCarPaintFlakeNormalMap, loadCircuitPBRTextures } from './tracks/pbrTextures.js';
 import { createSportsCar, preloadVehicleModels, updateCarVisual } from './vehicles/carBuilder.js';
+import { createTireSmokeSystem } from './vehicles/smokeSystem.js';
 import { AI_DRIVER_NAMES, SPORTS_CARS, getCarSpec } from './vehicles/carSpecs.js';
 import { createPhysicsWorld } from './physics/physicsWorld.js';
 import { AIRacerController } from './ai/aiDriver.js';
@@ -145,6 +146,7 @@ async function bootstrap() {
 
   cameraRig = new CameraRig(engine.camera);
   raceManager = new RaceManager(circuit, { totalLaps: 3 });
+  const tireSmoke = createTireSmokeSystem(engine.scene);
 
   let racers = [];
   let aiRacers = [];
@@ -647,6 +649,11 @@ async function bootstrap() {
     }
 
     hud.updateRaceTelemetry(snapshot, circuit, frameDt, { inTunnel, trackDebug });
+
+    if (isRacing || isFinished) {
+      tireSmoke.emitFromRacers(racers, frameDt);
+    }
+    tireSmoke.update(frameDt, engine.camera);
 
     engine.updateSky(elapsed);
     engine.render();

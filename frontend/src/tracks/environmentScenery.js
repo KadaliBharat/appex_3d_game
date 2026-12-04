@@ -472,26 +472,37 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
 export function buildLandscapeScenery(group, samples, preset) {
   const validTrees = [];
   const validRocks = [];
-  const totalNeeded = preset?.treeCount ?? 700;
+  const totalNeeded = preset?.treeCount ?? 1650;
   const hillAmp = preset?.hillAmplitude ?? 1.05;
   const hasBowl = preset?.hasStadiumBowl ?? true;
 
-  // Build organic woodland grove anchor centers across the full ~4 km hillside basin
+  // Build lush roadside woodland groves along track sightlines + ridge groves across the 4 km basin
   const groveCenters = [];
-  for (let g = 0; g < 44; g += 1) {
-    const gAng = seededRand(g, 307) * Math.PI * 2;
-    const gRad = 120 + seededRand(g, 311) * 610;
-    groveCenters.push({ x: 40 + Math.cos(gAng) * gRad, z: -300 + Math.sin(gAng) * gRad });
+  const sampleStep = Math.max(1, Math.floor(samples.length / 36));
+  for (let sIdx = 0, g = 0; sIdx < samples.length && g < 36; sIdx += sampleStep, g += 1) {
+    const sp = samples[sIdx];
+    const side = g % 2 === 0 ? 1 : -1;
+    const off = 42 + seededRand(g, 311) * 58;
+    groveCenters.push({
+      x: sp.point.x + sp.right.x * side * off,
+      z: sp.point.z + sp.right.z * side * off,
+      nearRoad: true,
+    });
+  }
+  for (let g = 0; g < 26; g += 1) {
+    const gAng = seededRand(g, 407) * Math.PI * 2;
+    const gRad = 150 + seededRand(g, 411) * 580;
+    groveCenters.push({ x: 40 + Math.cos(gAng) * gRad, z: -300 + Math.sin(gAng) * gRad, nearRoad: false });
   }
 
   for (let i = 0; i < totalNeeded * 6 && validTrees.length < totalNeeded; i += 1) {
     let tx;
     let tz;
-    if (i % 3 !== 0) {
-      // Cluster 2/3 of trees naturally inside lush hillside forest groves
+    if (i % 4 !== 0) {
+      // Cluster 75% of trees in natural groves (heavily lining trackside hills + ridge overlooks)
       const grove = groveCenters[i % groveCenters.length];
       const spreadA = seededRand(i, 11) * Math.PI * 2;
-      const spreadR = Math.pow(seededRand(i, 23), 0.72) * 76;
+      const spreadR = Math.pow(seededRand(i, 23), 0.76) * (grove.nearRoad ? 42 : 78);
       tx = grove.x + Math.cos(spreadA) * spreadR;
       tz = grove.z + Math.sin(spreadA) * spreadR;
     } else {
@@ -519,47 +530,48 @@ export function buildLandscapeScenery(group, samples, preset) {
     if (minDist < 24.5) continue;
 
     const ty = sampleTerrainHillHeight(tx, tz, minDist, nearestY, hillAmp, { hasStadiumBowl: hasBowl });
-    const scale = 0.85 + seededRand(i, 41) * 1.05;
+    const scale = 0.90 + seededRand(i, 41) * 1.15;
     const kind = seededRand(i, 53);
     validTrees.push({
       x: tx,
       y: ty,
       z: tz,
       scale,
-      type: kind > 0.48 ? 'pine' : kind > 0.16 ? 'oak' : 'bush',
+      type: kind > 0.46 ? 'pine' : kind > 0.14 ? 'oak' : 'bush',
       rot: seededRand(i, 67) * Math.PI * 2,
       tintRand: seededRand(i, 103),
     });
 
-    // Scatter natural hillside rock outcrops along higher terrain slopes
-    if (validRocks.length < 160 && ty > 5.0 && seededRand(i, 79) > 0.72) {
+    // Scatter natural hillside & trackside granite rock outcrops
+    if (validRocks.length < 360 && (ty > 3.2 || minDist < 72) && seededRand(i, 79) > 0.64) {
       validRocks.push({
         x: tx + (seededRand(i, 83) - 0.5) * 6,
         y: ty - 0.25,
         z: tz + (seededRand(i, 89) - 0.5) * 6,
-        sx: 1.2 + seededRand(i, 91) * 2.4,
-        sy: 0.8 + seededRand(i, 93) * 1.5,
-        sz: 1.1 + seededRand(i, 95) * 2.1,
+        sx: 1.1 + seededRand(i, 91) * 2.4,
+        sy: 0.75 + seededRand(i, 93) * 1.5,
+        sz: 1.0 + seededRand(i, 95) * 2.1,
         rot: seededRand(i, 97) * Math.PI * 2,
+        tint: seededRand(i, 101),
       });
     }
   }
 
-  const barkMat = new THREE.MeshLambertMaterial({ color: 0x3b2a1e, emissive: 0x0d0906 });
-  const pineCoreMat = new THREE.MeshLambertMaterial({ color: 0x204220, emissive: 0x0b160b });
-  const oakCoreMat = new THREE.MeshLambertMaterial({ color: 0x2b5724, emissive: 0x0d1a0b });
+  const barkMat = new THREE.MeshLambertMaterial({ color: 0x5c422c, emissive: 0x16100a });
+  const pineCoreMat = new THREE.MeshLambertMaterial({ color: 0x3d7a36, emissive: 0x173014 });
+  const oakCoreMat = new THREE.MeshLambertMaterial({ color: 0x529940, emissive: 0x1c3416 });
 
   const pineTex = createFoliageTexture(256, 'pine');
   const oakTex = createFoliageTexture(256, 'oak');
   const bushTex = createFoliageTexture(256, 'bush');
 
-  const pineMat = new THREE.MeshLambertMaterial({ map: pineTex, alphaTest: 0.36, side: THREE.DoubleSide, emissive: 0x0c170b });
-  const oakMat = new THREE.MeshLambertMaterial({ map: oakTex, alphaTest: 0.36, side: THREE.DoubleSide, emissive: 0x0e190b });
-  const bushMat = new THREE.MeshLambertMaterial({ map: bushTex, alphaTest: 0.36, side: THREE.DoubleSide, emissive: 0x0e190b });
+  const pineMat = new THREE.MeshLambertMaterial({ map: pineTex, alphaTest: 0.36, side: THREE.DoubleSide, emissive: 0x1a3415 });
+  const oakMat = new THREE.MeshLambertMaterial({ map: oakTex, alphaTest: 0.36, side: THREE.DoubleSide, emissive: 0x1d3a17 });
+  const bushMat = new THREE.MeshLambertMaterial({ map: bushTex, alphaTest: 0.36, side: THREE.DoubleSide, emissive: 0x1e3b17 });
 
   const treeBucketMap = new Map();
   for (const t of validTrees) {
-    const key = `${Math.round(t.x / 260)},${Math.round(t.z / 260)}`;
+    const key = `${Math.round(t.x / 220)},${Math.round(t.z / 220)}`;
     let list = treeBucketMap.get(key);
     if (!list) {
       list = [];
@@ -571,10 +583,10 @@ export function buildLandscapeScenery(group, samples, preset) {
   const dummy = new THREE.Object3D();
   const paletteTints = [
     new THREE.Color(0xffffff),
-    new THREE.Color(0xdbe8c6),
-    new THREE.Color(0xc2dcaf),
-    new THREE.Color(0xe6dcb8),
-    new THREE.Color(0xaec89d),
+    new THREE.Color(0xe7f4cf),
+    new THREE.Color(0xd2e9ad),
+    new THREE.Color(0xf2e4b8),
+    new THREE.Color(0xbfe0a5),
   ];
 
   const trunkGeoPine = new THREE.CylinderGeometry(0.14, 0.42, 7.6, 5);
@@ -700,16 +712,22 @@ export function buildLandscapeScenery(group, samples, preset) {
     }
   }
 
-  // Granite / Limestone Hillside Boulder Outcrops (quadrant frustum culled)
+  // Granite / Limestone Hillside Boulder Outcrops (220m cell frustum culled)
   if (validRocks.length > 0) {
     const rockGeo = new THREE.DodecahedronGeometry(1.0, 0);
-    const rockMat = new THREE.MeshLambertMaterial({ color: 0x6f685f });
-    const rockBuckets = [[], [], [], []];
+    const rockMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x161411 });
+    const rockTints = [new THREE.Color(0x7d766b), new THREE.Color(0x8e8679), new THREE.Color(0x6b6760)];
+    const rockMap = new Map();
     for (const r of validRocks) {
-      rockBuckets[(r.x >= 0 ? 1 : 0) + (r.z >= 0 ? 2 : 0)].push(r);
+      const key = `${Math.round(r.x / 220)},${Math.round(r.z / 220)}`;
+      let list = rockMap.get(key);
+      if (!list) {
+        list = [];
+        rockMap.set(key, list);
+      }
+      list.push(r);
     }
-    for (const bucket of rockBuckets) {
-      if (!bucket.length) continue;
+    for (const bucket of rockMap.values()) {
       const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, bucket.length);
       bucket.forEach((r, idx) => {
         dummy.position.set(r.x, r.y, r.z);
@@ -717,8 +735,10 @@ export function buildLandscapeScenery(group, samples, preset) {
         dummy.scale.set(r.sx, r.sy, r.sz);
         dummy.updateMatrix();
         rockInst.setMatrixAt(idx, dummy.matrix);
+        rockInst.setColorAt(idx, rockTints[Math.floor((r.tint || 0) * rockTints.length) % rockTints.length]);
       });
       rockInst.instanceMatrix.needsUpdate = true;
+      if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
       rockInst.receiveShadow = true;
       rockInst.computeBoundingSphere();
       rockInst.frustumCulled = true;

@@ -1,0 +1,178 @@
+import * as THREE from 'three';
+
+const MAX_PUFFS = 48;
+const _tmpQuat = new THREE.Quaternion();
+const _tmpMat = new THREE.Matrix4();
+const _tmpPos = new THREE.Vector3();
+const _tmpScale = new THREE.Vector3();
+const _tmpCol = new THREE.Color();
+const _rearOffset = new THREE.Vector3();
+
+function createSmokeTexture() {
+  if (typeof document === 'undefined') return null;
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.04, size * 0.5, size * 0.5, size * 0.48);
+  grad.addColorStop(0.0, 'rgba(244, 247, 252, 0.55)');
+  grad.addColorStop(0.42, 'rgba(226, 232, 240, 0.28)');
+  grad.addColorStop(1.0, 'rgba(226, 232, 240, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Lightweight zero-allocation instanced tire smoke & gravel dust emitter
+ * shared across all active vehicles in a single WebGL draw call.
+ */
+export function createTireSmokeSystem(scene) {
+  const tex = createSmokeTexture();
+  const geo = new THREE.PlaneGeometry(1, 1);
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.72,
+    color: 0xffffff,
+  });
+
+  const mesh = new THREE.InstancedMesh(geo, mat, MAX_PUFFS);
+  _tmpMat.makeScale(0, 0, 0);
+  _tmpCol.setRGB(0.88, 0.90, 0.93);
+  for (let i = 0; i < MAX_PUFFS; i += 1) {
+    mesh.setMatrixAt(i, _tmpMat);
+    mesh.setColorAt(i, _tmpCol);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.frustumCulled = false;
+  // Keep 1 zero-scale instance visible at startup so WebGLRenderer.compile() warms USE_INSTANCING_COLOR upfront.
+  mesh.count = 1;
+  mesh.visible = true;
+  scene.add(mesh);
+
+  const puffs = Array.from({ length: MAX_PUFFS }, () => ({
+    active: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    age: 0,
+    life: 0.7,
+    size0: 0.65,
+    size1: 2.3,
+    isDust: false,
+  }));
+  let cursor = 0;
+  let spawnCooldown = 0;
+
+  function spawnAt(x, y, z, vx, vy, vz, isDust) {
+    const p = puffs[cursor];
+    cursor = (cursor + 1) % MAX_PUFFS;
+    p.active = true;
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    p.vx = vx;
+    p.vy = vy;
+    p.vz = vz;
+    p.age = 0;
+    p.life = isDust ? 0.52 + Math.random() * 0.22 : 0.65 + Math.random() * 0.28;
+    p.size0 = isDust ? 0.55 : 0.72;
+    p.size1 = isDust ? 1.9 : 2.65;
+    p.isDust = isDust;
+  }
+
+  return {
+    emitFromRacers(racers, dt) {
+      spawnCooldown -= dt;
+      if (spawnCooldown > 0) return;
+      spawnCooldown = 0.045;
+
+      for (let i = 0; i < racers.length; i += 1) {
+        const r = racers[i];
+        const v = r.vehicle;
+        if (!v || v.actualSpeedMs < 5.5) continue;
+        const isGravel = v.surfaceType === 'gravel';
+        const isSlipping = v.drifting || v.wheelSlip > 0.72 || (isGravel && v.actualSpeedMs > 7);
+        if (!isSlipping) continue;
+
+        const q = r.mesh.quaternion;
+        const halfTrack = (v.spec.trackHalfWidth || 0.84) * 0.92;
+        const rearZ = -((v.spec.wheelBase || 2.68) * 0.48);
+        const vel = v.worldVel || { x: 0, y: 0, z: 0 };
+
+        for (const side of [-1, 1]) {
+          if (!r.isPlayer && Math.random() > 0.55) continue;
+          _rearOffset.set(side * halfTrack, 0.22, rearZ).applyQuaternion(q);
+          spawnAt(
+            r.mesh.position.x + _rearOffset.x + (Math.random() - 0.5) * 0.16,
+            r.mesh.position.y + _rearOffset.y,
+            r.mesh.position.z + _rearOffset.z + (Math.random() - 0.5) * 0.16,
+            vel.x * 0.14 + (Math.random() - 0.5) * 0.8,
+            0.7 + Math.random() * 0.65,
+            vel.z * 0.14 + (Math.random() - 0.5) * 0.8,
+            isGravel
+          );
+        }
+      }
+    },
+
+    update(dt, camera) {
+      _tmpQuat.copy(camera.quaternion);
+      let activeIdx = 0;
+      for (let i = 0; i < MAX_PUFFS; i += 1) {
+        const p = puffs[i];
+        if (!p.active) continue;
+        p.age += dt;
+        if (p.age >= p.life) {
+          p.active = false;
+          continue;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        p.vy *= 1 - Math.min(1, dt * 1.4);
+
+        const t = p.age / p.life;
+        const fade = Math.sin((1 - t) * Math.PI * 0.5);
+        const s = (p.size0 + (p.size1 - p.size0) * Math.sqrt(t)) * (0.4 + 0.6 * fade);
+
+        _tmpPos.set(p.x, p.y, p.z);
+        _tmpScale.set(s, s, s);
+        _tmpMat.compose(_tmpPos, _tmpQuat, _tmpScale);
+        mesh.setMatrixAt(activeIdx, _tmpMat);
+        if (p.isDust) {
+          _tmpCol.setRGB(0.84 * fade, 0.74 * fade, 0.54 * fade);
+        } else {
+          _tmpCol.setRGB(0.88 * fade, 0.90 * fade, 0.93 * fade);
+        }
+        mesh.setColorAt(activeIdx, _tmpCol);
+        activeIdx += 1;
+      }
+      mesh.count = activeIdx;
+      mesh.visible = activeIdx > 0;
+      if (activeIdx > 0) {
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
+    },
+
+    dispose() {
+      scene.remove(mesh);
+      geo.dispose();
+      mat.dispose();
+      tex?.dispose();
+    },
+  };
+}

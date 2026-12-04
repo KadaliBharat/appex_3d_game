@@ -24,8 +24,9 @@ function buildTerrainMesh(terrainGeo, pbr) {
   const mat = new THREE.MeshStandardMaterial({
     map: pbr?.grass?.map || null,
     vertexColors: true,
-    color: 0xffffff,
-    roughness: 0.94,
+    color: 0xe6fad0,
+    emissive: 0x0f1a08,
+    roughness: 0.92,
     metalness: 0.0,
   });
 
@@ -184,8 +185,9 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
     normalMap: pbrTextures?.asphalt?.normalMap || null,
     roughnessMap: pbrTextures?.asphalt?.roughnessMap || null,
     color: pbrTextures?.asphalt?.map ? preset.asphaltTint : 0x242933,
-    roughness: 0.66,
-    metalness: 0.08,
+    roughness: 0.56,
+    metalness: 0.12,
+    envMapIntensity: 1.25,
     normalScale: new THREE.Vector2(1.65, 1.65),
   });
   const roadMesh = new THREE.Mesh(asphaltGeo, asphaltMat);
@@ -221,8 +223,8 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   const shoulderMat = new THREE.MeshStandardMaterial({
     map: pbrTextures?.hillside?.map || null,
     normalMap: pbrTextures?.hillside?.normalMap || null,
-    color: 0x677250,
-    roughness: 0.94,
+    color: 0xa2d664,
+    roughness: 0.88,
     polygonOffset: true,
     polygonOffsetFactor: 2,
     polygonOffsetUnits: 2,
