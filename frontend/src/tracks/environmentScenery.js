@@ -278,8 +278,9 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     });
     tyreInst.instanceMatrix.needsUpdate = true;
     if (tyreInst.instanceColor) tyreInst.instanceColor.needsUpdate = true;
-    tyreInst.castShadow = true;
-    tyreInst.frustumCulled = false;
+    tyreInst.castShadow = false;
+    tyreInst.computeBoundingSphere();
+    tyreInst.frustumCulled = true;
     group.add(tyreInst);
   }
 
@@ -534,9 +535,11 @@ export function buildLandscapeScenery(group, samples, preset) {
   const oakMat = new THREE.MeshStandardMaterial({ map: oakTex, alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.84 });
   const bushMat = new THREE.MeshStandardMaterial({ map: bushTex, alphaTest: 0.34, side: THREE.DoubleSide, roughness: 0.88 });
 
-  const pines = validTrees.filter((t) => t.type === 'pine');
-  const oaks = validTrees.filter((t) => t.type === 'oak');
-  const bushes = validTrees.filter((t) => t.type === 'bush');
+  const treeGroups = [[], [], [], []];
+  for (const t of validTrees) {
+    const qIdx = (t.x >= 0 ? 1 : 0) + (t.z >= 0 ? 2 : 0);
+    treeGroups[qIdx].push(t);
+  }
   const dummy = new THREE.Object3D();
   const paletteTints = [
     new THREE.Color(0xffffff),
@@ -546,116 +549,129 @@ export function buildLandscapeScenery(group, samples, preset) {
     new THREE.Color(0xaec89d),
   ];
 
-  if (pines.length > 0) {
-    const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.42, 7.6, 7), barkMat, pines.length);
-    const coreInst = new THREE.InstancedMesh(new THREE.ConeGeometry(1.65, 6.8, 7), pineCoreMat, pines.length);
-    const boughsPerTree = 8;
-    const boughInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(5.2, 4.8), pineMat, pines.length * boughsPerTree);
+  const trunkGeoPine = new THREE.CylinderGeometry(0.14, 0.42, 7.6, 6);
+  const coreGeoPine = new THREE.ConeGeometry(1.65, 6.8, 6);
+  const boughGeoPine = new THREE.PlaneGeometry(5.2, 4.8);
+  const trunkGeoOak = new THREE.CylinderGeometry(0.24, 0.56, 4.8, 6);
+  const coreGeoOak = new THREE.DodecahedronGeometry(2.05, 0);
+  const crownGeoOak = new THREE.PlaneGeometry(5.8, 4.9);
+  const bushCardGeo = new THREE.PlaneGeometry(3.1, 2.2);
+  const oakOffsets = [
+    [0, 5.4, 0],
+    [1.2, 4.8, 0.8],
+    [-1.1, 4.9, -0.9],
+    [0.7, 5.9, -1.0],
+    [-0.8, 5.3, 1.1],
+    [0, 6.4, 0.1],
+  ];
 
-    pines.forEach((p, idx) => {
-      const tint = paletteTints[Math.floor(p.tintRand * paletteTints.length) % paletteTints.length];
-      dummy.position.set(p.x, p.y + 3.6 * p.scale, p.z);
-      dummy.rotation.set(0, p.rot, 0);
-      dummy.scale.setScalar(p.scale);
-      dummy.updateMatrix();
-      trunkInst.setMatrixAt(idx, dummy.matrix);
+  for (const qTrees of treeGroups) {
+    if (!qTrees.length) continue;
+    const pines = qTrees.filter((t) => t.type === 'pine');
+    const oaks = qTrees.filter((t) => t.type === 'oak');
+    const bushes = qTrees.filter((t) => t.type === 'bush');
 
-      dummy.position.set(p.x, p.y + 5.8 * p.scale, p.z);
-      dummy.rotation.set(0, p.rot, 0);
-      dummy.scale.setScalar(p.scale);
-      dummy.updateMatrix();
-      coreInst.setMatrixAt(idx, dummy.matrix);
-      coreInst.setColorAt(idx, tint);
+    if (pines.length > 0) {
+      const trunkInst = new THREE.InstancedMesh(trunkGeoPine, barkMat, pines.length);
+      const coreInst = new THREE.InstancedMesh(coreGeoPine, pineCoreMat, pines.length);
+      const boughsPerTree = 6;
+      const boughInst = new THREE.InstancedMesh(boughGeoPine, pineMat, pines.length * boughsPerTree);
 
-      for (let b = 0; b < boughsPerTree; b += 1) {
-        const tier = Math.floor(b / 2);
-        const yOff = (3.4 + tier * 1.75) * p.scale;
-        const wScale = (1.22 - tier * 0.22) * p.scale;
-        dummy.position.set(p.x, p.y + yOff, p.z);
-        dummy.rotation.set(0.14, p.rot + (b % 2) * (Math.PI * 0.5) + tier * 0.42, 0);
-        dummy.scale.set(wScale, wScale, wScale);
+      pines.forEach((p, idx) => {
+        const tint = paletteTints[Math.floor(p.tintRand * paletteTints.length) % paletteTints.length];
+        dummy.position.set(p.x, p.y + 3.6 * p.scale, p.z);
+        dummy.rotation.set(0, p.rot, 0);
+        dummy.scale.setScalar(p.scale);
         dummy.updateMatrix();
-        const bIdx = idx * boughsPerTree + b;
-        boughInst.setMatrixAt(bIdx, dummy.matrix);
-        boughInst.setColorAt(bIdx, tint);
-      }
-    });
-    trunkInst.frustumCulled = false;
-    coreInst.frustumCulled = false;
-    boughInst.frustumCulled = false;
-    if (coreInst.instanceColor) coreInst.instanceColor.needsUpdate = true;
-    if (boughInst.instanceColor) boughInst.instanceColor.needsUpdate = true;
-    group.add(trunkInst, coreInst, boughInst);
-  }
+        trunkInst.setMatrixAt(idx, dummy.matrix);
 
-  if (oaks.length > 0) {
-    const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.24, 0.56, 4.8, 7), barkMat, oaks.length);
-    const coreInst = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(2.05, 1), oakCoreMat, oaks.length);
-    const cardsPerOak = 8;
-    const crownInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(5.8, 4.9), oakMat, oaks.length * cardsPerOak);
-    const offsets = [
-      [0, 5.4, 0],
-      [1.2, 4.8, 0.8],
-      [-1.1, 4.9, -0.9],
-      [0.7, 5.9, -1.0],
-      [-0.8, 5.3, 1.1],
-      [0, 6.4, 0.1],
-      [1.3, 5.4, -0.4],
-      [-1.2, 5.5, 0.3],
-    ];
-
-    oaks.forEach((p, idx) => {
-      const tint = paletteTints[Math.floor(p.tintRand * paletteTints.length) % paletteTints.length];
-      dummy.position.set(p.x, p.y + 2.3 * p.scale, p.z);
-      dummy.rotation.set(0, p.rot, 0);
-      dummy.scale.setScalar(p.scale);
-      dummy.updateMatrix();
-      trunkInst.setMatrixAt(idx, dummy.matrix);
-
-      dummy.position.set(p.x, p.y + 5.3 * p.scale, p.z);
-      dummy.rotation.set(0, p.rot, 0);
-      dummy.scale.set(1.25 * p.scale, 0.85 * p.scale, 1.25 * p.scale);
-      dummy.updateMatrix();
-      coreInst.setMatrixAt(idx, dummy.matrix);
-      coreInst.setColorAt(idx, tint);
-
-      for (let c = 0; c < cardsPerOak; c += 1) {
-        const [ox, oy, oz] = offsets[c];
-        dummy.position.set(p.x + ox * p.scale, p.y + oy * p.scale, p.z + oz * p.scale);
-        dummy.rotation.set((c % 3 - 1) * 0.38, p.rot + c * 0.78, (c % 2) * 0.25);
-        dummy.scale.setScalar(p.scale * (0.86 + (c % 3) * 0.12));
+        dummy.position.set(p.x, p.y + 5.8 * p.scale, p.z);
+        dummy.rotation.set(0, p.rot, 0);
+        dummy.scale.setScalar(p.scale);
         dummy.updateMatrix();
-        const cIdx = idx * cardsPerOak + c;
-        crownInst.setMatrixAt(cIdx, dummy.matrix);
-        crownInst.setColorAt(cIdx, tint);
-      }
-    });
-    trunkInst.frustumCulled = false;
-    coreInst.frustumCulled = false;
-    crownInst.frustumCulled = false;
-    if (coreInst.instanceColor) coreInst.instanceColor.needsUpdate = true;
-    if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
-    group.add(trunkInst, coreInst, crownInst);
-  }
+        coreInst.setMatrixAt(idx, dummy.matrix);
+        coreInst.setColorAt(idx, tint);
 
-  if (bushes.length > 0) {
-    const cardsPerBush = 4;
-    const bushInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(3.1, 2.2), bushMat, bushes.length * cardsPerBush);
-    bushes.forEach((b, idx) => {
-      const tint = paletteTints[Math.floor(b.tintRand * paletteTints.length) % paletteTints.length];
-      for (let c = 0; c < cardsPerBush; c += 1) {
-        dummy.position.set(b.x, b.y + 0.9 * b.scale, b.z);
-        dummy.rotation.set(0.18, b.rot + c * (Math.PI / 4), 0);
-        dummy.scale.setScalar(b.scale * 0.88);
+        for (let b = 0; b < boughsPerTree; b += 1) {
+          const tier = Math.floor(b / 2);
+          const yOff = (3.4 + tier * 2.0) * p.scale;
+          const wScale = (1.22 - tier * 0.24) * p.scale;
+          dummy.position.set(p.x, p.y + yOff, p.z);
+          dummy.rotation.set(0.14, p.rot + (b % 2) * (Math.PI * 0.5) + tier * 0.42, 0);
+          dummy.scale.set(wScale, wScale, wScale);
+          dummy.updateMatrix();
+          const bIdx = idx * boughsPerTree + b;
+          boughInst.setMatrixAt(bIdx, dummy.matrix);
+          boughInst.setColorAt(bIdx, tint);
+        }
+      });
+      trunkInst.computeBoundingSphere();
+      coreInst.computeBoundingSphere();
+      boughInst.computeBoundingSphere();
+      if (coreInst.instanceColor) coreInst.instanceColor.needsUpdate = true;
+      if (boughInst.instanceColor) boughInst.instanceColor.needsUpdate = true;
+      group.add(trunkInst, coreInst, boughInst);
+    }
+
+    if (oaks.length > 0) {
+      const trunkInst = new THREE.InstancedMesh(trunkGeoOak, barkMat, oaks.length);
+      const coreInst = new THREE.InstancedMesh(coreGeoOak, oakCoreMat, oaks.length);
+      const cardsPerOak = oakOffsets.length;
+      const crownInst = new THREE.InstancedMesh(crownGeoOak, oakMat, oaks.length * cardsPerOak);
+
+      oaks.forEach((p, idx) => {
+        const tint = paletteTints[Math.floor(p.tintRand * paletteTints.length) % paletteTints.length];
+        dummy.position.set(p.x, p.y + 2.3 * p.scale, p.z);
+        dummy.rotation.set(0, p.rot, 0);
+        dummy.scale.setScalar(p.scale);
         dummy.updateMatrix();
-        const bIdx = idx * cardsPerBush + c;
-        bushInst.setMatrixAt(bIdx, dummy.matrix);
-        bushInst.setColorAt(bIdx, tint);
-      }
-    });
-    bushInst.frustumCulled = false;
-    if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
-    group.add(bushInst);
+        trunkInst.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(p.x, p.y + 5.3 * p.scale, p.z);
+        dummy.rotation.set(0, p.rot, 0);
+        dummy.scale.set(1.25 * p.scale, 0.85 * p.scale, 1.25 * p.scale);
+        dummy.updateMatrix();
+        coreInst.setMatrixAt(idx, dummy.matrix);
+        coreInst.setColorAt(idx, tint);
+
+        for (let c = 0; c < cardsPerOak; c += 1) {
+          const [ox, oy, oz] = oakOffsets[c];
+          dummy.position.set(p.x + ox * p.scale, p.y + oy * p.scale, p.z + oz * p.scale);
+          dummy.rotation.set((c % 3 - 1) * 0.38, p.rot + c * 0.78, (c % 2) * 0.25);
+          dummy.scale.setScalar(p.scale * (0.88 + (c % 3) * 0.12));
+          dummy.updateMatrix();
+          const cIdx = idx * cardsPerOak + c;
+          crownInst.setMatrixAt(cIdx, dummy.matrix);
+          crownInst.setColorAt(cIdx, tint);
+        }
+      });
+      trunkInst.computeBoundingSphere();
+      coreInst.computeBoundingSphere();
+      crownInst.computeBoundingSphere();
+      if (coreInst.instanceColor) coreInst.instanceColor.needsUpdate = true;
+      if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+      group.add(trunkInst, coreInst, crownInst);
+    }
+
+    if (bushes.length > 0) {
+      const cardsPerBush = 3;
+      const bushInst = new THREE.InstancedMesh(bushCardGeo, bushMat, bushes.length * cardsPerBush);
+      bushes.forEach((b, idx) => {
+        const tint = paletteTints[Math.floor(b.tintRand * paletteTints.length) % paletteTints.length];
+        for (let c = 0; c < cardsPerBush; c += 1) {
+          dummy.position.set(b.x, b.y + 0.9 * b.scale, b.z);
+          dummy.rotation.set(0.18, b.rot + c * (Math.PI / 3), 0);
+          dummy.scale.setScalar(b.scale * 0.88);
+          dummy.updateMatrix();
+          const bIdx = idx * cardsPerBush + c;
+          bushInst.setMatrixAt(bIdx, dummy.matrix);
+          bushInst.setColorAt(bIdx, tint);
+        }
+      });
+      bushInst.computeBoundingSphere();
+      if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
+      group.add(bushInst);
+    }
   }
 
   // Granite / Limestone Hillside Boulder Outcrops

@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 export const QUALITY_PRESETS = Object.freeze({
-  low: { label: 'LOW', maxDpr: 0.9, shadowSize: 1024, shadows: true, envIntensity: 0.85, fogDensity: 0.00105 },
-  medium: { label: 'MEDIUM', maxDpr: 1.1, shadowSize: 1024, shadows: true, envIntensity: 1.0, fogDensity: 0.00086 },
-  high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 1024, shadows: true, envIntensity: 1.15, fogDensity: 0.00072 },
+  low: { label: 'LOW', maxDpr: 0.85, shadowSize: 512, shadows: true, envIntensity: 0.85, fogDensity: 0.00105 },
+  medium: { label: 'MEDIUM', maxDpr: 1.0, shadowSize: 1024, shadows: true, envIntensity: 1.0, fogDensity: 0.00086 },
+  high: { label: 'HIGH', maxDpr: 1.2, shadowSize: 1024, shadows: true, envIntensity: 1.15, fogDensity: 0.00072 },
 });
 
 export const LIGHTING_THEMES = Object.freeze({
@@ -109,7 +109,7 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.04;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0xb6cde0, preset.fogDensity);
@@ -144,7 +144,7 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
   sunLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
   sunLight.shadow.camera.near = 10;
   sunLight.shadow.camera.far = 360;
-  const span = 76;
+  const span = 62;
   sunLight.shadow.camera.left = -span;
   sunLight.shadow.camera.right = span;
   sunLight.shadow.camera.top = span;
@@ -164,7 +164,7 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
   const updateSunTarget = (x, z) => {
     lastShadowX = x;
     lastShadowZ = z;
-    const snap = 0.5;
+    const snap = 2.0;
     const sx = Math.round(x / snap) * snap;
     const sz = Math.round(z / snap) * snap;
     sunLight.target.position.set(sx, 0, sz);

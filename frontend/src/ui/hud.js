@@ -593,58 +593,118 @@ export class GameHUD {
       }
     }
 
+    const prev = this._lastUiState || (this._lastUiState = {});
+
     const cdEl = document.getElementById('countdown-banner');
-    if (snapshot.countdown) {
-      cdEl?.classList.remove('hidden');
-      document.getElementById('countdown-num').textContent = snapshot.countdown.text;
-      document.getElementById('countdown-sub').textContent = snapshot.countdown.sub;
-    } else {
-      cdEl?.classList.add('hidden');
+    const cdText = snapshot.countdown ? snapshot.countdown.text : '';
+    const cdSub = snapshot.countdown ? snapshot.countdown.sub : '';
+    if (cdText !== prev.cdText || cdSub !== prev.cdSub) {
+      prev.cdText = cdText;
+      prev.cdSub = cdSub;
+      if (snapshot.countdown) {
+        cdEl?.classList.remove('hidden');
+        document.getElementById('countdown-num').textContent = cdText;
+        document.getElementById('countdown-sub').textContent = cdSub;
+      } else {
+        cdEl?.classList.add('hidden');
+      }
     }
 
-    document.getElementById('hud-pos').textContent = `${snapshot.playerPosition} / ${snapshot.totalCars}`;
-    document.getElementById('hud-lap').textContent = `${snapshot.playerLap} / ${snapshot.totalLaps}`;
-    document.getElementById('hud-cp').textContent = `${snapshot.playerCheckpoint} / ${snapshot.totalCheckpoints}`;
-    document.getElementById('hud-time').textContent = formatRaceTime(snapshot.lapTimerMs);
+    const posText = `${snapshot.playerPosition} / ${snapshot.totalCars}`;
+    if (posText !== prev.posText) {
+      prev.posText = posText;
+      document.getElementById('hud-pos').textContent = posText;
+    }
+    const lapText = `${snapshot.playerLap} / ${snapshot.totalLaps}`;
+    if (lapText !== prev.lapText) {
+      prev.lapText = lapText;
+      document.getElementById('hud-lap').textContent = lapText;
+    }
+    const cpText = `${snapshot.playerCheckpoint} / ${snapshot.totalCheckpoints}`;
+    if (cpText !== prev.cpText) {
+      prev.cpText = cpText;
+      document.getElementById('hud-cp').textContent = cpText;
+      const cpPct = snapshot.totalCheckpoints
+        ? Math.min(100, Math.round((snapshot.playerCheckpoint / snapshot.totalCheckpoints) * 100))
+        : 0;
+      const cpFillEl = document.getElementById('hud-cp-fill');
+      if (cpFillEl) cpFillEl.style.width = `${cpPct}%`;
+    }
 
-    const cpPct = snapshot.totalCheckpoints
-      ? Math.min(100, Math.round((snapshot.playerCheckpoint / snapshot.totalCheckpoints) * 100))
-      : 0;
-    const cpFillEl = document.getElementById('hud-cp-fill');
-    if (cpFillEl) cpFillEl.style.width = `${cpPct}%`;
+    const timeBucket = Math.floor((snapshot.lapTimerMs || 0) / 33);
+    if (timeBucket !== prev.timeBucket) {
+      prev.timeBucket = timeBucket;
+      document.getElementById('hud-time').textContent = formatRaceTime(snapshot.lapTimerMs);
+    }
 
     const playerRacer = snapshot.playerRacer;
     if (playerRacer?.vehicle) {
       const v = playerRacer.vehicle;
       const velMs = Number.isFinite(v.actualSpeedMs) ? v.actualSpeedMs : Math.abs(v.speedMs);
-      renderAnalogSpeedometer(document.getElementById('speedo-canvas'), {
-        speedMs: velMs,
-        rpm: v.rpm,
-        redlineRpm: v.spec.redlineRpm || 8500,
-        gear: v.gear ?? 1,
-      });
+      const kmhQuant = Math.round(velMs * 3.6);
+      const rpmPctNum = Math.min(100, Math.max(8, (v.rpm / (v.spec.redlineRpm || 8500)) * 100));
+      const speedoKey = `${kmhQuant}|${Math.round(rpmPctNum)}|${v.gear ?? 1}`;
+      if (speedoKey !== prev.speedoKey) {
+        prev.speedoKey = speedoKey;
+        renderAnalogSpeedometer(document.getElementById('speedo-canvas'), {
+          speedMs: velMs,
+          rpm: v.rpm,
+          redlineRpm: v.spec.redlineRpm || 8500,
+          gear: v.gear ?? 1,
+        });
+      }
 
-      const rpmPct = Math.min(100, Math.max(8, (v.rpm / (v.spec.redlineRpm || 8500)) * 100));
-      document.getElementById('hud-rpm-fill').style.width = `${rpmPct.toFixed(1)}%`;
-      const rpmValEl = document.getElementById('hud-rpm-val');
-      if (rpmValEl) rpmValEl.textContent = `${((v.rpm || 950) / 1000).toFixed(1)}k`;
+      const rpmWidth = `${rpmPctNum.toFixed(0)}%`;
+      if (rpmWidth !== prev.rpmWidth) {
+        prev.rpmWidth = rpmWidth;
+        document.getElementById('hud-rpm-fill').style.width = rpmWidth;
+      }
+      const rpmValText = `${((v.rpm || 950) / 1000).toFixed(1)}k`;
+      if (rpmValText !== prev.rpmValText) {
+        prev.rpmValText = rpmValText;
+        const rpmValEl = document.getElementById('hud-rpm-val');
+        if (rpmValEl) rpmValEl.textContent = rpmValText;
+      }
 
-      const nitroPct = Math.max(0, Math.min(100, v.nitro ?? 100));
-      document.getElementById('hud-nitro-fill').style.width = `${nitroPct.toFixed(1)}%`;
-      const nitroPctEl = document.getElementById('hud-nitro-pct');
-      if (nitroPctEl) nitroPctEl.textContent = `${Math.round(nitroPct)}%`;
+      const nitroInt = Math.round(Math.max(0, Math.min(100, v.nitro ?? 100)));
+      if (nitroInt !== prev.nitroInt) {
+        prev.nitroInt = nitroInt;
+        document.getElementById('hud-nitro-fill').style.width = `${nitroInt}%`;
+        const nitroPctEl = document.getElementById('hud-nitro-pct');
+        if (nitroPctEl) nitroPctEl.textContent = `${nitroInt}%`;
+      }
 
-      document.getElementById('hud-pill-brake')?.classList.toggle('active-red', Boolean(v.braking));
-      document.getElementById('hud-pill-drift')?.classList.toggle('active-amber', Boolean(v.drifting));
-      document.getElementById('hud-pill-offroad')?.classList.toggle('active-red', Boolean(v.offTrack));
-      const tunnelPill = document.getElementById('hud-pill-tunnel');
-      if (tunnelPill) {
-        tunnelPill.classList.toggle('hidden', !inTunnel);
-        tunnelPill.classList.toggle('active-cyan', inTunnel);
+      const bBrake = Boolean(v.braking);
+      const bDrift = Boolean(v.drifting);
+      const bOff = Boolean(v.offTrack);
+      const bTun = Boolean(inTunnel);
+      if (bBrake !== prev.bBrake) {
+        prev.bBrake = bBrake;
+        document.getElementById('hud-pill-brake')?.classList.toggle('active-red', bBrake);
+      }
+      if (bDrift !== prev.bDrift) {
+        prev.bDrift = bDrift;
+        document.getElementById('hud-pill-drift')?.classList.toggle('active-amber', bDrift);
+      }
+      if (bOff !== prev.bOff) {
+        prev.bOff = bOff;
+        document.getElementById('hud-pill-offroad')?.classList.toggle('active-red', bOff);
+      }
+      if (bTun !== prev.bTun) {
+        prev.bTun = bTun;
+        const tunnelPill = document.getElementById('hud-pill-tunnel');
+        if (tunnelPill) {
+          tunnelPill.classList.toggle('hidden', !bTun);
+          tunnelPill.classList.toggle('active-cyan', bTun);
+        }
       }
     }
 
-    document.getElementById('wrong-way-banner')?.classList.toggle('hidden', !snapshot.playerWrongWay);
+    const ww = Boolean(snapshot.playerWrongWay);
+    if (ww !== prev.ww) {
+      prev.ww = ww;
+      document.getElementById('wrong-way-banner')?.classList.toggle('hidden', !ww);
+    }
 
     const dbgEl = document.getElementById('track-debug-panel');
     if (dbgEl) {

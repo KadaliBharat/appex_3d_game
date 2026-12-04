@@ -2,18 +2,57 @@ import * as THREE from 'three';
 import { createTimingBoardTexture } from './pbrTextures.js';
 import { seededRand } from './circuitData.js';
 
+function mergeStaticBoxes(geometries) {
+  if (!geometries.length) return null;
+  let totalVerts = 0;
+  let totalIdx = 0;
+  for (const g of geometries) {
+    totalVerts += g.attributes.position.count;
+    totalIdx += g.index ? g.index.count : g.attributes.position.count;
+  }
+  const pos = new Float32Array(totalVerts * 3);
+  const norm = new Float32Array(totalVerts * 3);
+  const idx = new Uint32Array(totalIdx);
+  let vOff = 0;
+  let iOff = 0;
+  for (const g of geometries) {
+    const p = g.attributes.position;
+    const n = g.attributes.normal;
+    pos.set(p.array, vOff * 3);
+    norm.set(n.array, vOff * 3);
+    if (g.index) {
+      const gi = g.index.array;
+      for (let k = 0; k < gi.length; k += 1) idx[iOff + k] = gi[k] + vOff;
+      iOff += gi.length;
+    } else {
+      for (let k = 0; k < p.count; k += 1) idx[iOff + k] = k + vOff;
+      iOff += p.count;
+    }
+    vOff += p.count;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+
 /**
- * Merges multi-part anatomical BufferGeometries with baked linear vertex colors and per-vertex masks:
+ * Merges multi-part anatomical BufferGeometries (indexed) with baked linear vertex colors and per-vertex masks:
  * `aArmMask` (subtle wave weight) and `aMemberMask` (`x = jacket/cloth tint mask`, `y = skin tone mask`).
  */
 function mergePartGeometries(parts) {
   let totalVerts = 0;
+  let totalIdx = 0;
   const prepared = parts.map(({ geo, color = 0xe5e7eb, clothMask = 0, skinMask = 0, armMask = 0 }) => {
-    const g = geo.index ? geo.toNonIndexed() : geo.clone();
-    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!geo.attributes.normal) geo.computeVertexNormals();
     const col = color instanceof THREE.Color ? color : new THREE.Color(color);
-    totalVerts += g.attributes.position.count;
-    return { g, col, clothMask, skinMask, armMask };
+    const vCount = geo.attributes.position.count;
+    const iCount = geo.index ? geo.index.count : vCount;
+    totalVerts += vCount;
+    totalIdx += iCount;
+    return { g: geo, col, clothMask, skinMask, armMask, vCount, iCount };
   });
 
   const pos = new Float32Array(totalVerts * 3);
@@ -21,25 +60,34 @@ function mergePartGeometries(parts) {
   const colors = new Float32Array(totalVerts * 3);
   const arm = new Float32Array(totalVerts);
   const masks = new Float32Array(totalVerts * 2);
+  const idx = new Uint16Array(totalIdx);
 
-  let offset = 0;
-  for (const { g, col, clothMask, skinMask, armMask } of prepared) {
+  let vOff = 0;
+  let iOff = 0;
+  for (const { g, col, clothMask, skinMask, armMask, vCount } of prepared) {
     const p = g.attributes.position;
     const n = g.attributes.normal;
-    const count = p.count;
-    pos.set(p.array, offset * 3);
-    norm.set(n.array, offset * 3);
-    for (let k = 0; k < count; k += 1) {
-      const i3 = (offset + k) * 3;
-      const i2 = (offset + k) * 2;
+    pos.set(p.array, vOff * 3);
+    norm.set(n.array, vOff * 3);
+    for (let k = 0; k < vCount; k += 1) {
+      const i3 = (vOff + k) * 3;
+      const i2 = (vOff + k) * 2;
       colors[i3] = col.r;
       colors[i3 + 1] = col.g;
       colors[i3 + 2] = col.b;
       masks[i2] = clothMask;
       masks[i2 + 1] = skinMask;
     }
-    arm.fill(armMask, offset, offset + count);
-    offset += count;
+    arm.fill(armMask, vOff, vOff + vCount);
+    if (g.index) {
+      const gi = g.index.array;
+      for (let k = 0; k < gi.length; k += 1) idx[iOff + k] = gi[k] + vOff;
+      iOff += gi.length;
+    } else {
+      for (let k = 0; k < vCount; k += 1) idx[iOff + k] = k + vOff;
+      iOff += vCount;
+    }
+    vOff += vCount;
     g.dispose();
   }
 
@@ -49,90 +97,78 @@ function mergePartGeometries(parts) {
   merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   merged.setAttribute('aArmMask', new THREE.BufferAttribute(arm, 1));
   merged.setAttribute('aMemberMask', new THREE.BufferAttribute(masks, 2));
+  merged.setIndex(new THREE.BufferAttribute(idx, 1));
   return merged;
 }
 
 function addUpperBodyAndHeadParts(parts, { hipY, leanX = 0, hasCap = true, armPose = 'relaxed' }) {
-  // Sculpted torso jacket & rounded shoulders
-  const torso = new THREE.CylinderGeometry(0.175, 0.145, 0.48, 8);
-  torso.scale(1.18, 1.0, 0.72);
+  // Sculpted 5-sided tapered torso jacket (~20 tris)
+  const torso = new THREE.CylinderGeometry(0.18, 0.145, 0.48, 5);
+  torso.scale(1.22, 1.0, 0.72);
   torso.translate(0, hipY + 0.25, 0);
   if (leanX) torso.rotateX(leanX);
   parts.push({ geo: torso, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.18 });
 
-  const shoulders = new THREE.SphereGeometry(0.145, 8, 5);
-  shoulders.scale(1.42, 0.48, 0.78);
-  shoulders.translate(0, hipY + 0.45, leanX * 0.35);
-  parts.push({ geo: shoulders, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.22 });
+  // Neck + sculpted ovoid human head (6x4 sphere = 36 tris)
+  const neck = new THREE.CylinderGeometry(0.052, 0.072, 0.11, 5, 1, true);
+  neck.translate(0, hipY + 0.54, leanX * 0.44);
+  parts.push({ geo: neck, color: 0xffffff, skinMask: 1.0, armMask: 0.25 });
 
-  // Inner dark shirt collar + neck + sculpted ovoid human head
-  const collar = new THREE.CylinderGeometry(0.068, 0.095, 0.07, 7);
-  collar.translate(0, hipY + 0.50, leanX * 0.42);
-  parts.push({ geo: collar, color: 0x1e242e, clothMask: 0.0, armMask: 0.22 });
-
-  const neck = new THREE.CylinderGeometry(0.048, 0.056, 0.09, 7);
-  neck.translate(0, hipY + 0.55, leanX * 0.44);
-  parts.push({ geo: neck, color: 0xffffff, skinMask: 1.0, armMask: 0.26 });
-
-  const head = new THREE.SphereGeometry(0.098, 8, 6);
+  const head = new THREE.SphereGeometry(0.10, 6, 4);
   head.scale(0.88, 1.08, 0.96);
   head.translate(0, hipY + 0.67, leanX * 0.46 + 0.01);
   parts.push({ geo: head, color: 0xffffff, skinMask: 1.0, armMask: 0.32 });
 
   if (hasCap) {
-    // Motorsport baseball cap crown + curved visor brim
-    const crown = new THREE.SphereGeometry(0.103, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.55);
+    const crown = new THREE.SphereGeometry(0.105, 6, 3, 0, Math.PI * 2, 0, Math.PI * 0.52);
     crown.scale(0.92, 0.96, 1.0);
     crown.translate(0, hipY + 0.69, leanX * 0.46);
     parts.push({ geo: crown, color: 0xd1d5db, clothMask: 0.72, armMask: 0.32 });
 
-    const brim = new THREE.CylinderGeometry(0.095, 0.105, 0.018, 7, 1, false, -Math.PI * 0.42, Math.PI * 0.84);
+    const brim = new THREE.BoxGeometry(0.15, 0.018, 0.09);
     brim.rotateX(0.14);
-    brim.translate(0, hipY + 0.70, leanX * 0.46 + 0.085);
+    brim.translate(0, hipY + 0.70, leanX * 0.46 + 0.10);
     parts.push({ geo: brim, color: 0x1e2530, clothMask: 0.25, armMask: 0.32 });
   } else {
-    // Natural styled dark hair crown
-    const hair = new THREE.SphereGeometry(0.102, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    const hair = new THREE.SphereGeometry(0.103, 6, 3, 0, Math.PI * 2, 0, Math.PI * 0.6);
     hair.scale(0.93, 1.02, 1.03);
     hair.rotateX(-0.22);
     hair.translate(0, hipY + 0.69, leanX * 0.46 - 0.014);
     parts.push({ geo: hair, color: 0x221b17, clothMask: 0.0, armMask: 0.32 });
   }
 
-  // Sleeves + forearms + hands by natural spectator pose
   for (const sgn of [-1, 1]) {
     if (armPose === 'cheering') {
-      const upper = new THREE.CylinderGeometry(0.056, 0.048, 0.25, 6);
+      const upper = new THREE.CylinderGeometry(0.056, 0.048, 0.25, 4, 1, true);
       upper.rotateZ(sgn * 0.85);
       upper.rotateX(-0.45);
       upper.translate(sgn * 0.24, hipY + 0.50, 0.08);
       parts.push({ geo: upper, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.65 });
 
-      const fore = new THREE.CylinderGeometry(0.044, 0.036, 0.24, 6);
+      const fore = new THREE.CylinderGeometry(0.044, 0.036, 0.24, 4);
       fore.rotateZ(sgn * 0.28);
       fore.rotateX(-0.35);
       fore.translate(sgn * 0.32, hipY + 0.68, 0.15);
       parts.push({ geo: fore, color: 0xffffff, skinMask: 1.0, armMask: 0.92 });
     } else if (armPose === 'lap') {
-      const upper = new THREE.CylinderGeometry(0.056, 0.048, 0.24, 6);
+      const upper = new THREE.CylinderGeometry(0.056, 0.048, 0.24, 4, 1, true);
       upper.rotateX(0.32);
       upper.rotateZ(-sgn * 0.12);
       upper.translate(sgn * 0.21, hipY + 0.34, 0.05);
       parts.push({ geo: upper, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.35 });
 
-      const fore = new THREE.CylinderGeometry(0.044, 0.035, 0.22, 6);
+      const fore = new THREE.CylinderGeometry(0.044, 0.035, 0.22, 4);
       fore.rotateX(1.22);
       fore.rotateY(-sgn * 0.24);
       fore.translate(sgn * 0.16, hipY + 0.19, 0.20);
       parts.push({ geo: fore, color: 0xffffff, skinMask: 1.0, armMask: 0.42 });
     } else {
-      // Relaxed standing arms beside torso
-      const upper = new THREE.CylinderGeometry(0.056, 0.048, 0.26, 6);
+      const upper = new THREE.CylinderGeometry(0.056, 0.048, 0.26, 4, 1, true);
       upper.rotateZ(-sgn * 0.08);
       upper.translate(sgn * 0.22, hipY + 0.32, 0.01);
       parts.push({ geo: upper, color: 0xf1f5f9, clothMask: 1.0, armMask: 0.32 });
 
-      const fore = new THREE.CylinderGeometry(0.044, 0.034, 0.23, 6);
+      const fore = new THREE.CylinderGeometry(0.044, 0.034, 0.23, 4);
       fore.rotateX(0.18);
       fore.translate(sgn * 0.23, hipY + 0.12, 0.04);
       parts.push({ geo: fore, color: 0xffffff, skinMask: 1.0, armMask: 0.45 });
@@ -143,13 +179,12 @@ function addUpperBodyAndHeadParts(parts, { hipY, leanX = 0, hasCap = true, armPo
 function createSeatedSpectatorGeo() {
   const parts = [];
   for (const sgn of [-1, 1]) {
-    // Seated thighs on grandstand bench + calves dropping to riser floor + shoes
-    const thigh = new THREE.CylinderGeometry(0.082, 0.070, 0.36, 7);
+    const thigh = new THREE.CylinderGeometry(0.080, 0.070, 0.36, 4, 1, true);
     thigh.rotateX(Math.PI * 0.5);
     thigh.translate(sgn * 0.105, 0.16, 0.18);
     parts.push({ geo: thigh, color: 0x1e2a3a, clothMask: 0.18 });
 
-    const calf = new THREE.CylinderGeometry(0.068, 0.052, 0.38, 7);
+    const calf = new THREE.CylinderGeometry(0.068, 0.052, 0.38, 4, 1, true);
     calf.translate(sgn * 0.105, -0.02, 0.34);
     parts.push({ geo: calf, color: 0x1e2a3a, clothMask: 0.18 });
 
@@ -164,7 +199,7 @@ function createSeatedSpectatorGeo() {
 function createStandingWatchingGeo() {
   const parts = [];
   for (const sgn of [-1, 1]) {
-    const leg = new THREE.CylinderGeometry(0.086, 0.060, 0.78, 7);
+    const leg = new THREE.CylinderGeometry(0.086, 0.060, 0.78, 4, 1, true);
     leg.translate(sgn * 0.105, 0.40, 0);
     parts.push({ geo: leg, color: 0x1f2b3b, clothMask: 0.16 });
 
@@ -179,7 +214,7 @@ function createStandingWatchingGeo() {
 function createStandingSpectatorGeo() {
   const parts = [];
   for (const sgn of [-1, 1]) {
-    const leg = new THREE.CylinderGeometry(0.086, 0.060, 0.78, 7);
+    const leg = new THREE.CylinderGeometry(0.086, 0.060, 0.78, 4, 1, true);
     leg.translate(sgn * 0.105, 0.40, 0);
     parts.push({ geo: leg, color: 0x262932, clothMask: 0.16 });
 
@@ -349,13 +384,18 @@ function buildGrandstandArchitecture(
   );
   const dummy = new THREE.Object3D();
 
+  const concreteGeos = [];
+  const steelGeos = [];
+  const stairGeos = [];
+  const railGeos = [];
+  const corridorGeos = [];
+
   for (let t = 0; t < tiers; t += 1) {
     const rz = frontSetback - 1.2 - t * tierDepth;
     const ry = 1.6 + t * tierRise;
-    const step = new THREE.Mesh(new THREE.BoxGeometry(width, tierRise + 0.45, tierDepth + 0.12), concreteMat);
-    step.position.set(0, ry - 0.45, rz);
-    step.receiveShadow = true;
-    stand.add(step);
+    const stepGeo = new THREE.BoxGeometry(width, tierRise + 0.45, tierDepth + 0.12);
+    stepGeo.translate(0, ry - 0.45, rz);
+    concreteGeos.push(stepGeo);
 
     dummy.position.set(0, ry + 0.08, rz + 0.12);
     dummy.rotation.set(0, 0, 0);
@@ -373,41 +413,40 @@ function buildGrandstandArchitecture(
   const diagPitch = Math.atan2(totalHeight - 1.6, totalDepth);
 
   for (const ax of aislePositions) {
-    const stairStrip = new THREE.Mesh(new THREE.BoxGeometry(aisleWidth, 0.16, diagLen), stairMat);
-    stairStrip.position.set(ax, 1.65 + (totalHeight - 1.6) * 0.5, frontSetback - 1.2 - totalDepth * 0.5);
-    stairStrip.rotation.x = -diagPitch;
-    stand.add(stairStrip);
+    const sg = new THREE.BoxGeometry(aisleWidth, 0.16, diagLen);
+    sg.rotateX(-diagPitch);
+    sg.translate(ax, 1.65 + (totalHeight - 1.6) * 0.5, frontSetback - 1.2 - totalDepth * 0.5);
+    stairGeos.push(sg);
 
-    const handrail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.65, diagLen), railMat);
-    handrail.position.set(ax, 2.25 + (totalHeight - 1.6) * 0.5, frontSetback - 1.2 - totalDepth * 0.5);
-    handrail.rotation.x = -diagPitch;
-    stand.add(handrail);
+    const hg = new THREE.BoxGeometry(0.08, 0.65, diagLen);
+    hg.rotateX(-diagPitch);
+    hg.translate(ax, 2.25 + (totalHeight - 1.6) * 0.5, frontSetback - 1.2 - totalDepth * 0.5);
+    railGeos.push(hg);
   }
 
   // Rear structural facade wall & VIP hospitality box gallery behind top tier
   const rearZ = frontSetback - 1.5 - totalDepth;
   const backWall = new THREE.Mesh(new THREE.BoxGeometry(width + 2, totalHeight + 3.2, 1.4), concDeckMat);
   backWall.position.set(0, (totalHeight + 3.2) * 0.5, rearZ - 0.6);
-  backWall.castShadow = true;
   backWall.receiveShadow = true;
   stand.add(backWall);
 
   // Entrance Vomitories / Access Corridors mid-tier
   const corridorDark = new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.9 });
   for (const ax of aislePositions) {
-    const vomitory = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.2, 1.5), corridorDark);
-    vomitory.position.set(ax, 1.8 + Math.floor(tiers * 0.35) * tierRise, frontSetback - 1.2 - Math.floor(tiers * 0.35) * tierDepth - 0.4);
-    stand.add(vomitory);
+    const vg = new THREE.BoxGeometry(2.6, 2.2, 1.5);
+    vg.translate(ax, 1.8 + Math.floor(tiers * 0.35) * tierRise, frontSetback - 1.2 - Math.floor(tiers * 0.35) * tierDepth - 0.4);
+    corridorGeos.push(vg);
   }
 
   // Side stair containment walls
   for (const sgn of [-1, 1]) {
-    const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.75, totalHeight * 0.95, totalDepth + 2.5), concreteMat);
-    sideWall.position.set(sgn * (width * 0.5 + 0.35), totalHeight * 0.48, frontSetback - 1.0 - totalDepth * 0.5);
-    stand.add(sideWall);
+    const swg = new THREE.BoxGeometry(0.75, totalHeight * 0.95, totalDepth + 2.5);
+    swg.translate(sgn * (width * 0.5 + 0.35), totalHeight * 0.48, frontSetback - 1.0 - totalDepth * 0.5);
+    concreteGeos.push(swg);
   }
 
-  // Cantilevered Steel Roof Canopy + Tension Truss Cables + Stadium Floodlight Pods (inspired by Reference 2)
+  // Cantilevered Steel Roof Canopy + Tension Truss Cables + Stadium Floodlight Pods
   if (hasRoof) {
     const roofY = totalHeight + 4.8;
     const roofDepth = totalDepth + 7.5;
@@ -415,37 +454,35 @@ function buildGrandstandArchitecture(
     const canopy = new THREE.Mesh(new THREE.BoxGeometry(width + 5, 0.55, roofDepth), roofMat);
     canopy.position.set(0, roofY, roofCenterZ);
     canopy.rotation.x = 0.085;
-    canopy.castShadow = true;
     stand.add(canopy);
 
     // Underside exposed steel truss ribs & edge floodlight housings
     const bayCount = Math.max(4, Math.floor(width / 14));
     for (let b = 0; b <= bayCount; b += 1) {
       const bx = -width * 0.48 + (b / bayCount) * width * 0.96;
-      const rearCol = new THREE.Mesh(new THREE.BoxGeometry(0.7, roofY + 1.2, 0.9), steelMat);
-      rearCol.position.set(bx, (roofY + 1.2) * 0.5, rearZ - 0.8);
-      rearCol.castShadow = true;
-      stand.add(rearCol);
+      const rcg = new THREE.BoxGeometry(0.7, roofY + 1.2, 0.9);
+      rcg.translate(bx, (roofY + 1.2) * 0.5, rearZ - 0.8);
+      steelGeos.push(rcg);
 
-      const trussBeam = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.72, roofDepth - 0.5), steelMat);
-      trussBeam.position.set(bx, roofY - 0.52, roofCenterZ);
-      trussBeam.rotation.x = 0.085;
-      stand.add(trussBeam);
+      const tbg = new THREE.BoxGeometry(0.45, 0.72, roofDepth - 0.5);
+      tbg.rotateX(0.085);
+      tbg.translate(bx, roofY - 0.52, roofCenterZ);
+      steelGeos.push(tbg);
 
       if (hasCables) {
-        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.65, 5.2, 0.65), steelMat);
-        pylon.position.set(bx, roofY + 2.6, rearZ - 0.8);
-        stand.add(pylon);
+        const pg = new THREE.BoxGeometry(0.65, 5.2, 0.65);
+        pg.translate(bx, roofY + 2.6, rearZ - 0.8);
+        steelGeos.push(pg);
 
         const cableLen = Math.hypot(roofDepth * 0.72, 4.4);
-        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, cableLen, 5), railMat);
-        cable.position.set(bx, roofY + 1.7, roofCenterZ - roofDepth * 0.14);
-        cable.rotation.x = Math.PI * 0.5 + Math.atan2(4.4, roofDepth * 0.72);
-        stand.add(cable);
+        const cg = new THREE.CylinderGeometry(0.05, 0.05, cableLen, 5);
+        cg.rotateX(Math.PI * 0.5 + Math.atan2(4.4, roofDepth * 0.72));
+        cg.translate(bx, roofY + 1.7, roofCenterZ - roofDepth * 0.14);
+        railGeos.push(cg);
       }
     }
 
-    // Bright stadium roof-lip LED floodlight strips
+    const podGeos = [];
     const lightPodMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0xfff3db,
@@ -455,12 +492,29 @@ function buildGrandstandArchitecture(
     const frontRoofLipZ = roofCenterZ + roofDepth * 0.46;
     for (let b = 0; b < bayCount; b += 1) {
       const bx = -width * 0.44 + ((b + 0.5) / bayCount) * width * 0.92;
-      const pod = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.42, 0.45), lightPodMat);
-      pod.position.set(bx, roofY + 0.3, frontRoofLipZ);
-      pod.rotation.x = 0.35;
-      stand.add(pod);
+      const podG = new THREE.BoxGeometry(4.2, 0.42, 0.45);
+      podG.rotateX(0.35);
+      podG.translate(bx, roofY + 0.3, frontRoofLipZ);
+      podGeos.push(podG);
     }
+    const mergedPods = mergeStaticBoxes(podGeos);
+    if (mergedPods) stand.add(new THREE.Mesh(mergedPods, lightPodMat));
   }
+
+  const mergedConcrete = mergeStaticBoxes(concreteGeos);
+  if (mergedConcrete) {
+    const cm = new THREE.Mesh(mergedConcrete, concreteMat);
+    cm.receiveShadow = true;
+    stand.add(cm);
+  }
+  const mergedSteel = mergeStaticBoxes(steelGeos);
+  if (mergedSteel) stand.add(new THREE.Mesh(mergedSteel, steelMat));
+  const mergedStairs = mergeStaticBoxes(stairGeos);
+  if (mergedStairs) stand.add(new THREE.Mesh(mergedStairs, stairMat));
+  const mergedRails = mergeStaticBoxes(railGeos);
+  if (mergedRails) stand.add(new THREE.Mesh(mergedRails, railMat));
+  const mergedCorridors = mergeStaticBoxes(corridorGeos);
+  if (mergedCorridors) stand.add(new THREE.Mesh(mergedCorridors, corridorDark));
 
   // Optional overhead Jumbotron / Live Timing LED Displays mounted above or beside stands
   if (hasJumbotron && ledTex) {
@@ -491,7 +545,7 @@ function buildGrandstandArchitecture(
   const worldQuat = new THREE.Quaternion();
   stand.getWorldQuaternion(worldQuat);
 
-  const spacingX = 0.72;
+  const spacingX = 0.96;
   const cols = Math.floor((width - 2.4) / spacingX);
 
   for (let t = 0; t < tiers; t += 1) {
@@ -905,41 +959,54 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   const crowdMat = createAnimatedCrowdMaterial(crowdUniforms);
   const instancedCrowdMeshes = [];
 
-  function buildCrowdBatch(geo, items) {
-    if (!items.length) return null;
-    const count = items.length;
-    const params = new Float32Array(count * 4);
-    const instGeo = geo.clone();
-    const dummyObj = new THREE.Object3D();
-    const mesh = new THREE.InstancedMesh(instGeo, crowdMat, count);
-
-    for (let i = 0; i < count; i += 1) {
-      const it = items[i];
-      dummyObj.position.copy(it.pos);
-      dummyObj.quaternion.copy(it.quat);
-      dummyObj.scale.setScalar(it.scale);
-      dummyObj.updateMatrix();
-      mesh.setMatrixAt(i, dummyObj.matrix);
-      mesh.setColorAt(i, shirtPalette[Math.floor(seededRand(it.seed, 91) * shirtPalette.length)]);
-
-      params[i * 4] = seededRand(it.seed, 101) * Math.PI * 2;
-      params[i * 4 + 1] = 1.6 + seededRand(it.seed, 103) * 2.2;
-      params[i * 4 + 2] = 0.25 + seededRand(it.seed, 107) * 0.75;
-      params[i * 4 + 3] = seededRand(it.seed, 113); // Diverse natural human skin tone index
+  function buildSpatialCrowdBatches(geo, items) {
+    if (!items.length) return;
+    const zones = new Map();
+    for (const it of items) {
+      const key = `${Math.round(it.pos.x / 150)},${Math.round(it.pos.z / 150)}`;
+      let list = zones.get(key);
+      if (!list) {
+        list = [];
+        zones.set(key, list);
+      }
+      list.push(it);
     }
+    const dummyObj = new THREE.Object3D();
+    for (const zItems of zones.values()) {
+      const count = zItems.length;
+      const params = new Float32Array(count * 4);
+      const instGeo = geo.clone();
+      const mesh = new THREE.InstancedMesh(instGeo, crowdMat, count);
 
-    instGeo.setAttribute('aCrowdParam', new THREE.InstancedBufferAttribute(params, 4));
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.frustumCulled = false; // Multiple stands around circuit
-    group.add(mesh);
-    instancedCrowdMeshes.push({ mesh, maxCount: count });
-    return mesh;
+      for (let i = 0; i < count; i += 1) {
+        const it = zItems[i];
+        dummyObj.position.copy(it.pos);
+        dummyObj.quaternion.copy(it.quat);
+        dummyObj.scale.setScalar(it.scale);
+        dummyObj.updateMatrix();
+        mesh.setMatrixAt(i, dummyObj.matrix);
+        mesh.setColorAt(i, shirtPalette[Math.floor(seededRand(it.seed, 91) * shirtPalette.length)]);
+
+        params[i * 4] = seededRand(it.seed, 101) * Math.PI * 2;
+        params[i * 4 + 1] = 1.6 + seededRand(it.seed, 103) * 2.2;
+        params[i * 4 + 2] = 0.25 + seededRand(it.seed, 107) * 0.75;
+        params[i * 4 + 3] = seededRand(it.seed, 113);
+      }
+
+      instGeo.setAttribute('aCrowdParam', new THREE.InstancedBufferAttribute(params, 4));
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      mesh.frustumCulled = true;
+      group.add(mesh);
+      instancedCrowdMeshes.push({ mesh, maxCount: count });
+    }
+    geo.dispose();
   }
 
-  buildCrowdBatch(createSeatedSpectatorGeo(), crowdCollectors.seated);
-  buildCrowdBatch(createStandingWatchingGeo(), crowdCollectors.watching);
-  buildCrowdBatch(createStandingSpectatorGeo(), crowdCollectors.cheering);
+  buildSpatialCrowdBatches(createSeatedSpectatorGeo(), crowdCollectors.seated);
+  buildSpatialCrowdBatches(createStandingWatchingGeo(), crowdCollectors.watching);
+  buildSpatialCrowdBatches(createStandingSpectatorGeo(), crowdCollectors.cheering);
 
   // Fluttering Spectator Team Flags
   if (crowdCollectors.flags.length > 0) {

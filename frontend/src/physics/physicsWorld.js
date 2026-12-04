@@ -6,7 +6,7 @@ export { computeGearAndRpm };
 
 const GROUP_GROUND = 0x0001000f;
 const GROUP_WALLS = 0x0002000f;
-const GROUP_VEHICLE = 0x0004000f;
+const GROUP_VEHICLE = 0x00040006; // Chassis collides with walls & other vehicles; wheels raycast GROUP_GROUND directly
 const WHEEL_RAY_MASK = 0x000f0001; // Membership all, raycasts hit ground bit 0 only
 const CAMERA_RAY_MASK = 0x00080003; // Camera probe hits ground (bit 0) + walls/structures (bit 1), ignores vehicles
 
@@ -509,6 +509,17 @@ export async function createPhysicsWorld(circuit) {
       if (lv.y > 2.6 || Math.abs(av.x) > 1.8 || Math.abs(av.z) > 1.8) {
         v.chassisBody.setLinvel({ x: lv.x, y: Math.min(2.6, lv.y), z: lv.z }, true);
         v.chassisBody.setAngvel({ x: av.x * 0.45, y: av.y, z: av.z * 0.45 }, true);
+      }
+
+      // Guard airborne bottom-out so flipped/airborne chassis never passes beneath track surface
+      if (!v.vc.wheelIsInContact(0) && !v.vc.wheelIsInContact(2)) {
+        const minSurfaceY = circuit.getGroundHeightAt
+          ? circuit.getGroundHeightAt(p.x, p.z, nearest.index)
+          : trackY;
+        if (p.y < minSurfaceY + 0.02) {
+          v.chassisBody.setTranslation({ x: p.x, y: minSurfaceY + 0.02, z: p.z }, true);
+          if (lv.y < 0) v.chassisBody.setLinvel({ x: lv.x, y: 0, z: lv.z }, true);
+        }
       }
 
       // Auto-recover if car inverted or vaulted past variable barrier boundary

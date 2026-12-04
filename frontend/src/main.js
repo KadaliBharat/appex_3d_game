@@ -478,10 +478,13 @@ async function bootstrap() {
 
     accumulator += frameDt;
     const tPhyStart = performance.now();
-    while (accumulator >= FIXED_DT) {
+    let phySteps = 0;
+    while (accumulator >= FIXED_DT && phySteps < 3) {
       physics.stepFixed(FIXED_DT);
       accumulator -= FIXED_DT;
+      phySteps += 1;
     }
+    if (accumulator > FIXED_DT) accumulator = 0;
     const phyElapsedMs = performance.now() - tPhyStart;
     smoothedPhysicsMs = smoothedPhysicsMs * 0.85 + phyElapsedMs * 0.15;
 
