@@ -41,9 +41,9 @@ export const TRACK_PRESETS = [
     subtitle: 'Full 4.0 km Grand Prix Stadium & Ridge',
     controlPoints: GP_CIRCUIT_POINTS,
     hillAmplitude: 1.05,
-    treeCount: 1450,
-    grassPalette: [0x9be068, 0x76b847, 0x8cc959],
-    asphaltTint: 0x565d68,
+    treeCount: 1650,
+    grassPalette: [0x9ad864, 0x7ab849, 0x8cc956],
+    asphaltTint: 0x454d58,
     tunnels: [],
     hasStadiumBowl: true,
     cornerNames: [
@@ -457,7 +457,6 @@ function buildTerrainGeometry(samples, pitSamples, preset) {
     for (let i = 0; i <= samples.length; i += 1) {
       const s = samples[i % samples.length];
       const hw = s.getBarrierHalfWidth(side);
-      const vCoord = (i / samples.length) * 44;
       for (let j = 0; j < cols; j += 1) {
         const lat = side * (hw + skirtOffsets[j]);
         const sx = s.point.x + s.bankedRight.x * lat;
@@ -475,7 +474,7 @@ function buildTerrainGeometry(samples, pitSamples, preset) {
           sy = Math.min(sy, m.minRoadY - 0.55);
         }
         skirtPos.push(sx, sy, sz);
-        skirtUv.push(j / (cols - 1), vCoord);
+        skirtUv.push((sx - 40) / sizeX + 0.5, 0.5 - (sz + 300) / sizeZ);
         const c = evalTerrainColor(sx, sz, sy, m.roadDist);
         skirtCol.push(c.r, c.g, c.b);
       }

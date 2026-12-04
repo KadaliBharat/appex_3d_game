@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 export const QUALITY_PRESETS = Object.freeze({
-  low: { label: 'LOW', maxDpr: 0.72, shadowSize: 512, shadows: false, envIntensity: 0.0, fogDensity: 0.00125, cameraFar: 580, shadowInterval: 0 },
-  medium: { label: 'MEDIUM', maxDpr: 0.90, shadowSize: 512, shadows: true, envIntensity: 0.88, fogDensity: 0.00095, cameraFar: 780, shadowInterval: 4 },
-  high: { label: 'HIGH', maxDpr: 1.0, shadowSize: 768, shadows: true, envIntensity: 1.15, fogDensity: 0.00076, cameraFar: 1020, shadowInterval: 2 },
+  low: { label: 'LOW', maxDpr: 0.85, shadowSize: 512, shadows: false, envIntensity: 0.72, fogDensity: 0.00095, cameraFar: 750, shadowInterval: 0 },
+  medium: { label: 'MEDIUM', maxDpr: 1.0, shadowSize: 1024, shadows: true, envIntensity: 1.15, fogDensity: 0.00072, cameraFar: 980, shadowInterval: 3 },
+  high: { label: 'HIGH', maxDpr: 1.25, shadowSize: 2048, shadows: true, envIntensity: 1.28, fogDensity: 0.00062, cameraFar: 1180, shadowInterval: 2 },
 });
 
 export const LIGHTING_THEMES = Object.freeze({
@@ -88,7 +88,7 @@ function createFallbackSkyDome() {
 export function createRenderEngine(canvas, initialQuality = 'medium') {
   let currentQuality = QUALITY_PRESETS[initialQuality] ? initialQuality : 'medium';
   let preset = QUALITY_PRESETS[currentQuality];
-  const useAntialias = currentQuality === 'high';
+  const useAntialias = currentQuality !== 'low';
 
   let gl2 = null;
   try {

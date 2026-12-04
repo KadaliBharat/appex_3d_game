@@ -340,7 +340,7 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     if (tooClose) return;
     const board = new THREE.Mesh(
       new THREE.BoxGeometry(1.15, 1.15, 0.08),
-      new THREE.MeshLambertMaterial({ map: bTex, emissive: 0x181818 })
+      new THREE.MeshStandardMaterial({ map: bTex, roughness: 0.45 })
     );
     board.position.set(bx, sample.point.y + 1.45, bz);
     board.rotation.y = yaw;
@@ -478,7 +478,7 @@ export function buildLandscapeScenery(group, samples, preset) {
 
   // Build lush roadside woodland groves along track sightlines + ridge groves across the 4 km basin
   const groveCenters = [];
-  const sampleStep = Math.max(1, Math.floor(samples.length / 36));
+  const sampleStep = Math.max(1, Math.floor(samples.length / 52));
   for (let sIdx = 0, g = 0; sIdx < samples.length && g < 36; sIdx += sampleStep, g += 1) {
     const sp = samples[sIdx];
     const side = g % 2 === 0 ? 1 : -1;
@@ -558,12 +558,12 @@ export function buildLandscapeScenery(group, samples, preset) {
   }
 
   const barkMat = new THREE.MeshLambertMaterial({ color: 0x5c422c, emissive: 0x16100a });
-  const pineCoreMat = new THREE.MeshLambertMaterial({ color: 0x3d7a36, emissive: 0x173014 });
-  const oakCoreMat = new THREE.MeshLambertMaterial({ color: 0x529940, emissive: 0x1c3416 });
+  const pineCoreMat = new THREE.MeshLambertMaterial({ color: 0x2c5c26, emissive: 0x10220e });
+  const oakCoreMat = new THREE.MeshLambertMaterial({ color: 0x3b762e, emissive: 0x142810 });
 
-  const pineTex = createFoliageTexture(256, 'pine');
-  const oakTex = createFoliageTexture(256, 'oak');
-  const bushTex = createFoliageTexture(256, 'bush');
+  const pineTex = createFoliageTexture(512, 'pine');
+  const oakTex = createFoliageTexture(512, 'oak');
+  const bushTex = createFoliageTexture(512, 'bush');
 
   const pineMat = new THREE.MeshLambertMaterial({ map: pineTex, alphaTest: 0.36, side: THREE.DoubleSide, emissive: 0x1a3415 });
   const oakMat = new THREE.MeshLambertMaterial({ map: oakTex, alphaTest: 0.36, side: THREE.DoubleSide, emissive: 0x1d3a17 });
@@ -593,17 +593,18 @@ export function buildLandscapeScenery(group, samples, preset) {
     new THREE.Color(0xbfe0a5),
   ];
 
-  const trunkGeoPine = new THREE.CylinderGeometry(0.14, 0.42, 7.6, 5);
-  const coreGeoPine = new THREE.ConeGeometry(1.65, 6.8, 5);
-  const boughGeoPine = new THREE.PlaneGeometry(5.2, 4.8);
-  const trunkGeoOak = new THREE.CylinderGeometry(0.24, 0.56, 4.8, 5);
-  const coreGeoOak = new THREE.DodecahedronGeometry(2.05, 0);
-  const crownGeoOak = new THREE.PlaneGeometry(5.8, 4.9);
-  const bushCardGeo = new THREE.PlaneGeometry(3.1, 2.2);
+  const trunkGeoPine = new THREE.CylinderGeometry(0.14, 0.42, 7.6, 6);
+  const coreGeoPine = new THREE.ConeGeometry(0.92, 5.4, 7);
+  const boughGeoPine = new THREE.PlaneGeometry(5.6, 5.2);
+  const trunkGeoOak = new THREE.CylinderGeometry(0.24, 0.56, 4.8, 6);
+  const coreGeoOak = new THREE.DodecahedronGeometry(1.38, 1);
+  const crownGeoOak = new THREE.PlaneGeometry(6.2, 5.2);
+  const bushCardGeo = new THREE.PlaneGeometry(3.2, 2.3);
   const oakOffsets = [
     [0, 5.4, 0],
-    [1.05, 4.9, 0.75],
-    [-0.95, 5.3, -0.8],
+    [1.1, 4.8, 0.8],
+    [-1.0, 5.0, -0.9],
+    [0, 6.2, 0.1],
   ];
 
   for (const qTrees of treeGroups) {
@@ -615,7 +616,7 @@ export function buildLandscapeScenery(group, samples, preset) {
     if (pines.length > 0) {
       const trunkInst = new THREE.InstancedMesh(trunkGeoPine, barkMat, pines.length);
       const coreInst = new THREE.InstancedMesh(coreGeoPine, pineCoreMat, pines.length);
-      const boughsPerTree = 3;
+      const boughsPerTree = 4;
       const boughInst = new THREE.InstancedMesh(boughGeoPine, pineMat, pines.length * boughsPerTree);
 
       pines.forEach((p, idx) => {
@@ -635,10 +636,10 @@ export function buildLandscapeScenery(group, samples, preset) {
 
         for (let b = 0; b < boughsPerTree; b += 1) {
           const tier = Math.floor(b / 2);
-          const yOff = (3.4 + tier * 2.7) * p.scale;
-          const wScale = (1.22 - tier * 0.34) * p.scale;
+          const yOff = (3.3 + tier * 2.8) * p.scale;
+          const wScale = (1.24 - tier * 0.34) * p.scale;
           dummy.position.set(p.x, p.y + yOff, p.z);
-          dummy.rotation.set(0.14, p.rot + b * (Math.PI / 3) + tier * 0.35, 0);
+          dummy.rotation.set(0.14, p.rot + (b % 2) * (Math.PI * 0.5) + tier * 0.42, 0);
           dummy.scale.set(wScale, wScale, wScale);
           dummy.updateMatrix();
           const bIdx = idx * boughsPerTree + b;
@@ -701,13 +702,13 @@ export function buildLandscapeScenery(group, samples, preset) {
     }
 
     if (bushes.length > 0) {
-      const cardsPerBush = 2;
+      const cardsPerBush = 3;
       const bushInst = new THREE.InstancedMesh(bushCardGeo, bushMat, bushes.length * cardsPerBush);
       bushes.forEach((b, idx) => {
         const tint = paletteTints[Math.floor(b.tintRand * paletteTints.length) % paletteTints.length];
         for (let c = 0; c < cardsPerBush; c += 1) {
           dummy.position.set(b.x, b.y + 0.9 * b.scale, b.z);
-          dummy.rotation.set(0.18, b.rot + c * (Math.PI * 0.5), 0);
+          dummy.rotation.set(0.18, b.rot + c * (Math.PI / 3), 0);
           dummy.scale.setScalar(b.scale * 0.88);
           dummy.updateMatrix();
           const bIdx = idx * cardsPerBush + c;
@@ -847,7 +848,7 @@ export function buildLandscapeScenery(group, samples, preset) {
 
   return {
     setQuality(level) {
-      const ratio = level === 'low' ? 0.45 : level === 'medium' ? 0.78 : 1.0;
+      const ratio = level === 'low' ? 0.55 : level === 'medium' ? 0.90 : 1.0;
       for (const entry of sceneryInsts) {
         const groupCount = Math.max(1, Math.round(entry.maxCount / entry.mult));
         const keptGroups = Math.max(1, Math.min(groupCount, Math.round(groupCount * ratio)));

@@ -21,12 +21,15 @@ export { TRACK_PRESETS, getTrackPreset, buildCircuitCoreData };
 
 function buildTerrainMesh(terrainGeo, pbr) {
   // Lightweight Standard material (diffuse grass map + vertex hills + IBL sky bounce, without per-pixel normal/roughness derivatives)
-  // Lightweight Lambert terrain shader (diffuse grass map + vertex hills + emissive sky bounce; skips PBR cubemap ALU)
-  const mat = new THREE.MeshLambertMaterial({
+  // Realistic PBR alpine meadow terrain with normal-mapped grass relief and vertex slope variation
+  const mat = new THREE.MeshStandardMaterial({
     map: pbr?.grass?.map || null,
+    normalMap: pbr?.grass?.normalMap || null,
+    normalScale: new THREE.Vector2(1.45, 1.45),
     vertexColors: true,
-    color: 0xecfcd6,
-    emissive: 0x16280d,
+    color: 0xffffff,
+    roughness: 0.90,
+    metalness: 0.02,
   });
 
   const mesh = new THREE.Mesh(terrainGeo, mat);
@@ -219,10 +222,13 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   }
 
   // 3. Outer Verge Grass-Earth Transitional Shoulder
-  const shoulderMat = new THREE.MeshLambertMaterial({
+  const shoulderMat = new THREE.MeshStandardMaterial({
     map: pbrTextures?.hillside?.map || null,
-    color: 0xa2d664,
-    emissive: 0x111f0a,
+    normalMap: pbrTextures?.hillside?.normalMap || null,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    color: 0x9ec962,
+    roughness: 0.88,
+    metalness: 0.02,
     polygonOffset: true,
     polygonOffsetFactor: 2,
     polygonOffsetUnits: 2,
@@ -235,9 +241,10 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   const greenRunoffTex = createGreenRunoffTexture();
   let greenMat = null;
   if (greenRunoffGeo) {
-    greenMat = new THREE.MeshLambertMaterial({
+    greenMat = new THREE.MeshStandardMaterial({
       map: greenRunoffTex,
-      emissive: 0x05180d,
+      roughness: 0.68,
+      metalness: 0.06,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -250,9 +257,10 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   const gravelTex = createGravelTexture();
   let gravelMat = null;
   if (gravelGeo) {
-    gravelMat = new THREE.MeshLambertMaterial({
+    gravelMat = new THREE.MeshStandardMaterial({
       map: gravelTex,
-      emissive: 0x15110c,
+      roughness: 0.94,
+      metalness: 0.0,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -266,9 +274,10 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   const kerbTex = createKerbTexture();
   let kerbMat = null;
   if (kerbGeo) {
-    kerbMat = new THREE.MeshLambertMaterial({
+    kerbMat = new THREE.MeshStandardMaterial({
       map: kerbTex,
-      emissive: 0x161616,
+      roughness: 0.62,
+      metalness: 0.04,
     });
     const kerbMesh = new THREE.Mesh(kerbGeo, kerbMat);
     kerbMesh.receiveShadow = true;
@@ -340,7 +349,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   }
   group.add(gantry);
 
-  const gridMarkMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc, emissive: 0x333840 });
+  const gridMarkMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 });
   if (gridSlots.length > 0) {
     const gridGeo = new THREE.PlaneGeometry(1, 1);
     gridGeo.rotateX(-Math.PI / 2);
@@ -426,7 +435,8 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
       asphaltMat.needsUpdate = true;
 
       shoulderMat.map = dbg ? null : (pbrTextures?.hillside?.map || null);
-      shoulderMat.color.setHex(dbg ? 0x38d962 : 0xa2d664);
+      shoulderMat.normalMap = dbg ? null : (pbrTextures?.hillside?.normalMap || null);
+      shoulderMat.color.setHex(dbg ? 0x38d962 : 0x9ec962);
       shoulderMat.needsUpdate = true;
 
       if (greenMat) {

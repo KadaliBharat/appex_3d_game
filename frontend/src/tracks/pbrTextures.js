@@ -49,7 +49,7 @@ function heightBufferToNormalTexture(heightBuf, size, strength = 2.0, repeatX = 
   return tex;
 }
 
-function configureTex(tex, { isColor = false, repeatX = 1, repeatY = 1, anisotropy = 2 } = {}) {
+function configureTex(tex, { isColor = false, repeatX = 1, repeatY = 1, anisotropy = isColor ? 4 : 2 } = {}) {
   if (!tex) return null;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
@@ -89,8 +89,8 @@ export async function loadCircuitPBRTextures() {
     safeLoad('./textures/pbr/sparse_grass_diff_1k.jpg', { isColor: true, repeatX: 175, repeatY: 175 }),
     safeLoad('./textures/pbr/sparse_grass_nor_gl_1k.jpg', { isColor: false, repeatX: 175, repeatY: 175 }),
     safeLoad('./textures/pbr/sparse_grass_rough_1k.jpg', { isColor: false, repeatX: 175, repeatY: 175 }),
-    safeLoad('./textures/pbr/aerial_grass_rock_diff_1k.jpg', { isColor: true, repeatX: 44, repeatY: 44 }),
-    safeLoad('./textures/pbr/aerial_grass_rock_nor_gl_1k.jpg', { isColor: false, repeatX: 44, repeatY: 44 }),
+    safeLoad('./textures/pbr/aerial_grass_rock_diff_1k.jpg', { isColor: true, repeatX: 1.6, repeatY: 520 }),
+    safeLoad('./textures/pbr/aerial_grass_rock_nor_gl_1k.jpg', { isColor: false, repeatX: 1.6, repeatY: 520 }),
     safeLoad('./textures/pbr/concrete_barrier_diff_1k.jpg', { isColor: true, repeatX: 6, repeatY: 1 }),
     safeLoad('./textures/pbr/concrete_barrier_nor_gl_1k.jpg', { isColor: false, repeatX: 6, repeatY: 1 }),
   ]);
@@ -149,7 +149,7 @@ export function createKerbTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -242,7 +242,7 @@ export function createRoadMarkingsTexture(size = 1024) {
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(1, 95);
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -276,7 +276,7 @@ export function createGreenRunoffTexture(size = 256) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -316,7 +316,7 @@ export function createGravelTexture(size = 256) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -359,7 +359,7 @@ export function createCatchFenceTexture(size = 128) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -409,7 +409,7 @@ export function createTimingBoardTexture(width = 512, height = 256) {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -453,25 +453,26 @@ export function createFoliageTexture(size = 512, species = 'oak') {
       ctx.lineTo(cx + Math.cos(ang) * bLen, size * 0.52 + Math.sin(ang) * bLen);
       ctx.stroke();
     }
-    // Layered sunlit conifer needle clusters forming lush conical pine boughs
-    for (let i = 0; i < 420; i += 1) {
+    // Layered sunlit conifer needle clusters forming lush natural pine boughs
+    for (let i = 0; i < 620; i += 1) {
       const yFrac = hash2d(i, 1, 173); // 0 top .. 1 bottom
-      const coneHalfW = (0.10 + yFrac * 0.36) * size;
+      const coneHalfW = (0.08 + yFrac * 0.40) * size;
       const lx = cx + (hash2d(i, 2, 173) - 0.5) * 2 * coneHalfW;
-      const ly = size * (0.12 + yFrac * 0.74);
-      const sprayLen = (16 + hash2d(i, 3, 173) * 20) * k;
-      const ang = (hash2d(i, 4, 173) - 0.5) * Math.PI * 0.9 - Math.PI * 0.5;
+      const ly = size * (0.09 + yFrac * 0.78);
+      const sprayLen = (15 + hash2d(i, 3, 173) * 22) * k;
+      const ang = (hash2d(i, 4, 173) - 0.5) * Math.PI * 0.95 - Math.PI * 0.5;
       const shade = hash2d(i, 5, 173);
 
       ctx.save();
       ctx.translate(lx, ly);
       ctx.rotate(ang);
-      ctx.strokeStyle = shade < 0.32 ? '#234c22' : shade < 0.72 ? '#39732e' : '#58963e';
-      ctx.lineWidth = Math.max(1.3, 2.8 * k);
+      ctx.strokeStyle =
+        shade < 0.25 ? '#1b3d1b' : shade < 0.56 ? '#2d5d26' : shade < 0.84 ? '#417d33' : '#5e9e42';
+      ctx.lineWidth = Math.max(1.2, 2.5 * k);
       for (let n = -3; n <= 3; n += 1) {
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(n * 0.24) * sprayLen, Math.sin(n * 0.24) * sprayLen);
+        ctx.lineTo(Math.cos(n * 0.23) * sprayLen, Math.sin(n * 0.23) * sprayLen);
         ctx.stroke();
       }
       ctx.restore();
@@ -487,25 +488,27 @@ export function createFoliageTexture(size = 512, species = 'oak') {
       ctx.lineTo(cx + Math.cos(ang) * size * 0.26, cy + Math.sin(ang) * size * 0.22);
       ctx.stroke();
     }
-    const count = species === 'bush' ? 320 : 480;
-    const radScale = species === 'bush' ? 0.38 : 0.43;
+    const count = species === 'bush' ? 420 : 660;
+    const radScale = species === 'bush' ? 0.40 : 0.45;
     for (let i = 0; i < count; i += 1) {
       const r = Math.sqrt(hash2d(i, 1, 71)) * size * radScale;
       const ang = hash2d(i, 2, 71) * Math.PI * 2;
       const lx = cx + Math.cos(ang) * r;
       const ly = cy + Math.sin(ang) * r * (species === 'bush' ? 0.78 : 0.92);
-      const leafR = (9 + hash2d(i, 3, 71) * 16) * k;
+      const leafR = (8 + hash2d(i, 3, 71) * 15) * k;
       const shade = hash2d(i, 4, 71);
 
       ctx.save();
       ctx.translate(lx, ly);
       ctx.rotate(ang + hash2d(i, 6, 71) * 0.8);
-      if (shade < 0.28) {
-        ctx.fillStyle = species === 'bush' ? '#2e5520' : '#264f20';
-      } else if (shade < 0.68) {
-        ctx.fillStyle = species === 'bush' ? '#4d7c2f' : '#40752b';
+      if (shade < 0.26) {
+        ctx.fillStyle = species === 'bush' ? '#254a1b' : '#1f4419';
+      } else if (shade < 0.62) {
+        ctx.fillStyle = species === 'bush' ? '#447228' : '#376a24';
+      } else if (shade < 0.86) {
+        ctx.fillStyle = species === 'bush' ? '#669536' : '#588c31';
       } else {
-        ctx.fillStyle = species === 'bush' ? '#76a442' : '#699b3c';
+        ctx.fillStyle = species === 'bush' ? '#84af46' : '#77a840';
       }
       ctx.globalAlpha = 0.94;
       ctx.beginPath();
@@ -519,7 +522,7 @@ export function createFoliageTexture(size = 512, species = 'oak') {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -555,7 +558,7 @@ export function createArmcoTexture(size = 128) {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.repeat.set(2, 1);
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -588,7 +591,7 @@ export function createApexChevronTexture(flipRight = false) {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -617,7 +620,7 @@ export function createDistanceBoardTexture(metersText) {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -650,6 +653,6 @@ export function createSponsorBannerTexture(brandName, subtitle, bgHex, accentHex
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }

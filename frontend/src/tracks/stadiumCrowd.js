@@ -328,13 +328,13 @@ function buildGrandstandArchitecture(
   stand.position.set(x, y, z);
   stand.rotation.y = rotY;
 
-  const concreteMat = new THREE.MeshLambertMaterial({ color: 0x3b4454, emissive: 0x0b0e14 });
-  const concDeckMat = new THREE.MeshLambertMaterial({ color: 0x4b5566, emissive: 0x0e1218 });
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x3b4454, roughness: 0.86 });
+  const concDeckMat = new THREE.MeshStandardMaterial({ color: 0x4b5566, roughness: 0.78 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.72 });
   const roofMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.48 });
-  const railMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, emissive: 0x141820 });
-  const seatBaseMat = new THREE.MeshLambertMaterial({ color: 0x1e3a5f, emissive: 0x060c14 });
-  const stairMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8, emissive: 0x12161d });
+  const railMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.65 });
+  const seatBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.58 });
+  const stairMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.8 });
 
   const tierDepth = 1.65;
   const tierRise = 0.86;
@@ -607,15 +607,16 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   apron.receiveShadow = true;
   group.add(apron);
 
-  const concreteMat = new THREE.MeshLambertMaterial({
+  const concreteMat = new THREE.MeshStandardMaterial({
     map: pbr?.concrete?.map || null,
+    normalMap: pbr?.concrete?.normalMap || null,
     color: 0xcbd5e1,
-    emissive: 0x161a22,
+    roughness: 0.74,
   });
-  const darkMetal = new THREE.MeshLambertMaterial({ color: 0x222c3d, emissive: 0x070a0f });
-  const whiteTrim = new THREE.MeshLambertMaterial({ color: 0xf1f5f9, emissive: 0x20242c });
-  const redAccent = new THREE.MeshLambertMaterial({ color: 0xdc2626, emissive: 0x1e0505 });
-  const bayDark = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x222c3d, roughness: 0.44, metalness: 0.62 });
+  const whiteTrim = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4 });
+  const redAccent = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42 });
+  const bayDark = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.78 });
   const vipGlass = new THREE.MeshPhysicalMaterial({
     color: 0x0d2137,
     roughness: 0.08,
@@ -658,7 +659,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   pitBuilding.add(lowerShell);
 
   const doorInst = new THREE.InstancedMesh(new THREE.BoxGeometry(12.4, 3.8, 0.45), bayDark, 8);
-  const doorLightMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0, emissive: 0xfff5dc, emissiveIntensity: 1.4 });
+  const doorLightMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, emissive: 0xfff5dc, emissiveIntensity: 1.4 });
   const doorLightInst = new THREE.InstancedMesh(new THREE.BoxGeometry(12.0, 0.25, 0.5), doorLightMat, 8);
   for (let b = 0; b < 8; b += 1) {
     const bx = -62 + b * 17.6;
@@ -1033,7 +1034,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       crowdUniforms.uCrowdTime.value = elapsedSeconds * (0.95 + Math.min(0.65, crowdExcitement * 0.35));
     },
     setQuality(level) {
-      const ratio = level === 'low' ? 0.25 : level === 'medium' ? 0.48 : 0.85;
+      const ratio = level === 'low' ? 0.35 : level === 'medium' ? 0.65 : 1.0;
       for (const entry of instancedCrowdMeshes) {
         entry.mesh.count = Math.max(1, Math.floor(entry.maxCount * ratio));
       }
