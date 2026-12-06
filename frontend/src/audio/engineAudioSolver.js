@@ -101,9 +101,14 @@ export function computeEngineLayerState({
   };
 
   const rate = (ref, minR = 0.78, maxR = 1.26) => clamp(rpm / Math.max(500, ref), minR, maxR);
+  // Throttle-reactive induction aperture: subdued warm rumble off-gas, open racing bark under load
+  const inductionCutoffHz = Math.round(clamp(1650 + posThrottle * 7400 + clampedNorm * 1450 + (boosting ? 1200 : 0), 1400, 10800));
+  const exhaustBarkDb = Number((posThrottle * 3.6 + clampedNorm * 1.4 + (boosting ? 1.2 : 0) - decelFactor * 1.6).toFixed(2));
 
   return {
     normRpm: clampedNorm,
+    inductionCutoffHz,
+    exhaustBarkDb,
     gains: {
       idle: clamp(idleRawGain * normScale * (1 - decelFactor * 0.55), 0, 0.95),
       low: clamp(lowRaw * normScale * masterPresence, 0, 0.95),
@@ -204,7 +209,7 @@ export function computeSpatialAiParams({
   const dist = Math.hypot(dx, dy, dz);
 
   if (dist >= maxDistance) {
-    return { audible: false, gain: 0, pan: 0, doppler: 1, distance: dist };
+    return { audible: false, gain: 0, pan: 0, doppler: 1, distance: dist, airCutoffHz: 1300 };
   }
 
   const invDist = dist > 0.001 ? 1 / dist : 0;
@@ -226,7 +231,8 @@ export function computeSpatialAiParams({
   const vLRadial = listenerVel.x * ux + listenerVel.y * uy + listenerVel.z * uz;
   const vSRadial = sourceVel.x * ux + sourceVel.y * uy + sourceVel.z * uz;
   const closingRate = clamp(vLRadial - vSRadial, -45, 45);
-  const doppler = clamp((SPEED_OF_SOUND_MS + closingRate) / SPEED_OF_SOUND_MS, 0.87, 1.15);
+  const doppler = clamp((SPEED_OF_SOUND_MS + closingRate) / SPEED_OF_SOUND_MS, 0.88, 1.14);
+  const airCutoffHz = Math.round(clamp(10600 - dist * 88, 1300, 10600));
 
   return {
     audible: gain > 0.006,
@@ -234,5 +240,11 @@ export function computeSpatialAiParams({
     pan,
     doppler,
     distance: dist,
+    airCutoffHz,
   };
+}
+
+export function computeRemoteVoiceMixScale(audibleCount = 1) {
+  const n = Math.max(1, audibleCount);
+  return clamp(1 / Math.sqrt(n), 0.42, 1.0);
 }

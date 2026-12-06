@@ -92,6 +92,7 @@ export class GameHUD {
           <button id="btn-mute" class="chip-btn" type="button">AUDIO ON</button>
           <span id="quality-chip" class="status-chip">MEDIUM</span>
           <span id="cam-chip" class="status-chip">CHASE CAM</span>
+          <button id="btn-perf" class="chip-btn" type="button" title="Toggle Performance Diagnostics (F)">PERF</button>
           <span id="fps-chip" class="status-chip hidden">60 FPS</span>
         </div>
       </header>
@@ -196,6 +197,7 @@ export class GameHUD {
           <span id="mp-hud-room" class="mp-hud-pill">ROOM ------</span>
           <span id="mp-hud-active" class="mp-hud-pill">2 ACTIVE</span>
           <span id="mp-hud-conn" class="mp-hud-pill ok">CONNECTED</span>
+          <span id="mp-hud-net" class="mp-hud-pill">NET --</span>
         </div>
         <div id="mp-finished-banner" class="mp-finished-banner hidden"></div>
 
@@ -436,6 +438,10 @@ export class GameHUD {
       this.callbacks.onMuteToggle?.();
     });
 
+    document.getElementById('btn-perf')?.addEventListener('click', () => {
+      this.toggleFps();
+    });
+
     const bindVolSlider = (inputId, labelId, key) => {
       document.getElementById(inputId)?.addEventListener('input', (e) => {
         const pct = Math.max(0, Math.min(100, Number(e.currentTarget.value) || 0));
@@ -662,20 +668,42 @@ export class GameHUD {
     if (el) el.textContent = label;
   }
 
-  toggleFps() {
-    this.fpsVisible = !this.fpsVisible;
+  toggleFps(forceState) {
+    this.fpsVisible = forceState !== undefined ? Boolean(forceState) : !this.fpsVisible;
     document.getElementById('fps-chip')?.classList.toggle('hidden', !this.fpsVisible);
+    document.getElementById('btn-perf')?.classList.toggle('active', this.fpsVisible);
   }
 
   updateFps(fps, perf = {}) {
+    const netEl = document.getElementById('mp-hud-net');
+    if (netEl && perf.isMultiplayer) {
+      const pingTxt = Number.isFinite(perf.pingMs) ? `${Math.round(perf.pingMs)}ms` : '--';
+      const jitTxt = Number.isFinite(perf.jitterMs) ? `${Math.round(perf.jitterMs)}ms` : '0ms';
+      const ageTxt = Number.isFinite(perf.snapshotAgeMs) ? `${Math.round(perf.snapshotAgeMs)}ms` : '--';
+      const rxTxt = Number.isFinite(perf.rxHz) ? `${perf.rxHz.toFixed(0)}` : '0';
+      const txTxt = Number.isFinite(perf.txHz) ? `${perf.txHz.toFixed(0)}` : '0';
+      const intTxt = Number.isFinite(perf.interpDelayMs) ? `${Math.round(perf.interpDelayMs)}ms` : '--';
+      netEl.textContent = `PING ${pingTxt} · JIT ${jitTxt} · AGE ${ageTxt} · ${txTxt}/${rxTxt}HZ · BUF ${intTxt}`;
+    }
+
     if (!this.fpsVisible) return;
     const el = document.getElementById('fps-chip');
     if (!el) return;
     const frameMs = Number.isFinite(perf.frameMs) ? perf.frameMs.toFixed(1) : (1000 / Math.max(1, fps)).toFixed(1);
     const phyMs = Number.isFinite(perf.physicsMs) ? ` · PHY ${perf.physicsMs.toFixed(1)}ms` : '';
+    const renMs = Number.isFinite(perf.renderMs) ? ` · REN ${perf.renderMs.toFixed(1)}ms` : '';
     const cars = Number.isFinite(perf.vehicleCount) ? ` · ${perf.vehicleCount}C` : '';
+    let mpStats = '';
+    if (perf.isMultiplayer) {
+      const pingTxt = Number.isFinite(perf.pingMs) ? `${Math.round(perf.pingMs)}ms` : '--';
+      const jitTxt = Number.isFinite(perf.jitterMs) ? `${Math.round(perf.jitterMs)}ms` : '0ms';
+      const ageTxt = Number.isFinite(perf.snapshotAgeMs) ? `${Math.round(perf.snapshotAgeMs)}ms` : '--';
+      const rxTxt = Number.isFinite(perf.rxHz) ? `${perf.rxHz.toFixed(0)}` : '0';
+      const txTxt = Number.isFinite(perf.txHz) ? `${perf.txHz.toFixed(0)}` : '0';
+      mpStats = ` · RTT ${pingTxt} · JIT ${jitTxt} · AGE ${ageTxt} · ${txTxt}/${rxTxt}HZ`;
+    }
     const aud = perf.audioLabel ? ` · ${perf.audioLabel}` : '';
-    el.textContent = `${Math.round(fps)} FPS · ${frameMs}ms${phyMs}${cars}${aud}`;
+    el.textContent = `${Math.round(fps)} FPS · FRM ${frameMs}ms${phyMs}${renMs}${mpStats}${cars}${aud}`;
   }
 
   showScreen(mode) {
@@ -715,11 +743,14 @@ export class GameHUD {
     }
   }
 
-  setNetworkStatus({ status = 'disconnected', detail = '', pingMs = null } = {}) {
+  setNetworkStatus({ status = 'disconnected', detail = '', pingMs = null, jitterMs = null } = {}) {
+    const pingPart = Number.isFinite(pingMs)
+      ? ` · ${pingMs}MS${Number.isFinite(jitterMs) && jitterMs > 0 ? ` (±${jitterMs}MS)` : ''}`
+      : '';
     const labelMap = {
       disconnected: 'OFFLINE',
       connecting: 'CONNECTING...',
-      connected: Number.isFinite(pingMs) ? `CONNECTED · ${pingMs}MS` : 'CONNECTED',
+      connected: `CONNECTED${pingPart}`,
       reconnecting: 'RECONNECTING...',
       error: 'UNAVAILABLE',
     };

@@ -1,11 +1,11 @@
 import { evaluateCheckpointStep, RACE_STATES } from '../race/raceManager.js';
 import { getCarSpec } from '../vehicles/carSpecs.js';
 
-const TELEMETRY_INTERVAL_MS = 55; // ~18 Hz outbound updates
+const TELEMETRY_INTERVAL_MS = 50; // Fixed 20 Hz outbound network sync independent of FPS
 
 /**
  * Coordinates the local player's Rapier simulation, server-synchronized countdown,
- * checkpoint/lap progression, ~18 Hz telemetry updates, and merged standings during online races.
+ * checkpoint/lap progression, 20 Hz sequenced telemetry updates, collision relays, and standings.
  */
 export class MultiplayerRaceController {
   constructor({ circuit, networkClient, remoteRegistry }) {
@@ -18,7 +18,8 @@ export class MultiplayerRaceController {
     this.totalLaps = 3;
     this.raceStartTimestamp = 0;
     this.lightsLit = 0;
-    this.lastSendMs = 0;
+    this.lastSendMs = -1;
+    this.telemetrySeq = 0;
     this.serverPlayers = [];
     this.localFinishedReported = false;
 
@@ -45,8 +46,10 @@ export class MultiplayerRaceController {
     this.state = RACE_STATES.COUNTDOWN;
     this.lightsLit = 1;
     this.circuit.setStartLights?.(1);
-    this.lastSendMs = 0;
+    this.lastSendMs = -1;
+    this.telemetrySeq = 0;
     this.localFinishedReported = false;
+    this.networkClient.resetRaceNetworkStats?.();
 
     const myId = this.networkClient.playerId;
     const baseList = playersSnapshot || room.players || [];
@@ -101,7 +104,8 @@ export class MultiplayerRaceController {
         raceSnapshot.players,
         this.networkClient.playerId,
         gridSlots,
-        raceSnapshot.serverNow
+        raceSnapshot.serverNow,
+        raceSnapshot.seq || 0
       );
     }
   }
@@ -114,7 +118,8 @@ export class MultiplayerRaceController {
         raceSnapshot.players,
         this.networkClient.playerId,
         gridSlots,
-        raceSnapshot.serverNow
+        raceSnapshot.serverNow,
+        raceSnapshot.seq || 0
       );
     }
   }
@@ -214,22 +219,38 @@ export class MultiplayerRaceController {
       }
     }
 
-    // Update smooth remote vehicle interpolation every frame
-    this.remoteRegistry.update(dt, serverNow);
+    // Update smooth remote vehicle interpolation every frame using observed network jitter
+    const netMetrics = this.networkClient.getNetworkMetrics?.() || null;
+    this.remoteRegistry.update(dt, serverNow, netMetrics);
 
-    // Send throttled local player state updates (~18 Hz, never per render frame)
+    // Relay validated vehicle-to-remote Rapier collision events cleanly
+    const pendingHits = playerRacer?.vehicle?.pendingCollisionEvents;
+    if (Array.isArray(pendingHits) && pendingHits.length > 0 && this.state === RACE_STATES.RACING) {
+      while (pendingHits.length > 0) {
+        const hit = pendingHits.shift();
+        this.networkClient.sendCollision?.(hit);
+      }
+    }
+
+    // Send fixed-rate 20 Hz local telemetry independent of rendering FPS
     const wallNow = performance.now();
     if (
       (this.state === RACE_STATES.COUNTDOWN || this.state === RACE_STATES.RACING) &&
       playerRacer?.vehicle?.chassisBody &&
-      wallNow - this.lastSendMs >= TELEMETRY_INTERVAL_MS
+      (this.lastSendMs < 0 || wallNow - this.lastSendMs >= TELEMETRY_INTERVAL_MS)
     ) {
-      this.lastSendMs = wallNow;
+      this.lastSendMs = this.lastSendMs < 0 ? wallNow : this.lastSendMs + TELEMETRY_INTERVAL_MS;
+      if (wallNow - this.lastSendMs > TELEMETRY_INTERVAL_MS * 2) {
+        this.lastSendMs = wallNow;
+      }
+      this.telemetrySeq += 1;
       const v = playerRacer.vehicle;
       const p = v.chassisBody.translation();
       const q = v.chassisBody.rotation();
       const lv = v.chassisBody.linvel();
       this.networkClient.sendTelemetry({
+        seq: this.telemetrySeq,
+        sentAt: Math.round(serverNow),
         x: p.x,
         y: p.y,
         z: p.z,

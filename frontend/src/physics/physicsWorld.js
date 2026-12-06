@@ -211,6 +211,7 @@ export async function createPhysicsWorld(circuit) {
 
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   const vehicles = [];
+  const remoteVehicles = [];
   let tractionControl = true;
 
   // Fallback deep safety ground plane well below all terrain depressions & Turn 1 valley
@@ -436,6 +437,8 @@ export async function createPhysicsWorld(circuit) {
       currPos: new THREE.Vector3(spawnSlot.x, startY, spawnSlot.z),
       prevQuat: new THREE.Quaternion(0, Math.sin(spawnSlot.yaw * 0.5), 0, Math.cos(spawnSlot.yaw * 0.5)),
       currQuat: new THREE.Quaternion(0, Math.sin(spawnSlot.yaw * 0.5), 0, Math.cos(spawnSlot.yaw * 0.5)),
+      pendingCollisionEvents: [],
+      remoteImpactCooldowns: new Map(),
       controls: { throttle: 0, steer: 0, handbrake: false, nitro: false },
       setControls(next) {
         this.controls.throttle = next.throttle ?? 0;
@@ -499,6 +502,100 @@ export async function createPhysicsWorld(circuit) {
 
     vehicles.push(entry);
     return entry;
+  }
+
+  function addRemoteVehicle(playerId, carSpec, pose = {}) {
+    const startY = (pose.y ?? 0) + 0.06;
+    const initQ = pose.quat || yawToQuat(pose.yaw || 0);
+    const rbDesc = RAPIER.RigidBodyDesc.kinematicPositionBased()
+      .setTranslation(pose.x ?? 0, startY, pose.z ?? 108)
+      .setRotation({ x: initQ.x ?? 0, y: initQ.y ?? 0, z: initQ.z ?? 0, w: initQ.w ?? 1 });
+
+    const chassisBody = world.createRigidBody(rbDesc);
+    const [hx, hy, hz] = carSpec.chassisHalfExtents || [1.10, 0.25, 2.34];
+    const lowerCol = world.createCollider(
+      RAPIER.ColliderDesc.roundCuboid(hx - 0.1, Math.min(0.22, hy), hz - 0.1, 0.1)
+        .setTranslation(0, 0.45, 0)
+        .setFriction(0.06)
+        .setRestitution(0.08)
+        .setCollisionGroups(GROUP_VEHICLE),
+      chassisBody
+    );
+    const cabinCol = world.createCollider(
+      RAPIER.ColliderDesc.roundCuboid(hx * 0.68, 0.18, hz * 0.42, 0.08)
+        .setTranslation(0, 0.84, -0.06)
+        .setFriction(0.06)
+        .setRestitution(0.08)
+        .setCollisionGroups(GROUP_VEHICLE),
+      chassisBody
+    );
+
+    const entry = {
+      playerId,
+      spec: carSpec,
+      chassisBody,
+      colliders: [lowerCol, cabinCol],
+      enabled: true,
+      currPos: new THREE.Vector3(pose.x ?? 0, startY, pose.z ?? 108),
+      currQuat: new THREE.Quaternion(initQ.x ?? 0, initQ.y ?? 0, initQ.z ?? 0, initQ.w ?? 1),
+      worldVel: { x: 0, y: 0, z: 0 },
+      targetPos: new THREE.Vector3(pose.x ?? 0, startY, pose.z ?? 108),
+      targetQuat: new THREE.Quaternion(initQ.x ?? 0, initQ.y ?? 0, initQ.z ?? 0, initQ.w ?? 1),
+      hasPendingTarget: false,
+      setTarget(pos, quat, vel = null, enabled = true) {
+        this.targetPos.set(pos.x, pos.y + 0.02, pos.z);
+        this.targetQuat.set(quat.x, quat.y, quat.z, quat.w).normalize();
+        if (vel) {
+          this.worldVel.x = vel.x || 0;
+          this.worldVel.y = vel.y || 0;
+          this.worldVel.z = vel.z || 0;
+        }
+        this.hasPendingTarget = true;
+        if (this.enabled !== Boolean(enabled)) {
+          this.setEnabled(enabled);
+        }
+      },
+      setEnabled(flag) {
+        const next = Boolean(flag);
+        this.enabled = next;
+        for (const col of this.colliders) {
+          col.setSensor(!next);
+        }
+      },
+    };
+    remoteVehicles.push(entry);
+    return entry;
+  }
+
+  function removeRemoteVehicle(entry) {
+    if (!entry) return;
+    const idx = remoteVehicles.indexOf(entry);
+    if (idx !== -1) remoteVehicles.splice(idx, 1);
+    if (entry.chassisBody) {
+      try {
+        world.removeRigidBody(entry.chassisBody);
+      } catch {
+        // Ignore if already removed
+      }
+      entry.chassisBody = null;
+      entry.colliders = [];
+    }
+  }
+
+  function applyExternalCollisionImpulse(entry, impact = {}) {
+    if (!entry?.chassisBody) return 0;
+    const lv = entry.chassisBody.linvel();
+    const av = entry.chassisBody.angvel();
+    const dvx = Math.max(-22, Math.min(22, Number(impact.dvx) || 0));
+    const dvz = Math.max(-22, Math.min(22, Number(impact.dvz) || 0));
+    const yawDelta = Math.max(-1.8, Math.min(1.8, Number(impact.yawDelta) || 0));
+    const nextVx = Math.max(-95, Math.min(95, lv.x + dvx));
+    const nextVz = Math.max(-95, Math.min(95, lv.z + dvz));
+    entry.chassisBody.setLinvel({ x: nextVx, y: Math.min(1.6, lv.y), z: nextVz }, true);
+    entry.chassisBody.setAngvel({ x: av.x * 0.5, y: av.y + yawDelta, z: av.z * 0.5 }, true);
+    const strength = Math.max(0, Math.min(45, Number(impact.strength) || Math.hypot(dvx, dvz)));
+    entry.collisionImpact = Math.max(entry.collisionImpact || 0, strength);
+    return strength;
   }
 
   function applyVehicleControl(entry, dt) {
@@ -737,12 +834,37 @@ export async function createPhysicsWorld(circuit) {
   }
 
   function stepFixed(dt = 1 / 60) {
+    const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    for (const rv of remoteVehicles) {
+      if (rv.hasPendingTarget && rv.chassisBody) {
+        rv.chassisBody.setNextKinematicTranslation({
+          x: rv.targetPos.x,
+          y: rv.targetPos.y,
+          z: rv.targetPos.z,
+        });
+        rv.chassisBody.setNextKinematicRotation({
+          x: rv.targetQuat.x,
+          y: rv.targetQuat.y,
+          z: rv.targetQuat.z,
+          w: rv.targetQuat.w,
+        });
+        rv.currPos.copy(rv.targetPos);
+        rv.currQuat.copy(rv.targetQuat);
+        rv.hasPendingTarget = false;
+      }
+    }
+
     for (const v of vehicles) {
       const p = v.chassisBody.translation();
       const q = v.chassisBody.rotation();
       v.prevPos.set(p.x, p.y, p.z);
       v.prevQuat.set(q.x, q.y, q.z, q.w);
       v.prevSpeedMs = v.actualSpeedMs;
+      if (!v.prevWorldVel) v.prevWorldVel = { x: 0, y: 0, z: 0 };
+      const preLv = v.chassisBody.linvel();
+      v.prevWorldVel.x = preLv.x;
+      v.prevWorldVel.y = preLv.y;
+      v.prevWorldVel.z = preLv.z;
       applyVehicleControl(v, dt);
     }
 
@@ -757,8 +879,52 @@ export async function createPhysicsWorld(circuit) {
       // Update live post-step speed accurately from actual rigid body velocity
       const postSpeed = Math.hypot(lv.x, lv.y, lv.z);
       const speedDrop = v.prevSpeedMs - postSpeed;
-      v.collisionImpact = speedDrop > 6.5 ? speedDrop : Math.max(0, v.collisionImpact - 18 * dt);
+      const impulseVecMag = Math.hypot(lv.x - v.prevWorldVel.x, lv.z - v.prevWorldVel.z);
+      const measuredImpact = Math.max(speedDrop, impulseVecMag * 0.9);
+      v.collisionImpact = measuredImpact > 4.2 ? measuredImpact : Math.max(0, v.collisionImpact - 18 * dt);
       v.actualSpeedMs = postSpeed;
+
+      // Detect active vehicle-to-remote kinematic contact for bidirectional collision relay & feedback
+      if (remoteVehicles.length > 0 && measuredImpact > 2.2) {
+        const [hx, , hz] = v.spec.chassisHalfExtents || [1.05, 0.24, 2.34];
+        for (const rv of remoteVehicles) {
+          if (!rv.enabled || !rv.chassisBody) continue;
+          const dx = rv.currPos.x - p.x;
+          const dz = rv.currPos.z - p.z;
+          const [rhx, , rhz] = rv.spec.chassisHalfExtents || [1.05, 0.24, 2.34];
+          const maxContactRange = hz + rhz + hx + rhx;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.05 && dist < maxContactRange * 0.86) {
+            const lastHit = v.remoteImpactCooldowns.get(rv.playerId) || 0;
+            if (nowPerf - lastHit >= 260) {
+              v.remoteImpactCooldowns.set(rv.playerId, nowPerf);
+              const nx = dx / dist;
+              const nz = dz / dist;
+              const relVx = v.prevWorldVel.x - (rv.worldVel.x || 0);
+              const relVz = v.prevWorldVel.z - (rv.worldVel.z || 0);
+              const closingSpeed = Math.max(0, relVx * nx + relVz * nz);
+              const strength = Math.max(measuredImpact, closingSpeed);
+              if (strength > 1.8) {
+                const massRatio = Math.min(1.4, (v.spec.massKg || 1280) / (rv.spec.massKg || 1280));
+                const transfer = Math.min(18, (closingSpeed * 0.58 + measuredImpact * 0.35) * massRatio);
+                v.pendingCollisionEvents.push({
+                  targetPlayerId: rv.playerId,
+                  strength: Number(strength.toFixed(2)),
+                  nx: Number(nx.toFixed(4)),
+                  nz: Number(nz.toFixed(4)),
+                  dvx: Number((nx * transfer).toFixed(3)),
+                  dvz: Number((nz * transfer).toFixed(3)),
+                  yawDelta: Number((Math.max(-1.2, Math.min(1.2, (nx * relVz - nz * relVx) * 0.045))).toFixed(3)),
+                  contactX: Number((p.x + dx * 0.5).toFixed(2)),
+                  contactY: Number((p.y + 0.55).toFixed(2)),
+                  contactZ: Number((p.z + dz * 0.5).toFixed(2)),
+                });
+                v.collisionImpact = Math.max(v.collisionImpact, strength + 2.5);
+              }
+            }
+          }
+        }
+      }
 
       _tmpQuat.set(q.x, q.y, q.z, q.w);
       _tmpForward.set(0, 0, 1).applyQuaternion(_tmpQuat);
@@ -841,6 +1007,7 @@ export async function createPhysicsWorld(circuit) {
   return {
     world,
     vehicles,
+    remoteVehicles,
     setTractionControl(enabled) {
       tractionControl = Boolean(enabled);
       return tractionControl;
@@ -849,6 +1016,9 @@ export async function createPhysicsWorld(circuit) {
       return tractionControl;
     },
     addVehicle,
+    addRemoteVehicle,
+    removeRemoteVehicle,
+    applyExternalCollisionImpulse,
     removeVehicle(entry) {
       const idx = vehicles.indexOf(entry);
       if (idx !== -1) vehicles.splice(idx, 1);

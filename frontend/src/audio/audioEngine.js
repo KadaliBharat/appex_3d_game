@@ -2,6 +2,7 @@ import { getCarSpec, SPORTS_CARS } from '../vehicles/carSpecs.js';
 import {
   clamp,
   computeEngineLayerState,
+  computeRemoteVoiceMixScale,
   computeSpatialAiParams,
   computeSurfaceAndRoadState,
 } from './engineAudioSolver.js';
@@ -84,11 +85,13 @@ export class RaceAudioEngine {
     this.inFlightFetches = new Map();
     this.loopBounds = new Map(); // url -> { loopStart, loopEnd }
     this.manifestLoaded = false;
-    this.totalExpectedBuffers = (ENGINE_LOOP_KEYS.length + ENGINE_ONESHOT_KEYS.length) + (SPORTS_CARS.length - 1) * 2 + SFX_KEYS.length;
+    this.totalExpectedBuffers = (ENGINE_LOOP_KEYS.length + ENGINE_ONESHOT_KEYS.length) + (SPORTS_CARS.length - 1) * 3 + SFX_KEYS.length;
     this.loadedCount = 0;
 
     this.activePlayerCarId = SPORTS_CARS[0].id;
     this.playerLayers = new Map(); // layerKey -> { src, gain, keyLoaded }
+    this.playerInductionFilter = null;
+    this.playerBarkFilter = null;
     this.sfxLoops = new Map(); // sfxKey -> { src, gain, filter }
     this.aiVoices = []; // Array of persistent dual-layer AI spatial rigs
 
@@ -124,6 +127,21 @@ export class RaceAudioEngine {
 
     this.engineBus = this.ctx.createGain();
     this.engineBus.gain.value = this.volumes.engine;
+
+    // Throttle-responsive induction lowpass & exhaust midrange bite shaping player engine layers
+    this.playerInductionFilter = this.ctx.createBiquadFilter();
+    this.playerInductionFilter.type = 'lowpass';
+    this.playerInductionFilter.frequency.value = 3400;
+    this.playerInductionFilter.Q.value = 0.72;
+
+    this.playerBarkFilter = this.ctx.createBiquadFilter();
+    this.playerBarkFilter.type = 'peaking';
+    this.playerBarkFilter.frequency.value = 1150;
+    this.playerBarkFilter.Q.value = 1.05;
+    this.playerBarkFilter.gain.value = 1.5;
+
+    this.playerBarkFilter.connect(this.playerInductionFilter);
+    this.playerInductionFilter.connect(this.engineBus);
 
     this.sfxBus = this.ctx.createGain();
     this.sfxBus.gain.value = this.volumes.sfx;
@@ -259,10 +277,10 @@ export class RaceAudioEngine {
       await this._loadManifest();
       await Promise.all([this.preloadSfxBank(), this.preloadCarBank(priorityCarId || this.activePlayerCarId)]);
       this._ensurePlayerLoopNodes();
-      // Only decode mid + high OGGs for AI cars (AI rigs never play idle/redline/shift/start stems)
+      // Decode low + mid + high OGGs for opponent cars (AI & multiplayer) for rich 3-band spatial sweeps
       for (const car of SPORTS_CARS) {
         if (car.id !== this.activePlayerCarId) {
-          await this.preloadCarBank(car.id, ['mid', 'high']);
+          await this.preloadCarBank(car.id, ['low', 'mid', 'high']);
           await new Promise((r) => setTimeout(r, 12));
         }
       }
@@ -335,7 +353,7 @@ export class RaceAudioEngine {
       gain.gain.value = 0;
       const src = this.ctx.createBufferSource();
       src.connect(gain);
-      gain.connect(this.engineBus);
+      gain.connect(this.playerBarkFilter || this.engineBus);
       this._configureAndStartLoop(src, url, buf, kIdx * 0.13);
       this.playerLayers.set(key, { src, gain, carId: spec.id });
     }
@@ -384,33 +402,43 @@ export class RaceAudioEngine {
       const idx = this.aiVoices.length;
       const masterGain = this.ctx.createGain();
       masterGain.gain.value = 0;
+      const lpFilter = this.ctx.createBiquadFilter();
+      lpFilter.type = 'lowpass';
+      lpFilter.frequency.value = 6500;
+      lpFilter.Q.value = 0.65;
       const panner = this.ctx.createStereoPanner
         ? this.ctx.createStereoPanner()
         : this.ctx.createGain();
 
-      masterGain.connect(panner);
+      masterGain.connect(lpFilter);
+      lpFilter.connect(panner);
       panner.connect(this.engineBus);
 
       this.aiVoices.push({
         idx,
         carId: null,
         masterGain,
+        lpFilter,
         panner,
+        idleLowSrc: null,
+        idleLowGain: this.ctx.createGain(),
         lowSrc: null,
         lowGain: this.ctx.createGain(),
         highSrc: null,
         highGain: this.ctx.createGain(),
       });
       const rig = this.aiVoices[idx];
+      rig.idleLowGain.gain.value = 0;
       rig.lowGain.gain.value = 0;
       rig.highGain.gain.value = 0;
+      rig.idleLowGain.connect(rig.masterGain);
       rig.lowGain.connect(rig.masterGain);
       rig.highGain.connect(rig.masterGain);
     }
   }
 
   _refreshAiLoopBuffers(aiCars = null) {
-    if (!this.ready || !this.ctx || !this.aiVoices.length || !this._aiBuffersDirty) return;
+    if (!this.ready || !this.ctx || !this.aiVoices.length) return;
     let missingAny = false;
     for (let i = 0; i < this.aiVoices.length; i += 1) {
       const rig = this.aiVoices[i];
@@ -421,29 +449,42 @@ export class RaceAudioEngine {
       }
       const spec = getCarSpec(targetCarId);
       const base = spec.audioProfile?.basePath || `./audio/engines/${spec.id}`;
-      const lowUrl = `${base}/mid.ogg`;
-      const highUrl = `${base}/high.ogg`;
-      const lowBuf = this.bufferCache.get(lowUrl);
-      const highBuf = this.bufferCache.get(highUrl);
-      if (!lowBuf || !highBuf) {
+      const lowBandUrl = `${base}/low.ogg`;
+      const midBandUrl = `${base}/mid.ogg`;
+      const highBandUrl = `${base}/high.ogg`;
+      const lowBandBuf = this.bufferCache.get(lowBandUrl);
+      const midBandBuf = this.bufferCache.get(midBandUrl);
+      const highBandBuf = this.bufferCache.get(highBandUrl);
+      if (!midBandBuf || !highBandBuf) {
+        // Trigger background decode cleanly if another multiplayer driver uses a car not yet in cache
+        this.preloadCarBank(spec.id, ['low', 'mid', 'high']);
         missingAny = true;
         continue;
       }
-      if (rig.carId === spec.id && rig.lowSrc && rig.highSrc) continue;
+      if (rig.carId === spec.id && rig.lowSrc && rig.highSrc && (!lowBandBuf || rig.idleLowSrc)) continue;
 
       try {
+        rig.idleLowSrc?.stop();
         rig.lowSrc?.stop();
         rig.highSrc?.stop();
       } catch {
         // Ignore
       }
+      if (lowBandBuf) {
+        rig.idleLowSrc = this.ctx.createBufferSource();
+        rig.idleLowSrc.connect(rig.idleLowGain);
+        this._configureAndStartLoop(rig.idleLowSrc, lowBandUrl, lowBandBuf, (i * 0.17) % 1);
+      } else {
+        rig.idleLowSrc = null;
+      }
+
       rig.lowSrc = this.ctx.createBufferSource();
       rig.lowSrc.connect(rig.lowGain);
-      this._configureAndStartLoop(rig.lowSrc, lowUrl, lowBuf, (i * 0.19) % 1);
+      this._configureAndStartLoop(rig.lowSrc, midBandUrl, midBandBuf, (i * 0.23) % 1);
 
       rig.highSrc = this.ctx.createBufferSource();
       rig.highSrc.connect(rig.highGain);
-      this._configureAndStartLoop(rig.highSrc, highUrl, highBuf, (i * 0.31) % 1);
+      this._configureAndStartLoop(rig.highSrc, highBandUrl, highBandBuf, (i * 0.37) % 1);
 
       rig.carId = spec.id;
     }
@@ -665,13 +706,20 @@ export class RaceAudioEngine {
     if (this._audioUpdateAcc < 0.032) return;
     this._audioUpdateAcc = 0;
 
+    if (this.playerInductionFilter) {
+      this.playerInductionFilter.frequency.setTargetAtTime(layerState.inductionCutoffHz || 4800, now, 0.045);
+    }
+    if (this.playerBarkFilter) {
+      this.playerBarkFilter.gain.setTargetAtTime(layerState.exhaustBarkDb || 0, now, 0.055);
+    }
+
     for (const key of ENGINE_LOOP_KEYS) {
       const node = this.playerLayers.get(key);
       if (!node) continue;
       const gainVal = key === 'overrun' ? overrunGain : (layerState.gains[key] || 0);
       const rateVal = key === 'overrun' ? layerState.rates.decel : (layerState.rates[key] || 1);
-      node.gain.gain.setTargetAtTime(gainVal * 0.36 * carGainMult, now, 0.045);
-      node.src.playbackRate.setTargetAtTime(rateVal, now, 0.05);
+      node.gain.gain.setTargetAtTime(gainVal * 0.38 * carGainMult, now, 0.04);
+      node.src.playbackRate.setTargetAtTime(rateVal, now, 0.045);
     }
 
     const road = computeSurfaceAndRoadState({
@@ -708,7 +756,8 @@ export class RaceAudioEngine {
   }
 
   /**
-   * Updates positional audio (distance rolloff, stereo pan, Doppler pitch) for up to 5 AI racers.
+   * Updates positional audio (distance rolloff, air-absorption LPF, stereo pan, Doppler shift,
+   * and multi-car mix budget) for AI and Multiplayer opponent vehicles.
    */
   updateAiVehicles({
     active = false,
@@ -718,7 +767,16 @@ export class RaceAudioEngine {
     aiRacers = [],
   } = {}) {
     if (!this.ready || !this.ctx || this.ctx.state !== 'running') return;
-    if (!aiRacers.length) return;
+    if (!aiRacers.length) {
+      if (this._aiWasActive) {
+        this._aiWasActive = false;
+        const now0 = this.ctx.currentTime;
+        for (const rig of this.aiVoices) {
+          rig.masterGain.gain.setTargetAtTime(0, now0, 0.06);
+        }
+      }
+      return;
+    }
     this._ensureAiRigCount(aiRacers.length);
     this._refreshAiLoopBuffers(aiRacers);
 
@@ -732,45 +790,74 @@ export class RaceAudioEngine {
       return;
     }
     this._aiWasActive = true;
-    this._aiAudioFrame = (this._aiAudioFrame || 0) + 1;
-    if ((this._aiAudioFrame & 1) === 1) return;
 
-    // Prioritize only up to 3 closest audible AI racers so 5 opponents never mask player audio
-    let audibleCount = 0;
+    const spatialList = [];
+    let audibleNearby = 0;
     for (let i = 0; i < aiRacers.length; i += 1) {
-      const rig = this.aiVoices[i];
       const racer = aiRacers[i];
       const v = racer?.vehicle;
-      if (!rig || !v || !rig.lowSrc || !rig.highSrc) continue;
-
-      const spatial = computeSpatialAiParams({
+      if (!v) {
+        spatialList.push(null);
+        continue;
+      }
+      const sp = computeSpatialAiParams({
         listenerPos,
         listenerRight,
         listenerVel,
         sourcePos: v.currPos,
         sourceVel: v.worldVel,
       });
+      spatialList.push(sp);
+      if (sp.audible) audibleNearby += 1;
+    }
+    // Prevent 5 packed cars from clipping or drowning out the player's engine
+    const groupScale = computeRemoteVoiceMixScale(Math.min(4, audibleNearby));
 
-      if (!spatial.audible || (audibleCount >= 3 && spatial.distance > 42)) {
+    let audibleRendered = 0;
+    for (let i = 0; i < aiRacers.length; i += 1) {
+      const rig = this.aiVoices[i];
+      const racer = aiRacers[i];
+      const v = racer?.vehicle;
+      const spatial = spatialList[i];
+      if (!rig || !v || !spatial || !rig.lowSrc || !rig.highSrc) continue;
+
+      if (!spatial.audible || (audibleRendered >= 4 && spatial.distance > 45)) {
         rig.masterGain.gain.setTargetAtTime(0, now, 0.09);
         continue;
       }
-      audibleCount += 1;
+      audibleRendered += 1;
 
-      const normRpm = clamp((v.rpm - 1000) / Math.max(1000, (racer.carSpec.redlineRpm || 8200) - 1000), 0, 1);
-      const lowMix = clamp(1 - normRpm * 0.8, 0.15, 0.92);
-      const highMix = clamp(normRpm * 1.0, 0.1, 0.95);
+      const redline = racer.carSpec.redlineRpm || 8200;
+      const refs = racer.carSpec.audioProfile?.layerRefRpms || { low: 2500, mid: 4500, high: 6500 };
+      const normRpm = clamp((v.rpm - 950) / Math.max(1000, redline - 950), 0, 1);
 
-      rig.masterGain.gain.setTargetAtTime(spatial.gain * 0.24, now, 0.06);
+      const bandLow = clamp(1 - normRpm / 0.52, 0, 1);
+      const bandMid = clamp(1 - Math.abs(normRpm - 0.50) / 0.42, 0, 1);
+      const bandHigh = clamp((normRpm - 0.52) / 0.48, 0, 1);
+
+      rig.masterGain.gain.setTargetAtTime(spatial.gain * 0.30 * groupScale, now, 0.045);
+      rig.lpFilter?.frequency.setTargetAtTime(spatial.airCutoffHz || 6000, now, 0.05);
       if (rig.panner?.pan) {
-        rig.panner.pan.setTargetAtTime(spatial.pan, now, 0.06);
+        rig.panner.pan.setTargetAtTime(spatial.pan, now, 0.045);
       }
-      rig.lowGain.gain.setTargetAtTime(lowMix, now, 0.06);
-      rig.highGain.gain.setTargetAtTime(highMix, now, 0.06);
 
-      const basePitch = clamp(0.78 + normRpm * 0.44, 0.76, 1.24);
-      rig.lowSrc.playbackRate.setTargetAtTime(clamp(basePitch * spatial.doppler, 0.70, 1.38), now, 0.06);
-      rig.highSrc.playbackRate.setTargetAtTime(clamp((basePitch * 0.96) * spatial.doppler, 0.70, 1.38), now, 0.06);
+      if (rig.idleLowSrc) {
+        rig.idleLowGain.gain.setTargetAtTime(bandLow * 0.9, now, 0.05);
+        rig.lowGain.gain.setTargetAtTime(bandMid * 0.95, now, 0.05);
+        rig.highGain.gain.setTargetAtTime(bandHigh, now, 0.05);
+        const rLow = clamp((v.rpm / Math.max(800, refs.low || 2500)) * spatial.doppler, 0.72, 1.32);
+        const rMid = clamp((v.rpm / Math.max(1200, refs.mid || 4500)) * spatial.doppler, 0.72, 1.32);
+        const rHigh = clamp((v.rpm / Math.max(1800, refs.high || 6500)) * spatial.doppler, 0.72, 1.32);
+        rig.idleLowSrc.playbackRate.setTargetAtTime(rLow, now, 0.05);
+        rig.lowSrc.playbackRate.setTargetAtTime(rMid, now, 0.05);
+        rig.highSrc.playbackRate.setTargetAtTime(rHigh, now, 0.05);
+      } else {
+        rig.lowGain.gain.setTargetAtTime(clamp(1 - normRpm * 0.8, 0.15, 0.95), now, 0.05);
+        rig.highGain.gain.setTargetAtTime(clamp(normRpm * 1.0, 0.1, 0.95), now, 0.05);
+        const basePitch = clamp(0.78 + normRpm * 0.44, 0.76, 1.24);
+        rig.lowSrc.playbackRate.setTargetAtTime(clamp(basePitch * spatial.doppler, 0.70, 1.38), now, 0.05);
+        rig.highSrc.playbackRate.setTargetAtTime(clamp((basePitch * 0.96) * spatial.doppler, 0.70, 1.38), now, 0.05);
+      }
     }
   }
 

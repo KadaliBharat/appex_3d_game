@@ -243,6 +243,12 @@ export function registerSocketHandlers(io, { config, roomManager, raceManager })
       raceManager.updateTelemetry(socket.id, payload);
     });
 
+    socket.on('player:collision', (payload) => {
+      const relayed = raceManager.relayCollision(socket.id, payload, Date.now());
+      if (!relayed) return;
+      io.to(relayed.targetPlayer.socketId).emit('race:collision', relayed.payload);
+    });
+
     socket.on('player:finish', (payload, ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
       const res = raceManager.markPlayerFinished(socket.id, payload || {}, Date.now());

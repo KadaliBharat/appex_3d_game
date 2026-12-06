@@ -9,6 +9,7 @@ import { SPORTS_CARS } from '../src/vehicles/carSpecs.js';
 import { RaceAudioEngine } from '../src/audio/audioEngine.js';
 import {
   computeEngineLayerState,
+  computeRemoteVoiceMixScale,
   computeSpatialAiParams,
   computeSurfaceAndRoadState,
 } from '../src/audio/engineAudioSolver.js';
@@ -23,7 +24,7 @@ import { createPhysicsWorld } from '../src/physics/physicsWorld.js';
 const FRONTEND_DIR = path.resolve(import.meta.dirname, '..');
 const PUBLIC_AUDIO_DIR = path.join(FRONTEND_DIR, 'public', 'audio');
 
-test('Audio Bank: all 6 GT3 vehicles have unique profiles and all 89 OGG stems exist on disk', () => {
+test('Audio Bank: all 6 GT3 vehicles have unique profiles and all 89 OGG stems exist on disk', async () => {
   const manifestPath = path.join(PUBLIC_AUDIO_DIR, 'manifest.json');
   assert.ok(fs.existsSync(manifestPath), 'audio manifest.json must exist');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -99,6 +100,16 @@ test('Audio Bank: all 6 GT3 vehicles have unique profiles and all 89 OGG stems e
   assert.equal(engineInstance.getStatus().ready, false);
   engineInstance.setVolumes({ master: 0.7, engine: 0.85, sfx: 0.65 });
   assert.equal(engineInstance.getVolumes().master, 0.7);
+
+  // Attribution checklist and long multi-second loop stems (>= 1.5s loop bodies) must exist
+  const attribPath = path.join(PUBLIC_AUDIO_DIR, 'ATTRIBUTION.md');
+  assert.ok(fs.existsSync(attribPath), 'ATTRIBUTION.md must document verified open licenses and substitutions');
+  for (const car of SPORTS_CARS) {
+    const midMeta = manifest.engines[car.id].mid;
+    assert.ok(midMeta.loopEnd - midMeta.loopStart >= 1.5, `${car.id}/mid must be >=1.5s non-repetitive loop`);
+  }
+  const missingOk = await engineInstance.preloadCarBank('nonexistent-car-id');
+  assert.equal(typeof missingOk, 'boolean', 'Missing bank preload must fail gracefully without throwing');
 });
 
 test('Audio Solver: multi-layer RPM crossfade, throttle load, decel, road surface & AI Doppler spatial math', () => {
@@ -177,6 +188,10 @@ test('Audio Solver: multi-layer RPM crossfade, throttle load, decel, road surfac
   assert.equal(approachingRight.audible, true);
   assert.ok(approachingRight.pan > 0.3, 'Source on listener right must pan positive');
   assert.ok(approachingRight.doppler > 1.04, 'Closing AI vehicle must shift Doppler pitch upward');
+  assert.ok(approachingRight.airCutoffHz > 4000, 'Nearby cars keep clear air cutoff frequency');
+  assert.ok(fullAccel.inductionCutoffHz > atIdle.inductionCutoffHz + 3000, 'Full throttle opens intake induction filter');
+  assert.ok(fullAccel.exhaustBarkDb > atIdle.exhaustBarkDb, 'Full throttle increases exhaust load bite');
+  assert.ok(computeRemoteVoiceMixScale(5) < computeRemoteVoiceMixScale(1), 'Packed cars attenuate cleanly to prevent clipping');
 
   const farAway = computeSpatialAiParams({
     listenerPos: { x: 0, y: 1, z: 0 },

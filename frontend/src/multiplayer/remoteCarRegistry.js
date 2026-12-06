@@ -2,14 +2,23 @@ import * as THREE from 'three';
 import { createSportsCar, updateCarVisual } from '../vehicles/carBuilder.js';
 import { getCarSpec } from '../vehicles/carSpecs.js';
 
-const INTERP_DELAY_MS = 100;
-const MAX_EXTRAPOLATE_MS = 220;
+const MIN_INTERP_DELAY_MS = 55;
+const MAX_INTERP_DELAY_MS = 165;
+const MAX_EXTRAPOLATE_MS = 180;
 const SNAP_DISTANCE_M = 28;
 const MAX_SNAPSHOT_BUFFER = 16;
 
 const _tmpPos = new THREE.Vector3();
 const _tmpQuat = new THREE.Quaternion();
 const _tmpVel = new THREE.Vector3();
+
+export function computeAdaptiveInterpDelayMs({ pingMs = 0, packetJitterMs = 0, minMs = MIN_INTERP_DELAY_MS, maxMs = MAX_INTERP_DELAY_MS } = {}) {
+  const safePing = Number.isFinite(pingMs) ? Math.max(0, pingMs) : 0;
+  const safeJit = Number.isFinite(packetJitterMs) ? Math.max(0, packetJitterMs) : 0;
+  // Base 52ms covers one 20 Hz interval (50ms), expanding dynamically with observed network jitter
+  const target = 52 + safeJit * 1.85 + safePing * 0.12;
+  return Math.max(minMs, Math.min(maxMs, Math.round(target)));
+}
 
 function createNicknameSprite(nickname, connected = true) {
   if (typeof document === 'undefined') return null;
@@ -82,21 +91,36 @@ function createNicknameSprite(nickname, connected = true) {
 }
 
 /**
- * Maintains persistent GT3 vehicle meshes and timestamped interpolation buffers
- * for every remote multiplayer opponent on the circuit.
+ * Maintains persistent LOD-enabled GT3 meshes, real Rapier kinematic chassis colliders,
+ * and pooled jitter-adaptive snapshot interpolation buffers for every remote player.
  */
 export class RemoteCarRegistry {
-  constructor(scene, flakeNormalMap = null) {
+  constructor(scene, flakeNormalMap = null, physics = null) {
     this.scene = scene;
     this.flakeNormalMap = flakeNormalMap;
+    this.physics = physics;
     this.entries = new Map(); // playerId -> entry
+    this.currentInterpDelayMs = MIN_INTERP_DELAY_MS;
+    this._cachedList = [];
+    this._listDirty = true;
+  }
+
+  setPhysicsWorld(physics) {
+    this.physics = physics;
   }
 
   _buildCarMesh(carId, paintHex, nickname, connected) {
     const mesh = createSportsCar(carId, {
       color: paintHex,
       flakeNormalMap: this.flakeNormalMap,
-      useLod: false,
+      useLod: true,
+      allowShadows: true,
+      lodDistances: [0, 16, 40],
+    });
+    mesh.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.frustumCulled = true;
+      }
     });
     const labelSprite = createNicknameSprite(nickname, connected);
     if (labelSprite) {
@@ -104,6 +128,24 @@ export class RemoteCarRegistry {
     }
     this.scene.add(mesh);
     return { mesh, labelSprite };
+  }
+
+  _attachRemoteCollider(entry) {
+    if (!this.physics?.addRemoteVehicle || !entry) return null;
+    const v = entry.vehicle;
+    return this.physics.addRemoteVehicle(entry.playerId, entry.carSpec, {
+      x: v.currPos.x,
+      y: v.currPos.y,
+      z: v.currPos.z,
+      quat: v.currQuat,
+    });
+  }
+
+  _detachRemoteCollider(entry) {
+    if (entry?.remotePhysics && this.physics?.removeRemoteVehicle) {
+      this.physics.removeRemoteVehicle(entry.remotePhysics);
+    }
+    if (entry) entry.remotePhysics = null;
   }
 
   _disposeEntryMesh(entry) {
@@ -119,7 +161,24 @@ export class RemoteCarRegistry {
     }
   }
 
-  upsertFromSnapshot(players, localPlayerId, gridSlots, snapshotServerNow) {
+  _createSnapshotSlot() {
+    return {
+      seq: 0,
+      t: 0,
+      pos: new THREE.Vector3(),
+      quat: new THREE.Quaternion(),
+      vel: new THREE.Vector3(),
+      speedMs: 0,
+      rpm: 950,
+      gear: 1,
+      steerAngle: 0,
+      braking: false,
+      drifting: false,
+      offTrack: false,
+    };
+  }
+
+  upsertFromSnapshot(players, localPlayerId, gridSlots, snapshotServerNow, snapshotSeq = 0) {
     const activeRemoteIds = new Set();
 
     for (const p of players) {
@@ -163,7 +222,10 @@ export class RemoteCarRegistry {
           finished: Boolean(p.finished),
           rank: p.rank || 1,
           lap: p.lap || 1,
+          lastSeq: 0,
           snapshots: [],
+          freePool: [],
+          remotePhysics: null,
           vehicle: {
             spec,
             currPos,
@@ -180,15 +242,19 @@ export class RemoteCarRegistry {
             surfaceType: 'asphalt',
             wheelSlip: p.drifting ? 1.1 : 0,
             chassisBody: {
-              translation: () => currPos,
-              rotation: () => currQuat,
+              translation: () => entry.remotePhysics?.chassisBody?.translation?.() || currPos,
+              rotation: () => entry.remotePhysics?.chassisBody?.rotation?.() || currQuat,
             },
           },
         };
+        entry.remotePhysics = this._attachRemoteCollider(entry);
+        entry.remotePhysics?.setEnabled?.(Boolean(p.connected));
         this.entries.set(p.playerId, entry);
+        this._listDirty = true;
       } else {
         if (entry.carId !== p.carId) {
           this._disposeEntryMesh(entry);
+          this._detachRemoteCollider(entry);
           const rebuilt = this._buildCarMesh(p.carId, p.paintHex, p.nickname, p.connected);
           entry.mesh = rebuilt.mesh;
           entry.labelSprite = rebuilt.labelSprite;
@@ -197,6 +263,7 @@ export class RemoteCarRegistry {
           entry.vehicle.spec = spec;
           entry.mesh.position.copy(entry.vehicle.currPos);
           entry.mesh.quaternion.copy(entry.vehicle.currQuat);
+          entry.remotePhysics = this._attachRemoteCollider(entry);
         } else if (entry.paintHex !== p.paintHex) {
           entry.mesh.userData?.setPaintColor?.(p.paintHex);
         }
@@ -207,50 +274,74 @@ export class RemoteCarRegistry {
         entry.rank = p.rank || entry.rank;
         entry.lap = p.lap || entry.lap;
         entry.labelSprite?.userData?.updateLabel?.(p.nickname, p.connected);
+        entry.remotePhysics?.setEnabled?.(Boolean(p.connected));
       }
 
-      // Guard against duplicate timestamped packets or large teleportation jumps
+      if (snapshotSeq > 0 && snapshotSeq <= entry.lastSeq) {
+        continue;
+      }
+
       const stamp = Number.isFinite(snapshotServerNow) ? snapshotServerNow : Date.now();
       const last = entry.snapshots[entry.snapshots.length - 1];
       if (last) {
         const distJump = Math.hypot(pos.x - last.pos.x, pos.y - last.pos.y, pos.z - last.pos.z);
         if (distJump > SNAP_DISTANCE_M) {
-          entry.snapshots.length = 0;
+          while (entry.snapshots.length) {
+            entry.freePool.push(entry.snapshots.pop());
+          }
           entry.vehicle.currPos.set(pos.x, pos.y, pos.z);
           entry.vehicle.currQuat.set(q.x, q.y, q.z, q.w);
+          entry.remotePhysics?.setTarget?.(entry.vehicle.currPos, entry.vehicle.currQuat, vel, entry.connected);
         } else if (stamp <= last.t) {
           continue;
         }
       }
 
-      entry.snapshots.push({
-        t: stamp,
-        pos: new THREE.Vector3(pos.x, pos.y, pos.z),
-        quat: new THREE.Quaternion(q.x, q.y, q.z, q.w),
-        vel: new THREE.Vector3(vel.x, vel.y, vel.z),
-        speedMs: p.speedMs || 0,
-        rpm: p.rpm || 950,
-        gear: p.gear || 1,
-        steerAngle: p.steerAngle || 0,
-        braking: Boolean(p.braking),
-        drifting: Boolean(p.drifting),
-        offTrack: Boolean(p.offTrack),
-      });
+      entry.lastSeq = Math.max(entry.lastSeq, snapshotSeq || 0);
+      const snap = entry.freePool.pop() || this._createSnapshotSlot();
+      snap.seq = snapshotSeq || 0;
+      snap.t = stamp;
+      snap.pos.set(pos.x, pos.y, pos.z);
+      snap.quat.set(q.x, q.y, q.z, q.w).normalize();
+      snap.vel.set(vel.x, vel.y, vel.z);
+      snap.speedMs = p.speedMs || 0;
+      snap.rpm = p.rpm || 950;
+      snap.gear = p.gear || 1;
+      snap.steerAngle = p.steerAngle || 0;
+      snap.braking = Boolean(p.braking);
+      snap.drifting = Boolean(p.drifting);
+      snap.offTrack = Boolean(p.offTrack);
+      entry.snapshots.push(snap);
+
       if (entry.snapshots.length > MAX_SNAPSHOT_BUFFER) {
-        entry.snapshots.shift();
+        entry.freePool.push(entry.snapshots.shift());
       }
     }
 
     for (const [id, entry] of this.entries.entries()) {
       if (!activeRemoteIds.has(id)) {
+        this._detachRemoteCollider(entry);
         this._disposeEntryMesh(entry);
         this.entries.delete(id);
+        this._listDirty = true;
       }
     }
   }
 
-  update(dt, estimatedServerNow) {
-    const renderTime = estimatedServerNow - INTERP_DELAY_MS;
+  update(dt, estimatedServerNow, netStats = null) {
+    if (netStats) {
+      const targetDelay = computeAdaptiveInterpDelayMs({
+        pingMs: netStats.pingMs,
+        packetJitterMs: netStats.packetJitterMs ?? netStats.rttJitterMs ?? 0,
+      });
+      // Smoothly ramp adaptive buffer delay so renderTime never jumps abruptly
+      const delayAlpha = 1 - Math.exp(-Math.min(0.1, Math.max(0.004, dt)) * 4.5);
+      this.currentInterpDelayMs += (targetDelay - this.currentInterpDelayMs) * delayAlpha;
+    }
+
+    const renderTime = estimatedServerNow - this.currentInterpDelayMs;
+    const safeDt = Math.min(0.1, Math.max(0.004, dt));
+    const catchupAlpha = 1 - Math.exp(-safeDt * 24);
 
     for (const entry of this.entries.values()) {
       const snaps = entry.snapshots;
@@ -258,7 +349,7 @@ export class RemoteCarRegistry {
 
       if (snaps.length >= 2) {
         while (snaps.length >= 3 && snaps[1].t <= renderTime) {
-          snaps.shift();
+          entry.freePool.push(snaps.shift());
         }
         const s0 = snaps[0];
         const s1 = snaps[1];
@@ -272,6 +363,7 @@ export class RemoteCarRegistry {
           v.steerAngle = s0.steerAngle;
           v.braking = s0.braking;
           v.drifting = s0.drifting;
+          v.offTrack = s0.offTrack;
         } else if (renderTime <= s1.t) {
           const span = Math.max(1, s1.t - s0.t);
           const alpha = Math.max(0, Math.min(1, (renderTime - s0.t) / span));
@@ -283,29 +375,30 @@ export class RemoteCarRegistry {
           v.steerAngle = s0.steerAngle + (s1.steerAngle - s0.steerAngle) * alpha;
           v.braking = s1.braking;
           v.drifting = s1.drifting;
+          v.offTrack = s1.offTrack;
         } else {
-          // Slight bounded velocity extrapolation to absorb transient packet jitter smoothly
+          // Bounded damped extrapolation to bridge short packet stalls without overshooting corners
           const extrapMs = Math.min(MAX_EXTRAPOLATE_MS, Math.max(0, renderTime - s1.t));
           const extrapSec = extrapMs * 0.001;
-          _tmpPos.copy(s1.pos).addScaledVector(s1.vel, extrapSec);
+          const damp = extrapSec > 0.08 ? Math.exp(-(extrapSec - 0.08) * 3.8) : 1.0;
+          _tmpPos.copy(s1.pos).addScaledVector(s1.vel, extrapSec * damp);
           _tmpQuat.copy(s1.quat);
-          _tmpVel.copy(s1.vel);
-          v.speedMs = s1.speedMs;
+          _tmpVel.copy(s1.vel).multiplyScalar(damp);
+          v.speedMs = s1.speedMs * damp;
           v.rpm = s1.rpm;
           v.steerAngle = s1.steerAngle;
           v.braking = s1.braking;
           v.drifting = s1.drifting;
+          v.offTrack = s1.offTrack;
         }
 
-        // Exponential catch-up blend prevents sudden snapping when recovering from lag spikes
         const distSq = v.currPos.distanceToSquared(_tmpPos);
         if (distSq > SNAP_DISTANCE_M * SNAP_DISTANCE_M) {
           v.currPos.copy(_tmpPos);
           v.currQuat.copy(_tmpQuat);
         } else {
-          const blend = 1 - Math.exp(-Math.min(0.1, Math.max(0.004, dt)) * 22);
-          v.currPos.lerp(_tmpPos, blend);
-          v.currQuat.slerp(_tmpQuat, blend);
+          v.currPos.lerp(_tmpPos, catchupAlpha);
+          v.currQuat.slerp(_tmpQuat, catchupAlpha);
         }
         v.worldVel.copy(_tmpVel);
         v.actualSpeedMs = Math.hypot(_tmpVel.x, _tmpVel.y, _tmpVel.z);
@@ -319,11 +412,14 @@ export class RemoteCarRegistry {
         v.actualSpeedMs = Math.hypot(s0.vel.x, s0.vel.y, s0.vel.z);
       }
 
+      // Synchronize kinematic Rapier collider target with visible interpolated vehicle pose
+      entry.remotePhysics?.setTarget?.(v.currPos, v.currQuat, v.worldVel, entry.connected);
+
       if (entry.mesh) {
         entry.mesh.position.copy(v.currPos);
         entry.mesh.quaternion.copy(v.currQuat);
         updateCarVisual(entry.mesh, {
-          dt,
+          dt: safeDt,
           speed: v.speedMs,
           steerAngle: v.steerAngle,
           accel: 0,
@@ -334,13 +430,20 @@ export class RemoteCarRegistry {
   }
 
   getRemoteRacers() {
-    return Array.from(this.entries.values());
+    if (this._listDirty) {
+      this._cachedList = Array.from(this.entries.values());
+      this._listDirty = false;
+    }
+    return this._cachedList;
   }
 
   clear() {
     for (const entry of this.entries.values()) {
+      this._detachRemoteCollider(entry);
       this._disposeEntryMesh(entry);
     }
     this.entries.clear();
+    this._cachedList = [];
+    this._listDirty = false;
   }
 }

@@ -130,6 +130,8 @@ body,
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .brand-mark {
@@ -1545,11 +1547,31 @@ body,
 
 .mp-hud-bar {
   position: absolute;
-  top: 64px;
+  top: 66px;
   left: 24px;
   display: flex;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
+  max-width: 295px;
+}
+
+#btn-perf.active,
+#fps-chip {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+  font-variant-numeric: tabular-nums;
+}
+
+#fps-chip {
+  position: fixed;
+  bottom: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 28;
+  font-size: 0.66rem;
+  padding: 0.28rem 0.75rem;
+  background: rgba(8, 13, 22, 0.88);
+  pointer-events: none;
 }
 
 .mp-hud-pill {

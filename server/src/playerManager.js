@@ -55,6 +55,8 @@ export function createPlayerRecord({
     finishOrder: null,
     rank: gridIndex + 1,
     status: 'connected',
+    lastTelemetrySeq: 0,
+    lastTelemetryServerTs: 0,
   };
 }
 
@@ -81,6 +83,8 @@ export function resetPlayerRaceState(player, gridIndex) {
   player.boosting = false;
   player.wrongWay = false;
   player.vel = { x: 0, y: 0, z: 0 };
+  player.lastTelemetrySeq = 0;
+  player.lastTelemetryServerTs = 0;
   player.status = player.connected ? 'racing' : 'disconnected';
 }
 

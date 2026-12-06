@@ -37,6 +37,7 @@ export class CameraRig {
     this.apexSpring = { value: 0, velocity: 0 };
     this.rollSpring = { value: 0, velocity: 0 };
     this.fovSpring = { value: 54.0, velocity: 0 };
+    this.shakeAmplitude = 0;
     this.elapsed = 0;
 
     // Reusable scratch vectors (zero per-frame allocations)
@@ -65,6 +66,13 @@ export class CameraRig {
 
   getModeLabel() {
     return CAMERA_MODES[this.modeIndex].label;
+  }
+
+  triggerShake(impactStrength = 8) {
+    const amp = Math.min(0.28, Math.max(0, (impactStrength - 2.5) * 0.011));
+    if (amp > this.shakeAmplitude) {
+      this.shakeAmplitude = amp;
+    }
   }
 
   snap(car, getGroundHeightAt = null) {
@@ -198,6 +206,13 @@ export class CameraRig {
     if (!car) return;
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     this.elapsed += safeDt;
+    if (this.shakeAmplitude > 0.001) {
+      this.shakeAmplitude *= Math.exp(-safeDt * 12.5);
+    } else {
+      this.shakeAmplitude = 0;
+    }
+    const shakeX = this.shakeAmplitude > 0.001 ? Math.sin(this.elapsed * 58) * this.shakeAmplitude : 0;
+    const shakeY = this.shakeAmplitude > 0.001 ? Math.cos(this.elapsed * 73) * this.shakeAmplitude * 0.72 : 0;
 
     if (this.modeIndex !== 0) {
       const mountedFov = this._computeMountedTargets(car, boosting);
@@ -206,7 +221,7 @@ export class CameraRig {
       this.currentLook.lerp(this._desiredLook, lerpAlpha);
       const fovNow = stepSpringDamperScalar(this.fovSpring, mountedFov, 70, 0.95, safeDt);
       this.camera.up.set(0, 1, 0);
-      this.camera.position.copy(this.currentPos);
+      this.camera.position.set(this.currentPos.x + shakeX * 0.5, this.currentPos.y + shakeY * 0.5, this.currentPos.z);
       this.camera.lookAt(this.currentLook);
       if (Math.abs(this.camera.fov - fovNow) > 0.04) {
         this.camera.fov = fovNow;
@@ -303,7 +318,11 @@ export class CameraRig {
 
     // Apply delicate horizon roll around look direction
     this.camera.up.set(rightX * Math.sin(smoothRoll), Math.cos(smoothRoll), rightZ * Math.sin(smoothRoll)).normalize();
-    this.camera.position.copy(this.currentPos);
+    this.camera.position.set(
+      this.currentPos.x + rightX * shakeX,
+      this.currentPos.y + shakeY,
+      this.currentPos.z + rightZ * shakeX
+    );
     this.camera.lookAt(this.currentLook);
 
     if (Math.abs(this.camera.fov - smoothFov) > 0.04) {

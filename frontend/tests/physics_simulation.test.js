@@ -553,3 +553,54 @@ test('Physics Surface Behavior, Pit Travel & High-Speed Barrier Containment: gra
     pw.destroy();
   }
 });
+
+test('Multiplayer Kinematic Colliders: car-to-car physical impact, pit wall collision, impulse relay & cleanup', async () => {
+  const circuit = buildCircuitCoreData('gp-circuit');
+  const pw = await createPhysicsWorld(circuit);
+
+  try {
+    const localCar = pw.addVehicle(SPORTS_CARS[0], { x: 0, y: 0.02, z: 108, yaw: Math.PI / 2 });
+    const remoteSpec = SPORTS_CARS[1];
+    const remoteProxy = pw.addRemoteVehicle('remote_friend', remoteSpec, { x: 12, y: 0.02, z: 108, yaw: Math.PI / 2 });
+    assert.equal(pw.remoteVehicles.length, 1);
+
+    // 1. Accelerate local car directly into remote kinematic proxy at high speed -> must NOT pass through!
+    localCar.chassisBody.setLinvel({ x: 36, y: 0, z: 0 }, true);
+    let sawPendingRelay = null;
+    for (let i = 0; i < 40; i += 1) {
+      localCar.setControls({ throttle: 1, steer: 0, handbrake: false, nitro: false });
+      pw.stepFixed(DT);
+      if (localCar.pendingCollisionEvents.length > 0 && !sawPendingRelay) {
+        sawPendingRelay = localCar.pendingCollisionEvents.shift();
+      }
+    }
+    const postPos = localCar.chassisBody.translation();
+    assert.ok(postPos.x < 10.0, `Local car must not pass through remote kinematic car (local x=${postPos.x.toFixed(2)}, remote x=12.0)`);
+    assert.ok(postPos.y < 1.8, `Player-to-player collision must stay grounded (y=${postPos.y.toFixed(2)})`);
+    assert.ok(sawPendingRelay, 'Car-to-car collision must enqueue bidirectional collision event for relay');
+    assert.equal(sawPendingRelay.targetPlayerId, 'remote_friend');
+
+    // 2. Apply received external collision impulse cleanly to impacted vehicle
+    const preLv = localCar.chassisBody.linvel();
+    const hitStrength = pw.applyExternalCollisionImpulse(localCar, { dvx: -10, dvz: 4, yawDelta: 0.4, strength: 12 });
+    assert.equal(hitStrength, 12);
+    const postLv = localCar.chassisBody.linvel();
+    assert.ok(postLv.x < preLv.x - 5, 'External collision impulse must deflect receiving player rigid body');
+
+    // 3. Pit wall collision check (dividing wall at Z = 119.2, X in -66..+76)
+    localCar.resetToPose({ x: 10, y: 0.02, z: 108, yaw: 0 });
+    localCar.chassisBody.setLinvel({ x: 0, y: 0, z: 34 }, true);
+    for (let i = 0; i < 45; i += 1) {
+      localCar.setControls({ throttle: 0.8, steer: 0, handbrake: false, nitro: false });
+      pw.stepFixed(DT);
+    }
+    const pitWallPos = localCar.chassisBody.translation();
+    assert.ok(pitWallPos.z < 119.0, `Pit dividing wall must stop car cleanly (z=${pitWallPos.z.toFixed(2)} < 119.0)`);
+
+    // 4. Remove remote player cleanly
+    pw.removeRemoteVehicle(remoteProxy);
+    assert.equal(pw.remoteVehicles.length, 0);
+  } finally {
+    pw.destroy();
+  }
+});

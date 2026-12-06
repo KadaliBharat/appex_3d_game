@@ -71,12 +71,12 @@ export function createTireSmokeSystem(scene) {
     life: 0.7,
     size0: 0.65,
     size1: 2.3,
-    isDust: false,
+    kind: 'smoke', // 'smoke' | 'dust' | 'spark'
   }));
   let cursor = 0;
   let spawnCooldown = 0;
 
-  function spawnAt(x, y, z, vx, vy, vz, isDust) {
+  function spawnAt(x, y, z, vx, vy, vz, kind = 'smoke') {
     const p = puffs[cursor];
     cursor = (cursor + 1) % MAX_PUFFS;
     p.active = true;
@@ -87,10 +87,20 @@ export function createTireSmokeSystem(scene) {
     p.vy = vy;
     p.vz = vz;
     p.age = 0;
-    p.life = isDust ? 0.52 + Math.random() * 0.22 : 0.65 + Math.random() * 0.28;
-    p.size0 = isDust ? 0.55 : 0.72;
-    p.size1 = isDust ? 1.9 : 2.65;
-    p.isDust = isDust;
+    p.kind = kind;
+    if (kind === 'spark') {
+      p.life = 0.24 + Math.random() * 0.14;
+      p.size0 = 0.22;
+      p.size1 = 0.08;
+    } else if (kind === 'dust') {
+      p.life = 0.52 + Math.random() * 0.22;
+      p.size0 = 0.55;
+      p.size1 = 1.9;
+    } else {
+      p.life = 0.65 + Math.random() * 0.28;
+      p.size0 = 0.72;
+      p.size1 = 2.65;
+    }
   }
 
   return {
@@ -122,9 +132,26 @@ export function createTireSmokeSystem(scene) {
             vel.x * 0.14 + (Math.random() - 0.5) * 0.8,
             0.7 + Math.random() * 0.65,
             vel.z * 0.14 + (Math.random() - 0.5) * 0.8,
-            isGravel
+            isGravel ? 'dust' : 'smoke'
           );
         }
+      }
+    },
+
+    emitImpactBurst(x, y, z, strength = 8) {
+      const count = Math.min(8, Math.max(3, Math.round(strength * 0.35)));
+      for (let i = 0; i < count; i += 1) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 3.5 + Math.random() * 6.5;
+        spawnAt(
+          x + (Math.random() - 0.5) * 0.35,
+          y + Math.random() * 0.25,
+          z + (Math.random() - 0.5) * 0.35,
+          Math.cos(ang) * spd,
+          1.4 + Math.random() * 3.0,
+          Math.sin(ang) * spd,
+          'spark'
+        );
       }
     },
 
@@ -142,6 +169,7 @@ export function createTireSmokeSystem(scene) {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.z += p.vz * dt;
+        p.vy += (p.kind === 'spark' ? -9.5 : 0) * dt;
         p.vy *= 1 - Math.min(1, dt * 1.4);
 
         const t = p.age / p.life;
@@ -152,7 +180,9 @@ export function createTireSmokeSystem(scene) {
         _tmpScale.set(s, s, s);
         _tmpMat.compose(_tmpPos, _tmpQuat, _tmpScale);
         mesh.setMatrixAt(activeIdx, _tmpMat);
-        if (p.isDust) {
+        if (p.kind === 'spark') {
+          _tmpCol.setRGB(1.0 * fade, 0.72 * fade, 0.22 * fade);
+        } else if (p.kind === 'dust') {
           _tmpCol.setRGB(0.84 * fade, 0.74 * fade, 0.54 * fade);
         } else {
           _tmpCol.setRGB(0.88 * fade, 0.90 * fade, 0.93 * fade);

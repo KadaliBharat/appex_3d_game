@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './style.css';
 import { createRenderEngine } from './core/engine.js';
+import { stepFixedAccumulator } from './core/fixedTimestep.js';
 import { InputController } from './core/input.js';
 import { RaceAudioEngine } from './audio/audioEngine.js';
 import { CameraRig } from './cameras/cameraRig.js';
@@ -20,7 +21,6 @@ import { GameHUD, formatRaceTime } from './ui/hud.js';
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _listenerRight = new THREE.Vector3();
-const FIXED_DT = 1 / 60;
 
 async function bootstrap() {
   const canvas = document.getElementById('race-canvas');
@@ -286,7 +286,7 @@ async function bootstrap() {
   let sessionMode = 'mode'; // 'mode' | 'single' | 'multiplayer'
   let mpPaused = false;
   let lastMpState = RACE_STATES.MENU;
-  const remoteRegistry = new RemoteCarRegistry(engine.scene, flakeNormalMap);
+  const remoteRegistry = new RemoteCarRegistry(engine.scene, flakeNormalMap, physics);
   const mpRaceCtrl = new MultiplayerRaceController({
     circuit,
     networkClient: null, // assigned immediately below
@@ -392,16 +392,27 @@ async function bootstrap() {
       }
     },
     onRoomState(room, meta = {}) {
-      hud.updateLobby(room, mpClient.playerId, { status: mpClient.status, pingMs: mpClient.pingMs });
-      if (meta.reconnected && (room.state === 'countdown' || room.state === 'racing') && meta.raceSnapshot) {
-        if (mpRaceCtrl.state === RACE_STATES.MENU) {
-          beginMultiplayerRace({
-            room,
-            raceStartTimestamp: room.raceStartTimestamp,
-            raceSnapshot: meta.raceSnapshot,
-          });
-        } else {
-          mpRaceCtrl.onServerRaceState(meta.raceSnapshot, circuit.gridSlots);
+      hud.updateLobby(room, mpClient.playerId, {
+        status: mpClient.status,
+        pingMs: mpClient.pingMs,
+        jitterMs: Math.round(Math.max(mpClient.rttJitterMs || 0, mpClient.netStats?.packetJitterMs || 0)),
+      });
+      if (meta.reconnected) {
+        sessionMode = 'multiplayer';
+        const me = room.players?.find((p) => p.playerId === mpClient.playerId);
+        if ((room.state === 'countdown' || room.state === 'racing') && meta.raceSnapshot) {
+          if (mpRaceCtrl.state === RACE_STATES.MENU) {
+            beginMultiplayerRace({
+              room,
+              raceStartTimestamp: room.raceStartTimestamp,
+              raceSnapshot: meta.raceSnapshot,
+            });
+          } else {
+            mpRaceCtrl.onServerRaceState(meta.raceSnapshot, circuit.gridSlots);
+          }
+        } else if (room.state === 'lobby') {
+          if (me) rebuildGridWithSelection(me.carId, me.paintHex);
+          hud.showScreen('mp-lobby');
         }
       }
     },
@@ -426,6 +437,24 @@ async function bootstrap() {
     onRaceState(payload) {
       if (isMultiplayerActive()) {
         mpRaceCtrl.onServerRaceState(payload, circuit.gridSlots);
+      }
+    },
+    onCollision(payload) {
+      if (!isMultiplayerActive() || !playerRacer?.vehicle || !physics) return;
+      const strength = physics.applyExternalCollisionImpulse(playerRacer.vehicle, payload);
+      if (strength > 1.8 && !mpPaused) {
+        if (collisionAudioCooldown <= 0) {
+          audio.playCollision(Math.max(7.5, strength));
+          collisionAudioCooldown = 0.22;
+        }
+        cameraRig.triggerShake(strength + 2.5);
+        const pt = playerRacer.vehicle.chassisBody.translation();
+        tireSmoke.emitImpactBurst?.(
+          pt.x - (payload.nx || 0) * 1.4,
+          pt.y + 0.5,
+          pt.z - (payload.nz || 0) * 1.4,
+          strength
+        );
       }
     },
     onRaceResults(payload) {
@@ -495,6 +524,7 @@ async function bootstrap() {
     }
     circuit = nextCircuit;
     physics = nextPhysics;
+    remoteRegistry.setPhysicsWorld(physics);
     raceManager = new RaceManager(circuit, { totalLaps: hud.selectedLaps });
     hud.minimapBounds = null;
     hud.setTrackName(circuit.preset.name);
@@ -700,42 +730,82 @@ async function bootstrap() {
     if (startMode === 'menu') sessionMode = 'single';
     hud.showScreen(startMode);
     hud.hideLoading();
+
+    // Auto-resume active multiplayer room cleanly after transient disconnect or page reload
+    if (startMode !== 'menu' && mpClient.session?.roomId && mpClient.session?.reconnectToken) {
+      mpClient.connect().catch(() => {});
+    }
   }
 
   // Stream equirectangular HDR sky lighting asynchronously so startup stays fast
   engine.loadEnvironmentHDRI('./environments/qwantani_afternoon_puresky_1k.hdr');
 
-  const clock = new THREE.Clock();
-  let accumulator = 0;
+  const simTiming = { accumulator: 0 };
+  let prevPerfNow = performance.now();
   let elapsed = 0;
   let fpsFrames = 0;
-  let fpsTimer = 0;
+  let fpsWallMs = 0;
   let smoothedFrameMs = 16.6;
   let smoothedPhysicsMs = 0.8;
+  let smoothedRenderMs = 4.0;
   let lastState = RACE_STATES.MENU;
+
+  function triggerCollisionEffects(pv) {
+    if (!pv) return;
+    if (pv.collisionImpact > 4.5) {
+      if (collisionAudioCooldown <= 0) {
+        audio.playCollision(Math.max(7.2, pv.collisionImpact));
+        collisionAudioCooldown = 0.22;
+      }
+      cameraRig.triggerShake(pv.collisionImpact);
+      const t = pv.chassisBody?.translation?.();
+      if (t) {
+        tireSmoke.emitImpactBurst?.(t.x, t.y + 0.52, t.z, pv.collisionImpact);
+      }
+      // Consume transient peak so continuous scrapes don't re-shake uncontrollably
+      pv.collisionImpact *= 0.45;
+    }
+  }
 
   function tick() {
     window.requestAnimationFrame(tick);
 
-    const frameDt = Math.min(0.036, clock.getDelta());
-    elapsed += frameDt;
-    smoothedFrameMs = smoothedFrameMs * 0.9 + frameDt * 1000 * 0.1;
-    if (collisionAudioCooldown > 0) collisionAudioCooldown = Math.max(0, collisionAudioCooldown - frameDt);
+    const nowPerf = performance.now();
+    const rawFrameMs = Math.max(0.5, nowPerf - prevPerfNow);
+    prevPerfNow = nowPerf;
+    const realDt = rawFrameMs * 0.001;
+    const visualDt = Math.min(0.085, realDt);
+    elapsed += realDt;
+    smoothedFrameMs = smoothedFrameMs * 0.88 + rawFrameMs * 0.12;
+    if (collisionAudioCooldown > 0) collisionAudioCooldown = Math.max(0, collisionAudioCooldown - realDt);
     fpsFrames += 1;
-    fpsTimer += frameDt;
-    if (fpsTimer >= 0.4) {
-      hud.updateFps(fpsFrames / fpsTimer, {
+    fpsWallMs += rawFrameMs;
+    if (fpsWallMs >= 400) {
+      const mpActive = isMultiplayerActive();
+      const mpMetrics = mpClient.getNetworkMetrics?.() || {};
+      const remoteCount = mpActive ? remoteRegistry.getRemoteRacers().length : 0;
+      hud.updateFps((fpsFrames * 1000) / fpsWallMs, {
         frameMs: smoothedFrameMs,
         physicsMs: smoothedPhysicsMs,
-        vehicleCount: racers.length,
+        renderMs: smoothedRenderMs,
+        vehicleCount: mpActive ? (playerRacer ? 1 + remoteCount : remoteCount) : racers.length,
         audioLabel: audio.getStatus().statusLabel,
+        isMultiplayer: mpActive,
+        pingMs: mpMetrics.pingMs,
+        jitterMs: Math.max(mpMetrics.packetJitterMs || 0, mpMetrics.rttJitterMs || 0),
+        snapshotAgeMs: mpMetrics.snapshotAgeMs,
+        rxHz: mpMetrics.rxHz,
+        txHz: mpMetrics.txHz,
+        interpDelayMs: remoteRegistry.currentInterpDelayMs,
       });
       fpsFrames = 0;
-      fpsTimer = 0;
+      fpsWallMs = 0;
     }
 
     if (!raceManager || !circuit || !physics) {
+      const r0 = performance.now();
       engine.renderer.render(engine.scene, engine.camera);
+      smoothedRenderMs = smoothedRenderMs * 0.85 + (performance.now() - r0) * 0.15;
       return;
     }
 
@@ -766,24 +836,31 @@ async function bootstrap() {
         }
       }
 
-      accumulator += frameDt;
+      // 1. Interpolate remote cars & update kinematic collider targets BEFORE stepping Rapier
+      const mpEvents = mpRaceCtrl.update(visualDt, playerRacer);
+
+      // 2. Run bounded fixed-timestep physics (up to 5 substeps, preserving residual accumulator)
       const tPhyStart = performance.now();
-      let phySteps = 0;
-      while (accumulator >= FIXED_DT && phySteps < 2) {
-        physics.stepFixed(FIXED_DT);
-        accumulator -= FIXED_DT;
-        phySteps += 1;
-      }
-      if (accumulator > FIXED_DT) accumulator = 0;
+      const stepRes = stepFixedAccumulator(simTiming, rawFrameMs, (dtFixed) => {
+        physics.stepFixed(dtFixed);
+      });
       smoothedPhysicsMs = smoothedPhysicsMs * 0.85 + (performance.now() - tPhyStart) * 0.15;
 
-      const interpAlpha = accumulator / FIXED_DT;
+      // Flush newly detected vehicle-to-remote impacts immediately without waiting another frame
+      const pendingHits = playerRacer?.vehicle?.pendingCollisionEvents;
+      if (Array.isArray(pendingHits) && pendingHits.length > 0 && isMpRacing) {
+        while (pendingHits.length > 0) {
+          mpClient.sendCollision(pendingHits.shift());
+        }
+      }
+
+      const interpAlpha = stepRes.interpAlpha;
       if (playerRacer) {
         playerRacer.vehicle.getInterpolatedPose(interpAlpha, _pos, _quat);
         playerRacer.mesh.position.copy(_pos);
         playerRacer.mesh.quaternion.copy(_quat);
         updateCarVisual(playerRacer.mesh, {
-          dt: frameDt,
+          dt: visualDt,
           speed: playerRacer.vehicle.speedMs,
           steerAngle: playerRacer.vehicle.steerAngle,
           accel: playerRacer.vehicle.throttleInput * 20,
@@ -793,7 +870,6 @@ async function bootstrap() {
         });
       }
 
-      const mpEvents = mpRaceCtrl.update(frameDt, playerRacer);
       if (mpEvents.lapCompletedEvent) {
         const ev = mpEvents.lapCompletedEvent;
         const isNewPb = hud.savePersonalBest(ev.lapTimeMs);
@@ -812,7 +888,10 @@ async function bootstrap() {
       if (playerRacer) {
         const pv = playerRacer.vehicle;
         inTunnel = Boolean(circuit.isPointInTunnel?.(playerRacer.mesh.position.x, playerRacer.mesh.position.z));
-        cameraRig.update(playerRacer.mesh, frameDt, {
+        if (isMpRacing) {
+          triggerCollisionEffects(pv);
+        }
+        cameraRig.update(playerRacer.mesh, visualDt, {
           speed: pv.speedMs,
           steerAngle: pv.steerAngle,
           longAccel: pv.longAccel,
@@ -831,17 +910,13 @@ async function bootstrap() {
           if (pv.gear >= 1 && lastPlayerGear >= 1) audio.playShiftBlip(pv.gear > lastPlayerGear);
           lastPlayerGear = pv.gear;
         }
-        if (isMpRacing && pv.collisionImpact > 7.0 && collisionAudioCooldown <= 0) {
-          audio.playCollision(pv.collisionImpact);
-          collisionAudioCooldown = 0.25;
-        }
 
         const idleBase = playerRacer.carSpec.audioProfile?.idleRpm || 950;
         const maxRpm = playerRacer.carSpec.redlineRpm || 8400;
         let effectiveRpm = pv.rpm;
         if (mpState === RACE_STATES.COUNTDOWN && Math.abs(pv.actualSpeedMs) < 1.5) {
           const targetGridRev = pInput.throttle > 0.05 ? idleBase + pInput.throttle * (maxRpm * 0.62) : idleBase;
-          countdownRevRpm += (targetGridRev - countdownRevRpm) * Math.min(1, frameDt * 7.5);
+          countdownRevRpm += (targetGridRev - countdownRevRpm) * Math.min(1, visualDt * 7.5);
           effectiveRpm = countdownRevRpm;
           pv.rpm = effectiveRpm;
         }
@@ -863,7 +938,7 @@ async function bootstrap() {
           handbrake: pInput.handbrake,
           longAccel: pv.longAccel,
           inTunnel,
-          dt: frameDt,
+          dt: visualDt,
         });
 
         engine.camera.updateMatrixWorld();
@@ -884,13 +959,15 @@ async function bootstrap() {
         circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite);
       }
 
-      hud.updateRaceTelemetry(snapshot, circuit, frameDt, { inTunnel });
+      hud.updateRaceTelemetry(snapshot, circuit, visualDt, { inTunnel });
       if (isMpRacing || isMpFinished) {
-        tireSmoke.emitFromRacers(playerRacer ? [playerRacer, ...remoteRacers] : remoteRacers, frameDt);
+        tireSmoke.emitFromRacers(playerRacer ? [playerRacer, ...remoteRacers] : remoteRacers, visualDt);
       }
-      tireSmoke.update(frameDt, engine.camera);
+      tireSmoke.update(visualDt, engine.camera);
       engine.updateSky(elapsed);
+      const tRenStart = performance.now();
       engine.render();
+      smoothedRenderMs = smoothedRenderMs * 0.85 + (performance.now() - tRenStart) * 0.15;
       return;
     }
 
@@ -925,7 +1002,9 @@ async function bootstrap() {
       } else {
         cameraRig.updateMenuOrbit(playerRacer.mesh, elapsed);
       }
+      const tRenMenu = performance.now();
       engine.render(false);
+      smoothedRenderMs = smoothedRenderMs * 0.85 + (performance.now() - tRenMenu) * 0.15;
       return;
     }
 
@@ -962,29 +1041,24 @@ async function bootstrap() {
     }
 
     for (const ai of aiControllers) {
-      ai.update(frameDt, physics.vehicles, isRacing || isFinished);
+      ai.update(visualDt, physics.vehicles, isRacing || isFinished);
     }
 
-    accumulator += frameDt;
     const tPhyStart = performance.now();
-    let phySteps = 0;
-    while (accumulator >= FIXED_DT && phySteps < 2) {
-      physics.stepFixed(FIXED_DT);
-      accumulator -= FIXED_DT;
-      phySteps += 1;
-    }
-    if (accumulator > FIXED_DT) accumulator = 0;
+    const spStep = stepFixedAccumulator(simTiming, rawFrameMs, (dtFixed) => {
+      physics.stepFixed(dtFixed);
+    });
     const phyElapsedMs = performance.now() - tPhyStart;
     smoothedPhysicsMs = smoothedPhysicsMs * 0.85 + phyElapsedMs * 0.15;
 
-    const interpAlpha = accumulator / FIXED_DT;
+    const interpAlpha = spStep.interpAlpha;
     for (const r of racers) {
       r.vehicle.getInterpolatedPose(interpAlpha, _pos, _quat);
       r.mesh.position.copy(_pos);
       r.mesh.quaternion.copy(_quat);
 
       updateCarVisual(r.mesh, {
-        dt: frameDt,
+        dt: visualDt,
         speed: r.vehicle.speedMs,
         steerAngle: r.vehicle.steerAngle,
         accel: r.vehicle.throttleInput * 20,
@@ -994,7 +1068,7 @@ async function bootstrap() {
       });
     }
 
-    const raceEvents = raceManager.update(frameDt);
+    const raceEvents = raceManager.update(visualDt);
     if (raceEvents.lapCompletedEvent) {
       const ev = raceEvents.lapCompletedEvent;
       const isNewPb = hud.savePersonalBest(ev.lapTimeMs);
@@ -1014,8 +1088,11 @@ async function bootstrap() {
       inTunnel = Boolean(
         circuit.isPointInTunnel?.(playerRacer.mesh.position.x, playerRacer.mesh.position.z)
       );
+      if (isRacing) {
+        triggerCollisionEffects(pv);
+      }
 
-      cameraRig.update(playerRacer.mesh, frameDt, {
+      cameraRig.update(playerRacer.mesh, visualDt, {
         speed: pv.speedMs,
         steerAngle: pv.steerAngle,
         longAccel: pv.longAccel,
@@ -1036,17 +1113,13 @@ async function bootstrap() {
         }
         lastPlayerGear = pv.gear;
       }
-      if (isRacing && pv.collisionImpact > 7.0 && collisionAudioCooldown <= 0) {
-        audio.playCollision(pv.collisionImpact);
-        collisionAudioCooldown = 0.25;
-      }
 
       const idleBase = playerRacer.carSpec.audioProfile?.idleRpm || 950;
       const maxRpm = playerRacer.carSpec.redlineRpm || 8400;
       let effectiveRpm = pv.rpm;
       if (rState === RACE_STATES.COUNTDOWN && Math.abs(pv.actualSpeedMs) < 1.5) {
         const targetGridRev = pInput.throttle > 0.05 ? idleBase + pInput.throttle * (maxRpm * 0.62) : idleBase;
-        countdownRevRpm += (targetGridRev - countdownRevRpm) * Math.min(1, frameDt * 7.5);
+        countdownRevRpm += (targetGridRev - countdownRevRpm) * Math.min(1, visualDt * 7.5);
         effectiveRpm = countdownRevRpm;
         pv.rpm = effectiveRpm;
       }
@@ -1068,7 +1141,7 @@ async function bootstrap() {
         handbrake: pInput.handbrake,
         longAccel: pv.longAccel,
         inTunnel,
-        dt: frameDt,
+        dt: visualDt,
       });
 
       engine.camera.updateMatrixWorld();
@@ -1118,15 +1191,17 @@ async function bootstrap() {
       };
     }
 
-    hud.updateRaceTelemetry(snapshot, circuit, frameDt, { inTunnel, trackDebug });
+    hud.updateRaceTelemetry(snapshot, circuit, visualDt, { inTunnel, trackDebug });
 
     if (isRacing || isFinished) {
-      tireSmoke.emitFromRacers(racers, frameDt);
+      tireSmoke.emitFromRacers(racers, visualDt);
     }
-    tireSmoke.update(frameDt, engine.camera);
+    tireSmoke.update(visualDt, engine.camera);
 
     engine.updateSky(elapsed);
+    const tRenEnd = performance.now();
     engine.render();
+    smoothedRenderMs = smoothedRenderMs * 0.85 + (performance.now() - tRenEnd) * 0.15;
   }
 
   tick();

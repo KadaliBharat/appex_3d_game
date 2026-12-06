@@ -47,8 +47,29 @@ export function resolveMultiplayerServerUrl() {
 }
 
 /**
- * Browser Socket.IO multiplayer client managing server clock sync, room/lobby RPCs,
- * automatic reconnect-token resumption, and throttled telemetry emission.
+ * Tracks rolling packet arrival intervals, RFC-3550 jitter, snapshot age, and Hz update rate.
+ */
+export function createNetworkStatsTracker() {
+  return {
+    lastSnapshotSeq: 0,
+    lastArrivalPerfMs: 0,
+    packetJitterMs: 0,
+    snapshotAgeMs: 0,
+    droppedSnapshots: 0,
+    outOfOrderSnapshots: 0,
+    rxWindowStartMs: 0,
+    rxWindowCount: 0,
+    rxHz: 0,
+    txWindowStartMs: 0,
+    txWindowCount: 0,
+    txHz: 0,
+  };
+}
+
+/**
+ * Browser Socket.IO multiplayer client managing RTT-calibrated server clock sync,
+ * real jitter/snapshot-age telemetry, out-of-order rejection, room/lobby RPCs,
+ * automatic reconnect-token resumption, and collision event relays.
  */
 export class MultiplayerNetworkClient {
   constructor(callbacks = {}) {
@@ -57,9 +78,13 @@ export class MultiplayerNetworkClient {
     this.socket = null;
     this.status = 'disconnected'; // disconnected | connecting | connected | reconnecting | error
     this.pingMs = null;
+    this.prevRttMs = null;
+    this.rttJitterMs = 0;
     this._serverOffsetMs = 0;
+    this._hasClockSample = false;
     this._syncTimer = null;
 
+    this.netStats = createNetworkStatsTracker();
     this.session = this._loadSession();
     this.room = null;
   }
@@ -93,25 +118,107 @@ export class MultiplayerNetworkClient {
       detail,
       serverUrl: this.serverUrl,
       pingMs: this.pingMs,
+      jitterMs: Math.round(Math.max(this.rttJitterMs, this.netStats.packetJitterMs)),
     });
   }
 
-  _updateClockFromServer(serverNow, rttMs = 0) {
-    if (!Number.isFinite(serverNow)) return;
-    const targetOffset = serverNow + rttMs * 0.5 - Date.now();
-    if (this._serverOffsetMs === 0) {
+  /**
+   * Calibrates server clock offset ONLY from RTT-measured RPC replies so one-way
+   * 20 Hz broadcasts never introduce half-RTT sawtooth jitter into interpolation time.
+   */
+  _calibrateClockWithRtt(serverNow, rttMs) {
+    if (!Number.isFinite(serverNow) || !Number.isFinite(rttMs)) return;
+    const clampedRtt = Math.max(0, Math.min(2000, rttMs));
+    const targetOffset = serverNow + clampedRtt * 0.5 - Date.now();
+    if (!this._hasClockSample) {
       this._serverOffsetMs = targetOffset;
+      this._hasClockSample = true;
     } else {
-      this._serverOffsetMs = this._serverOffsetMs * 0.7 + targetOffset * 0.3;
+      const weight = clampedRtt <= (this.pingMs ?? clampedRtt) + 25 ? 0.35 : 0.12;
+      this._serverOffsetMs = this._serverOffsetMs * (1 - weight) + targetOffset * weight;
     }
+
+    if (this.prevRttMs !== null) {
+      const diff = Math.abs(clampedRtt - this.prevRttMs);
+      this.rttJitterMs = this.rttJitterMs + (diff - this.rttJitterMs) * 0.25;
+    }
+    this.prevRttMs = clampedRtt;
+  }
+
+  resetRaceNetworkStats() {
+    this.netStats = createNetworkStatsTracker();
   }
 
   getServerNow() {
     return Date.now() + this._serverOffsetMs;
   }
 
+  getNetworkMetrics() {
+    return {
+      pingMs: this.pingMs,
+      rttJitterMs: Number(this.rttJitterMs.toFixed(1)),
+      packetJitterMs: Number(this.netStats.packetJitterMs.toFixed(1)),
+      snapshotAgeMs: Math.round(this.netStats.snapshotAgeMs),
+      rxHz: Number(this.netStats.rxHz.toFixed(1)),
+      txHz: Number(this.netStats.txHz.toFixed(1)),
+      droppedSnapshots: this.netStats.droppedSnapshots,
+      outOfOrderSnapshots: this.netStats.outOfOrderSnapshots,
+    };
+  }
+
   get playerId() {
     return this.session?.playerId || null;
+  }
+
+  _recordIncomingSnapshot(payload) {
+    const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const st = this.netStats;
+
+    if (Number.isInteger(payload?.seq)) {
+      if (payload.seq <= st.lastSnapshotSeq) {
+        st.outOfOrderSnapshots += 1;
+        return false;
+      }
+      if (st.lastSnapshotSeq > 0 && payload.seq > st.lastSnapshotSeq + 1) {
+        st.droppedSnapshots += payload.seq - st.lastSnapshotSeq - 1;
+      }
+      st.lastSnapshotSeq = payload.seq;
+    }
+
+    if (st.lastArrivalPerfMs > 0) {
+      const interMs = nowPerf - st.lastArrivalPerfMs;
+      const dev = Math.abs(interMs - 50); // Expected 20 Hz interval = 50ms
+      st.packetJitterMs = st.packetJitterMs + (dev - st.packetJitterMs) * 0.18;
+    }
+    st.lastArrivalPerfMs = nowPerf;
+
+    if (Number.isFinite(payload?.serverNow)) {
+      const age = Math.max(0, Math.min(1500, this.getServerNow() - payload.serverNow));
+      st.snapshotAgeMs = st.snapshotAgeMs === 0 ? age : st.snapshotAgeMs * 0.75 + age * 0.25;
+    }
+
+    if (st.rxWindowStartMs === 0) st.rxWindowStartMs = nowPerf;
+    st.rxWindowCount += 1;
+    const rxElapsed = nowPerf - st.rxWindowStartMs;
+    if (rxElapsed >= 1000) {
+      st.rxHz = (st.rxWindowCount * 1000) / rxElapsed;
+      st.rxWindowStartMs = nowPerf;
+      st.rxWindowCount = 0;
+    }
+    return true;
+  }
+
+  _recordOutboundTelemetry() {
+    const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const st = this.netStats;
+    if (st.txWindowStartMs === 0) st.txWindowStartMs = nowPerf;
+    st.txWindowCount += 1;
+    const txElapsed = nowPerf - st.txWindowStartMs;
+    if (txElapsed >= 1000) {
+      st.txHz = (st.txWindowCount * 1000) / txElapsed;
+      st.txWindowStartMs = nowPerf;
+      st.txWindowCount = 0;
+    }
   }
 
   async connect(customServerUrl = null) {
@@ -183,16 +290,17 @@ export class MultiplayerNetworkClient {
       this._setStatus('connected', this.serverUrl);
       this._startClockSyncLoop();
 
-      // Re-attach cleanly to active room slot after transient connection loss
       if (wasInRoom && this.status !== 'reconnecting_done') {
         try {
+          const t0 = Date.now();
           const res = await this._emitAck('room:join', {
             roomId: this.session.roomId,
             reconnectToken: this.session.reconnectToken,
           });
           if (res?.ok && res.room) {
             this.room = res.room;
-            this._updateClockFromServer(res.serverNow);
+            this._calibrateClockWithRtt(res.serverNow, Date.now() - t0);
+            this.resetRaceNetworkStats();
             this.callbacks.onRoomState?.(res.room, { reconnected: true, raceSnapshot: res.raceSnapshot || null });
           } else {
             this._saveSession(null);
@@ -225,7 +333,6 @@ export class MultiplayerNetworkClient {
     socket.on('room:state', (payload) => {
       if (!payload?.room) return;
       this.room = payload.room;
-      this._updateClockFromServer(payload.serverNow);
       this.callbacks.onRoomState?.(payload.room);
     });
 
@@ -235,28 +342,31 @@ export class MultiplayerNetworkClient {
 
     socket.on('race:countdown', (payload) => {
       if (payload?.room) this.room = payload.room;
-      this._updateClockFromServer(payload?.serverNow);
+      this.resetRaceNetworkStats();
+      this._syncClock();
       this.callbacks.onCountdown?.(payload);
     });
 
     socket.on('race:started', (payload) => {
-      this._updateClockFromServer(payload?.serverNow);
       this.callbacks.onRaceStarted?.(payload);
     });
 
     socket.on('race:state', (payload) => {
-      this._updateClockFromServer(payload?.serverNow);
+      if (!this._recordIncomingSnapshot(payload)) return;
       this.callbacks.onRaceState?.(payload);
     });
 
+    socket.on('race:collision', (payload) => {
+      this.callbacks.onCollision?.(payload);
+    });
+
     socket.on('race:results', (payload) => {
-      this._updateClockFromServer(payload?.serverNow);
       this.callbacks.onRaceResults?.(payload);
     });
 
     socket.on('race:lobby_returned', (payload) => {
       if (payload?.room) this.room = payload.room;
-      this._updateClockFromServer(payload?.serverNow);
+      this.resetRaceNetworkStats();
       this.callbacks.onLobbyReturned?.(payload);
     });
   }
@@ -264,7 +374,7 @@ export class MultiplayerNetworkClient {
   _startClockSyncLoop() {
     this._stopClockSyncLoop();
     this._syncClock();
-    this._syncTimer = window.setInterval(() => this._syncClock(), 4000);
+    this._syncTimer = window.setInterval(() => this._syncClock(), 2500);
   }
 
   _stopClockSyncLoop() {
@@ -281,12 +391,13 @@ export class MultiplayerNetworkClient {
       if (!res || !Number.isFinite(res.serverNow)) return;
       const rtt = Math.max(0, Date.now() - clientSentAt);
       this.pingMs = Math.round(rtt);
-      this._updateClockFromServer(res.serverNow, rtt);
+      this._calibrateClockWithRtt(res.serverNow, rtt);
       this.callbacks.onStatusChange?.({
         status: this.status,
         detail: this.serverUrl,
         serverUrl: this.serverUrl,
         pingMs: this.pingMs,
+        jitterMs: Math.round(Math.max(this.rttJitterMs, this.netStats.packetJitterMs)),
       });
     });
   }
@@ -309,12 +420,13 @@ export class MultiplayerNetworkClient {
 
   async createRoom({ nickname, carId, paintHex, totalLaps = 3 } = {}) {
     await this.connect();
+    const t0 = Date.now();
     const res = await this._emitAck('room:create', { nickname, carId, paintHex, totalLaps });
     if (!res?.ok) {
       throw new Error(formatNetworkError(res?.code, res?.error));
     }
     this.room = res.room;
-    this._updateClockFromServer(res.serverNow);
+    this._calibrateClockWithRtt(res.serverNow, Date.now() - t0);
     this._saveSession({
       roomId: res.room.roomId,
       playerId: res.playerId,
@@ -326,18 +438,22 @@ export class MultiplayerNetworkClient {
 
   async joinRoom({ roomId, nickname, carId, paintHex, reconnectToken } = {}) {
     await this.connect();
+    const t0 = Date.now();
+    const normRoomId = String(roomId || '').trim().toUpperCase();
+    const resumeToken =
+      reconnectToken || (this.session?.roomId === normRoomId ? this.session.reconnectToken : undefined);
     const res = await this._emitAck('room:join', {
-      roomId,
+      roomId: normRoomId,
       nickname,
       carId,
       paintHex,
-      reconnectToken,
+      reconnectToken: resumeToken,
     });
     if (!res?.ok) {
       throw new Error(formatNetworkError(res?.code, res?.error));
     }
     this.room = res.room;
-    this._updateClockFromServer(res.serverNow);
+    this._calibrateClockWithRtt(res.serverNow, Date.now() - t0);
     this._saveSession({
       roomId: res.room.roomId,
       playerId: res.playerId,
@@ -350,6 +466,7 @@ export class MultiplayerNetworkClient {
   async leaveRoom() {
     this._saveSession(null);
     this.room = null;
+    this.resetRaceNetworkStats();
     if (!this.socket?.connected) return;
     try {
       await this._emitAck('room:leave', {});
@@ -412,7 +529,13 @@ export class MultiplayerNetworkClient {
 
   sendTelemetry(payload) {
     if (!this.socket?.connected) return;
+    this._recordOutboundTelemetry();
     this.socket.emit('player:telemetry', payload);
+  }
+
+  sendCollision(payload) {
+    if (!this.socket?.connected || !payload) return;
+    this.socket.emit('player:collision', payload);
   }
 
   async reportFinish({ finishTimeMs, bestLapMs }) {
@@ -431,6 +554,8 @@ export class MultiplayerNetworkClient {
     }
     this.room = null;
     this._saveSession(null);
+    this._hasClockSample = false;
+    this.resetRaceNetworkStats();
     this._setStatus('disconnected');
   }
 }

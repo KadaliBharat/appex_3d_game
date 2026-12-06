@@ -257,3 +257,97 @@ test('Socket.IO End-to-End Integration: room create/join, ready, countdown, tele
     await srv.close();
   }
 });
+
+test('Sequenced telemetry rejection, 6-player 20Hz sync & proximity-validated collision relay', async () => {
+  const srv = createMultiplayerServer({
+    port: 0,
+    corsOrigin: '*',
+    reconnectWindowMs: 400,
+    countdownDurationMs: 80,
+    stateBroadcastHz: 20,
+  });
+  const port = await srv.listen(0, '127.0.0.1');
+  const url = `http://127.0.0.1:${port}`;
+  const clients = [];
+
+  try {
+    for (let i = 0; i < 6; i += 1) {
+      const sock = createClient(url);
+      clients.push(sock);
+      await waitForEvent(sock, 'connect');
+    }
+
+    const hostCreate = await emitAck(clients[0], 'room:create', { nickname: 'Driver1', carId: 'bmw-m4-gt3' });
+    const roomId = hostCreate.room.roomId;
+    const playerIds = [hostCreate.playerId];
+    await emitAck(clients[0], 'player:ready', { ready: true });
+
+    for (let i = 1; i < 6; i += 1) {
+      const joined = await emitAck(clients[i], 'room:join', {
+        roomId,
+        nickname: `Driver${i + 1}`,
+        carId: 'ferrari-296-gt3',
+      });
+      assert.equal(joined.ok, true);
+      playerIds.push(joined.playerId);
+      await emitAck(clients[i], 'player:ready', { ready: true });
+    }
+
+    await emitAck(clients[0], 'race:start', {});
+    await waitForEvent(clients[0], 'race:started');
+
+    // Sequence enforcement: send seq=10 then stale seq=8 from clients[1]; server must preserve seq=10 position
+    clients[1].emit('player:telemetry', { seq: 10, x: 55.0, y: 0.04, z: 108.0, speedMs: 28 });
+    await new Promise((r) => setTimeout(r, 35));
+    clients[1].emit('player:telemetry', { seq: 8, x: 12.0, y: 0.04, z: 108.0, speedMs: 5 });
+
+    const snapA = await waitForEvent(
+      clients[0],
+      'race:state',
+      (s) => s.seq >= 1 && s.players.some((p) => p.playerId === playerIds[1] && Math.abs(p.pos.x - 55.0) < 0.01)
+    );
+    assert.equal(snapA.players.length, 6, 'All 6 active cars must appear in 20Hz snapshot');
+    const p1Pos = snapA.players.find((p) => p.playerId === playerIds[1]).pos.x;
+    assert.ok(Math.abs(p1Pos - 55.0) < 0.01, `Stale seq=8 telemetry must be ignored, got x=${p1Pos}`);
+
+    // Place Driver 1 & Driver 2 close together and relay valid collision -> Driver 2 receives race:collision
+    clients[0].emit('player:telemetry', { seq: 20, x: 53.0, y: 0.04, z: 108.0, speedMs: 32 });
+    await new Promise((r) => setTimeout(r, 35));
+
+    const hitPromise = waitForEvent(clients[1], 'race:collision');
+    clients[0].emit('player:collision', {
+      targetPlayerId: playerIds[1],
+      strength: 14,
+      nx: 1,
+      nz: 0,
+      dvx: 8.5,
+      dvz: 0,
+      yawDelta: 0.25,
+    });
+    const relayed = await hitPromise;
+    assert.equal(relayed.sourcePlayerId, playerIds[0]);
+    assert.equal(relayed.targetPlayerId, playerIds[1]);
+    assert.ok(relayed.dvx > 8.0);
+
+    // Distant spoofed collision (>12m apart) must be rejected silently
+    clients[5].emit('player:telemetry', { seq: 15, x: -300.0, y: 0.04, z: -200.0, speedMs: 20 });
+    await new Promise((r) => setTimeout(r, 35));
+    let spoofReceived = false;
+    const spoofListener = () => { spoofReceived = true; };
+    clients[5].on('race:collision', spoofListener);
+    clients[0].emit('player:collision', {
+      targetPlayerId: playerIds[5],
+      strength: 25,
+      nx: 1,
+      nz: 0,
+      dvx: 15,
+      dvz: 0,
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    clients[5].off('race:collision', spoofListener);
+    assert.equal(spoofReceived, false, 'Server must reject spoofed collision beyond proximity range');
+  } finally {
+    clients.forEach((s) => s?.disconnect());
+    await srv.close();
+  }
+});

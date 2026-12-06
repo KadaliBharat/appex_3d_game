@@ -1,5 +1,5 @@
 import { resetPlayerRaceState, toPublicRacePlayer } from './playerManager.js';
-import { sanitizeTelemetry } from './validation.js';
+import { sanitizeCollisionReport, sanitizeTelemetry } from './validation.js';
 
 /**
  * Authoritative multiplayer race session coordinator.
@@ -48,6 +48,8 @@ export class MultiplayerRaceManager {
     // Keep only currently active connected players on the new starting grid
     room.players = connectedPlayers;
     room.finishCounter = 0;
+    room.snapshotSeq = 0;
+    room.collisionCooldowns?.clear?.();
     room.state = 'countdown';
     room.raceStartTimestamp = now + this.config.countdownDurationMs;
 
@@ -80,6 +82,13 @@ export class MultiplayerRaceManager {
 
     const clean = sanitizeTelemetry(rawTelemetry, player);
     if (!clean) return null;
+    if (clean.seq !== null && clean.seq <= (player.lastTelemetrySeq || 0)) {
+      return null;
+    }
+    if (clean.seq !== null) {
+      player.lastTelemetrySeq = clean.seq;
+    }
+    player.lastTelemetryServerTs = clean.sentAt || Date.now();
 
     player.pos = clean.pos;
     player.rot = clean.rot;
@@ -204,9 +213,55 @@ export class MultiplayerRaceManager {
     return { ok: true, room };
   }
 
+  relayCollision(socketId, rawCollision, now = Date.now()) {
+    const found = this.roomManager.getRoomPlayerBySocket(socketId);
+    if (!found) return null;
+    const { room, player } = found;
+    if (room.state !== 'racing') return null;
+
+    const clean = sanitizeCollisionReport(rawCollision);
+    if (!clean || clean.targetPlayerId === player.playerId) return null;
+
+    const target = room.players.find(
+      (p) => p.playerId === clean.targetPlayerId && p.connected && !p.permanentlyDisconnected
+    );
+    if (!target) return null;
+
+    // Proximity sanity check prevents spoofed impacts from unrelated track locations
+    const dx = target.pos.x - player.pos.x;
+    const dz = target.pos.z - player.pos.z;
+    if (dx * dx + dz * dz > 144) return null;
+
+    const pairKey = player.playerId < target.playerId
+      ? `${player.playerId}|${target.playerId}`
+      : `${target.playerId}|${player.playerId}`;
+    const lastHit = room.collisionCooldowns?.get(pairKey) || 0;
+    if (now - lastHit < 220) return null;
+    room.collisionCooldowns?.set(pairKey, now);
+
+    return {
+      room,
+      sourcePlayer: player,
+      targetPlayer: target,
+      payload: {
+        sourcePlayerId: player.playerId,
+        targetPlayerId: target.playerId,
+        strength: clean.strength,
+        nx: clean.nx,
+        nz: clean.nz,
+        dvx: clean.dvx,
+        dvz: clean.dvz,
+        yawDelta: clean.yawDelta,
+        serverNow: now,
+      },
+    };
+  }
+
   buildRaceSnapshot(room, now = Date.now()) {
     const sorted = this.recomputeRanks(room);
+    room.snapshotSeq = (room.snapshotSeq || 0) + 1;
     return {
+      seq: room.snapshotSeq,
       roomId: room.roomId,
       trackId: room.trackId,
       roomState: room.state,

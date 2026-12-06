@@ -97,7 +97,13 @@ export function sanitizeTelemetry(raw, prevPlayer) {
         : Math.min(prevPlayer.bestLapMs, Math.round(Number(raw.bestLapMs)))
       : prevPlayer.bestLapMs;
 
+  const seqRaw = Number(raw.seq);
+  const seq = Number.isInteger(seqRaw) && seqRaw > 0 && seqRaw <= 2_000_000_000 ? seqRaw : null;
+  const sentAt = Number.isFinite(Number(raw.sentAt)) ? Math.round(Number(raw.sentAt)) : null;
+
   return {
+    seq,
+    sentAt,
     pos: { x: px, y: py, z: pz },
     rot: { x: qx, y: qy, z: qz, w: qw },
     vel: { x: vx, y: vy, z: vz },
@@ -117,6 +123,39 @@ export function sanitizeTelemetry(raw, prevPlayer) {
     totalProgress,
     lastLapMs,
     bestLapMs,
+  };
+}
+
+export function sanitizeCollisionReport(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const targetPlayerId = typeof raw.targetPlayerId === 'string' ? raw.targetPlayerId.trim().slice(0, 64) : '';
+  if (!targetPlayerId) return null;
+
+  const strength = clamp(finiteOr(raw.strength, 0), 0, 55);
+  if (strength < 1.2) return null;
+
+  let nx = finiteOr(raw.nx, 0);
+  let nz = finiteOr(raw.nz, 0);
+  const nLen = Math.hypot(nx, nz);
+  if (nLen > 1e-4) {
+    nx /= nLen;
+    nz /= nLen;
+  } else {
+    return null;
+  }
+
+  const dvx = clamp(finiteOr(raw.dvx, nx * strength * 0.45), -26, 26);
+  const dvz = clamp(finiteOr(raw.dvz, nz * strength * 0.45), -26, 26);
+  const yawDelta = clamp(finiteOr(raw.yawDelta, 0), -2.4, 2.4);
+
+  return {
+    targetPlayerId,
+    strength,
+    nx,
+    nz,
+    dvx,
+    dvz,
+    yawDelta,
   };
 }
 

@@ -154,6 +154,8 @@ export class RoomManager {
       countdownTimer: null,
       broadcastTimer: null,
       finishCounter: 0,
+      snapshotSeq: 0,
+      collisionCooldowns: new Map(),
       players: [hostPlayer],
       createdAt: Date.now(),
     };

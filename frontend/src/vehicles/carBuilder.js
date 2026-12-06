@@ -385,17 +385,17 @@ function mergeStaticBodyMeshes(bodyPivot, dynamicPivots, steeringWheel) {
  * Configures a complete vehicle instance (optionally backed by THREE.LOD for AI cars)
  * with soft ambient occlusion card and unified visual animation controls.
  */
-function configureCarInstance(spec, templates, { color, flakeNormalMap, allowShadows = true }) {
+function configureCarInstance(spec, templates, { color, flakeNormalMap, allowShadows = true, lodDistances = null }) {
   const carRoot = new THREE.Group();
   carRoot.name = `Car_${spec.id}`;
 
   const rigs = [];
   if (templates.length > 1) {
     const lod = new THREE.LOD();
-    const distances = [0, 9, 20];
+    const distances = Array.isArray(lodDistances) && lodDistances.length ? lodDistances : [0, 9, 20];
     templates.forEach((tpl, idx) => {
       const rig = wireVehicleRig(spec, tpl, { color, flakeNormalMap, lodIndex: idx, allowShadows });
-      lod.addLevel(rig.bodyPivot, distances[idx] ?? idx * 10);
+      lod.addLevel(rig.bodyPivot, distances[idx] ?? idx * 12);
       rigs.push(rig);
     });
     carRoot.add(lod);
