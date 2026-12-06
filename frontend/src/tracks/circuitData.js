@@ -248,11 +248,36 @@ function pointSegDistXZ(px, pz, ax, az, bx, bz) {
   return { distSq: dx * dx + dz * dz, t };
 }
 
-function buildTerrainGeometry(samples, pitSamples, preset) {
+function buildSegmentSpatialGrid(samples, cell = 24) {
+  const segMap = new Map();
+  const n = samples.length;
+  for (let k = 0; k < n; k += 1) {
+    const a = samples[k].point;
+    const b = samples[(k + 1) % n].point;
+    const minGX = Math.floor(Math.min(a.x, b.x) / cell) - 1;
+    const maxGX = Math.floor(Math.max(a.x, b.x) / cell) + 1;
+    const minGZ = Math.floor(Math.min(a.z, b.z) / cell) - 1;
+    const maxGZ = Math.floor(Math.max(a.z, b.z) / cell) + 1;
+    for (let gx = minGX; gx <= maxGX; gx += 1) {
+      for (let gz = minGZ; gz <= maxGZ; gz += 1) {
+        const key = `${gx},${gz}`;
+        let arr = segMap.get(key);
+        if (!arr) {
+          arr = [];
+          segMap.set(key, arr);
+        }
+        arr.push(k);
+      }
+    }
+  }
+  return { cell, segMap };
+}
+
+function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
   const sizeX = 2100;
   const sizeZ = 1660;
-  const segsX = 128;
-  const segsZ = 104;
+  const segsX = 180;
+  const segsZ = 144;
   const baseGeo = new THREE.PlaneGeometry(sizeX, sizeZ, segsX, segsZ);
   baseGeo.rotateX(-Math.PI / 2);
   baseGeo.translate(40, 0, -300);
@@ -271,26 +296,7 @@ function buildTerrainGeometry(samples, pitSamples, preset) {
   const grassDry = new THREE.Color(rockHex);
   const tmpColor = new THREE.Color();
 
-  // Fast spatial lookup over every spline segment so exact corridor clearance runs in ~4ms
-  const cell = 24;
-  const segMap = new Map();
-  for (let k = 0; k < samples.length; k += 1) {
-    const a = samples[k].point;
-    const b = samples[(k + 1) % samples.length].point;
-    const gx = Math.floor(((a.x + b.x) * 0.5) / cell);
-    const gz = Math.floor(((a.z + b.z) * 0.5) / cell);
-    for (let ox = -1; ox <= 1; ox += 1) {
-      for (let oz = -1; oz <= 1; oz += 1) {
-        const key = `${gx + ox},${gz + oz}`;
-        let arr = segMap.get(key);
-        if (!arr) {
-          arr = [];
-          segMap.set(key, arr);
-        }
-        arr.push(k);
-      }
-    }
-  }
+  const { cell, segMap } = segGrid;
 
   function measureCorridor(x, z) {
     const key = `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
@@ -310,20 +316,19 @@ function buildTerrainGeometry(samples, pitSamples, preset) {
           bestD2 = distSq;
           bestY = s0.point.y + (s1.point.y - s0.point.y) * t;
           bestMinNeighborY = Math.min(s0.point.y, s1.point.y);
-          bestBarrierHW = Math.max(s0.getBarrierHalfWidth(-1), s0.getBarrierHalfWidth(1));
+          bestBarrierHW = Math.max(s0.getBarrierHalfWidth(-1), s0.getBarrierHalfWidth(1), s1.getBarrierHalfWidth(-1), s1.getBarrierHalfWidth(1));
         }
       }
     }
     if (bestD2 === Infinity) {
-      for (let k = 0; k < samples.length; k += 4) {
+      for (let k = 0; k < samples.length; k += 2) {
         const s0 = samples[k];
-        const dx = x - s0.point.x;
-        const dz = z - s0.point.z;
-        const d2 = dx * dx + dz * dz;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          bestY = s0.point.y;
-          bestMinNeighborY = s0.point.y;
+        const s1 = samples[(k + 1) % samples.length];
+        const { distSq, t } = pointSegDistXZ(x, z, s0.point.x, s0.point.z, s1.point.x, s1.point.z);
+        if (distSq < bestD2) {
+          bestD2 = distSq;
+          bestY = s0.point.y + (s1.point.y - s0.point.y) * t;
+          bestMinNeighborY = Math.min(s0.point.y, s1.point.y);
           bestBarrierHW = Math.max(s0.getBarrierHalfWidth(-1), s0.getBarrierHalfWidth(1));
         }
       }
@@ -331,7 +336,7 @@ function buildTerrainGeometry(samples, pitSamples, preset) {
 
     let bestPitD2 = Infinity;
     let bestPitY = 0;
-    if (pitSamples && x > -140 && x < 155 && z > 86 && z < 142) {
+    if (pitSamples && x > -145 && x < 155 && z > 96 && z < 142) {
       for (let k = 0; k < pitSamples.length - 1; k += 1) {
         const p0 = pitSamples[k].point;
         const p1 = pitSamples[k + 1].point;
@@ -394,11 +399,25 @@ function buildTerrainGeometry(samples, pitSamples, preset) {
   }
 
   // Cut out terrain triangles that overlap or bridge across the racing asphalt & pit-lane corridors
-  const cutoutRoadHalfW = ROAD_HALF_WIDTH + 0.85;
-  const cutoutPitHalfW = 3.35;
+  const cutoutRoadHalfW = ROAD_HALF_WIDTH + 1.05;
+  const cutoutPitHalfW = 3.28;
   function pointInCutout(px, pz) {
     const m = measureCorridor(px, pz);
     return m.roadDist < cutoutRoadHalfW || m.pitDist < cutoutPitHalfW;
+  }
+
+  function triangleTouchesCutout(x0, z0, x1, z1, x2, z2) {
+    const cx = (x0 + x1 + x2) / 3;
+    const cz = (z0 + z1 + z2) / 3;
+    return (
+      pointInCutout(x0, z0) ||
+      pointInCutout(x1, z1) ||
+      pointInCutout(x2, z2) ||
+      pointInCutout(cx, cz) ||
+      pointInCutout((x0 + x1) * 0.5, (z0 + z1) * 0.5) ||
+      pointInCutout((x1 + x2) * 0.5, (z1 + z2) * 0.5) ||
+      pointInCutout((x2 + x0) * 0.5, (z2 + z0) * 0.5)
+    );
   }
 
   const keptIndices = [];
@@ -414,10 +433,10 @@ function buildTerrainGeometry(samples, pitSamples, preset) {
       vPitDist[i0] < cutoutPitHalfW && vPitDist[i1] < cutoutPitHalfW && vPitDist[i2] < cutoutPitHalfW;
     if (allInRoad || allInPit) continue;
 
-    // Exact multi-point corridor clip (centroid & edge midpoints) near road/pit envelope
+    // Exact multi-point corridor clip (centroid & edge midpoints) near road/pit/shoulder envelope
     const nearTrack =
-      Math.min(vRoadDist[i0], vRoadDist[i1], vRoadDist[i2]) < ROAD_HALF_WIDTH + 9.0 ||
-      Math.min(vPitDist[i0], vPitDist[i1], vPitDist[i2]) < 9.5;
+      Math.min(vRoadDist[i0], vRoadDist[i1], vRoadDist[i2]) < ROAD_HALF_WIDTH + 14.0 ||
+      Math.min(vPitDist[i0], vPitDist[i1], vPitDist[i2]) < 11.5;
     if (nearTrack) {
       const x0 = basePos.getX(i0);
       const z0 = basePos.getZ(i0);
@@ -425,17 +444,7 @@ function buildTerrainGeometry(samples, pitSamples, preset) {
       const z1 = basePos.getZ(i1);
       const x2 = basePos.getX(i2);
       const z2 = basePos.getZ(i2);
-      const cx = (x0 + x1 + x2) / 3;
-      const cz = (z0 + z1 + z2) / 3;
-      if (
-        pointInCutout(x0, z0) ||
-        pointInCutout(x1, z1) ||
-        pointInCutout(x2, z2) ||
-        pointInCutout(cx, cz) ||
-        pointInCutout((x0 + x1) * 0.5, (z0 + z1) * 0.5) ||
-        pointInCutout((x1 + x2) * 0.5, (z1 + z2) * 0.5) ||
-        pointInCutout((x2 + x0) * 0.5, (z2 + z0) * 0.5)
-      ) {
+      if (triangleTouchesCutout(x0, z0, x1, z1, x2, z2)) {
         continue;
       }
     }
@@ -443,14 +452,14 @@ function buildTerrainGeometry(samples, pitSamples, preset) {
     keptIndices.push(i0, i1, i2);
   }
 
-  // Append left & right outer perimeter terrain embankment skirts bridging cleanly beneath barrier shoulders outward into hillside terrain
+  // Append left & right outer perimeter terrain embankment skirts bridging cleanly outside barrier shoulders into hillside terrain
   const skirtPos = [];
   const skirtCol = [];
   const skirtUv = [];
   const skirtIdx = [];
   let skirtVertOffset = vCount;
 
-  const skirtOffsets = [-0.5, 5.5, 19.5];
+  const skirtOffsets = [0.22, 4.6, 16.5];
   for (const side of [-1, 1]) {
     const cols = skirtOffsets.length;
     const baseVert = skirtVertOffset;
@@ -461,17 +470,20 @@ function buildTerrainGeometry(samples, pitSamples, preset) {
         const lat = side * (hw + skirtOffsets[j]);
         const sx = s.point.x + s.bankedRight.x * lat;
         const sz = s.point.z + s.bankedRight.z * lat;
-        const edgeY = s.point.y + s.bankedRight.y * (side * hw) - 0.16;
+        const edgeY = s.point.y + s.bankedRight.y * (side * hw) - 0.04;
         const m = measureCorridor(sx, sz);
         const hillY = isFlatPitOrBowlZone(sx, sz, preset.hasStadiumBowl)
           ? (sz > 100 && sz < 166 ? -0.18 : Math.max(-0.18, m.roadY - 0.28))
           : sampleTerrainHillHeight(sx, sz, Math.max(0, m.roadDist - Math.max(0, m.barrierHW - BARRIER_HALF_WIDTH)), m.roadY, hillAmp, {
               hasStadiumBowl: preset.hasStadiumBowl,
             });
-        // Keep skirt tucked strictly beneath track level if bending near neighboring track loop
+        // Keep skirt tucked strictly beneath track/pit level if bending near neighboring track loop
         let sy = j === 0 ? edgeY : hillY;
-        if (m.roadDist < ROAD_HALF_WIDTH + 2.8) {
+        if (m.roadDist < ROAD_HALF_WIDTH + 3.2) {
           sy = Math.min(sy, m.minRoadY - 0.55);
+        }
+        if (m.pitDist < 5.0) {
+          sy = Math.min(sy, m.pitY - 0.45);
         }
         skirtPos.push(sx, sy, sz);
         skirtUv.push((sx - 40) / sizeX + 0.5, 0.5 - (sz + 300) / sizeZ);
@@ -485,18 +497,147 @@ function buildTerrainGeometry(samples, pitSamples, preset) {
         const b = a + 1;
         const c0 = a + cols;
         const d = c0 + 1;
-        // Skip skirt faces if adjacent spline curves tightly onto another road segment
-        const sxm = (skirtPos[(a - vCount) * 3] + skirtPos[(d - vCount) * 3]) * 0.5;
-        const szm = (skirtPos[(a - vCount) * 3 + 2] + skirtPos[(d - vCount) * 3 + 2]) * 0.5;
-        if (pointInCutout(sxm, szm)) continue;
+        const va = (a - vCount) * 3;
+        const vb = (b - vCount) * 3;
+        const vc = (c0 - vCount) * 3;
+        const vd = (d - vCount) * 3;
+        // Skip skirt quads whose vertices/edges encroach on adjacent track loops or pit corridor
+        if (
+          triangleTouchesCutout(
+            skirtPos[va],
+            skirtPos[va + 2],
+            skirtPos[vb],
+            skirtPos[vb + 2],
+            skirtPos[vc],
+            skirtPos[vc + 2]
+          ) ||
+          triangleTouchesCutout(
+            skirtPos[vb],
+            skirtPos[vb + 2],
+            skirtPos[vd],
+            skirtPos[vd + 2],
+            skirtPos[vc],
+            skirtPos[vc + 2]
+          )
+        ) {
+          continue;
+        }
+        const pushUpwardTri = (i0, i1, i2) => {
+          const p0 = (i0 - vCount) * 3;
+          const p1 = (i1 - vCount) * 3;
+          const p2 = (i2 - vCount) * 3;
+          const ny =
+            (skirtPos[p1 + 2] - skirtPos[p0 + 2]) * (skirtPos[p2] - skirtPos[p0]) -
+            (skirtPos[p1] - skirtPos[p0]) * (skirtPos[p2 + 2] - skirtPos[p0 + 2]);
+          if (ny > 1e-4) {
+            skirtIdx.push(i0, i1, i2);
+          }
+        };
         if (side > 0) {
-          skirtIdx.push(a, c0, b, b, c0, d);
+          pushUpwardTri(a, c0, b);
+          pushUpwardTri(b, c0, d);
         } else {
-          skirtIdx.push(a, b, c0, b, d, c0);
+          pushUpwardTri(a, b, c0);
+          pushUpwardTri(b, d, c0);
         }
       }
     }
     skirtVertOffset += (samples.length + 1) * cols;
+  }
+
+  // Append flat pit-lane grass collar skirt so coarse terrain grid cutouts never leave cracks beside pit lane
+  if (pitSamples && pitSamples.length > 1) {
+    const pitSkirtOffsets = [3.12, 6.8, 14.5];
+    const pitOuterCutR2 = 3.02 * 3.02;
+    const roadOuterCutR2 = (ROAD_HALF_WIDTH + 0.35) ** 2;
+    const isPitCollarTriInCutout = (x0, z0, x1, z1, x2, z2) => {
+      const pts = [
+        [x0, z0],
+        [x1, z1],
+        [x2, z2],
+        [(x0 + x1 + x2) / 3, (z0 + z1 + z2) / 3],
+        [(x0 + x1) * 0.5, (z0 + z1) * 0.5],
+        [(x1 + x2) * 0.5, (z1 + z2) * 0.5],
+        [(x2 + x0) * 0.5, (z2 + z0) * 0.5],
+      ];
+      for (let p = 0; p < pts.length; p += 1) {
+        const m = measureCorridor(pts[p][0], pts[p][1]);
+        if (m.roadDist * m.roadDist < roadOuterCutR2 || m.pitDist * m.pitDist < pitOuterCutR2) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    for (const side of [-1, 1]) {
+      const cols = pitSkirtOffsets.length;
+      const baseVert = skirtVertOffset;
+      for (let i = 0; i < pitSamples.length; i += 1) {
+        const ps = pitSamples[i];
+        for (let j = 0; j < cols; j += 1) {
+          const lat = side * pitSkirtOffsets[j];
+          const sx = ps.point.x + ps.right.x * lat;
+          const sz = ps.point.z + ps.right.z * lat;
+          const m = measureCorridor(sx, sz);
+          const flatY = isFlatPitOrBowlZone(sx, sz, preset.hasStadiumBowl)
+            ? (sz > 100 && sz < 166 ? -0.18 : Math.max(-0.18, m.roadY - 0.28))
+            : sampleTerrainHillHeight(
+                sx,
+                sz,
+                Math.max(0, m.roadDist - Math.max(0, m.barrierHW - BARRIER_HALF_WIDTH)),
+                m.roadY,
+                hillAmp,
+                { hasStadiumBowl: preset.hasStadiumBowl }
+              );
+          let sy = j === 0 ? ps.point.y - 0.025 : flatY;
+          if (m.roadDist < ROAD_HALF_WIDTH + 0.85) {
+            sy = Math.min(sy, m.minRoadY - 0.48);
+          }
+          skirtPos.push(sx, sy, sz);
+          skirtUv.push((sx - 40) / sizeX + 0.5, 0.5 - (sz + 300) / sizeZ);
+          const c = evalTerrainColor(sx, sz, sy, m.roadDist);
+          skirtCol.push(c.r, c.g, c.b);
+        }
+      }
+      for (let i = 0; i < pitSamples.length - 1; i += 1) {
+        for (let j = 0; j < cols - 1; j += 1) {
+          const a = baseVert + i * cols + j;
+          const b = a + 1;
+          const c0 = a + cols;
+          const d = c0 + 1;
+          const va = (a - vCount) * 3;
+          const vb = (b - vCount) * 3;
+          const vc = (c0 - vCount) * 3;
+          const vd = (d - vCount) * 3;
+          if (
+            isPitCollarTriInCutout(
+              skirtPos[va],
+              skirtPos[va + 2],
+              skirtPos[vb],
+              skirtPos[vb + 2],
+              skirtPos[vc],
+              skirtPos[vc + 2]
+            ) ||
+            isPitCollarTriInCutout(
+              skirtPos[vb],
+              skirtPos[vb + 2],
+              skirtPos[vd],
+              skirtPos[vd + 2],
+              skirtPos[vc],
+              skirtPos[vc + 2]
+            )
+          ) {
+            continue;
+          }
+          if (side > 0) {
+            skirtIdx.push(a, c0, b, b, c0, d);
+          } else {
+            skirtIdx.push(a, b, c0, b, d, c0);
+          }
+        }
+      }
+      skirtVertOffset += pitSamples.length * cols;
+    }
   }
 
   const totalVerts = vCount + skirtPos.length / 3;
@@ -585,21 +726,66 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     });
   }
 
-  // Second pass: smooth corner banking + variable barrier widths for corner gravel traps
+  // Second pass: smooth corner banking + per-side longitudinal-smoothed barrier flares for gravel traps
   const rawBank = temp.map((s) => {
     const onMainStraight = s.point.z > 98 && s.point.x > -115 && s.point.x < 115;
     if (onMainStraight || Math.abs(s.curvature) < 0.007) return 0;
     return Math.max(-0.075, Math.min(0.075, s.signedCurvature * 1.95));
   });
 
+  const rawFlarePos = temp.map((s) => {
+    const onPitStraight = s.point.z > 96 && s.point.x > -95 && s.point.x < 105;
+    if (onPitStraight || s.signedCurvature <= 0.015) return 0;
+    return Math.min(8.5, (s.signedCurvature - 0.015) * 310);
+  });
+  const rawFlareNeg = temp.map((s) => {
+    const onPitStraight = s.point.z > 96 && s.point.x > -95 && s.point.x < 105;
+    if (onPitStraight || s.signedCurvature >= -0.015) return 0;
+    return Math.min(8.5, (-s.signedCurvature - 0.015) * 310);
+  });
+
+  function smoothPerSideFlare(raw) {
+    const spread = new Float32Array(SAMPLES_COUNT);
+    const win = 5;
+    for (let i = 0; i < SAMPLES_COUNT; i += 1) {
+      let peak = 0;
+      for (let k = -win; k <= win; k += 1) {
+        const idx = (i + k + SAMPLES_COUNT) % SAMPLES_COUNT;
+        const w = 1 - Math.abs(k) / (win + 1.5);
+        const val = raw[idx] * w;
+        if (val > peak) peak = val;
+      }
+      spread[i] = peak;
+    }
+    // Average pass + slope clamp guarantees <= ~9 deg transition angle across every S-bend inflection
+    const smooth = new Float32Array(SAMPLES_COUNT);
+    for (let i = 0; i < SAMPLES_COUNT; i += 1) {
+      let sum = 0;
+      for (let k = -2; k <= 2; k += 1) {
+        sum += spread[(i + k + SAMPLES_COUNT) % SAMPLES_COUNT];
+      }
+      smooth[i] = sum / 5;
+    }
+    const maxStep = 0.72;
+    for (let pass = 0; pass < 3; pass += 1) {
+      for (let i = 0; i < SAMPLES_COUNT; i += 1) {
+        const prev = smooth[(i - 1 + SAMPLES_COUNT) % SAMPLES_COUNT];
+        const next = smooth[(i + 1) % SAMPLES_COUNT];
+        smooth[i] = Math.min(smooth[i], prev + maxStep, next + maxStep);
+      }
+    }
+    return smooth;
+  }
+
+  const flarePos = smoothPerSideFlare(rawFlarePos);
+  const flareNeg = smoothPerSideFlare(rawFlareNeg);
+
   const samples = temp.map((s, i) => {
     let bankSum = 0;
-    let maxWindowCurv = 0;
     const win = 5;
     for (let k = -win; k <= win; k += 1) {
       const idx = (i + k + SAMPLES_COUNT) % SAMPLES_COUNT;
       bankSum += rawBank[idx];
-      if (temp[idx].curvature > maxWindowCurv) maxWindowCurv = temp[idx].curvature;
     }
     const bankAngle = bankSum / (win * 2 + 1);
     const bankedRight = s.right
@@ -610,30 +796,26 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     const normal = new THREE.Vector3().crossVectors(s.tangent, bankedRight).normalize();
     if (normal.y < 0) normal.negate();
 
-    // Outside corners flare barriers outward cleanly for wide runoff + gravel traps
-    const onPitStraight = s.point.z > 96 && s.point.x > -95 && s.point.x < 105;
-    const flare = onPitStraight || maxWindowCurv < 0.015 ? 0 : Math.min(8.5, (maxWindowCurv - 0.015) * 310);
-    const outSide = s.signedCurvature > 0 ? 1 : -1;
-    const innerBarrierHW = BARRIER_HALF_WIDTH + (outSide === -1 ? flare : 0);
-    const outerBarrierHW = BARRIER_HALF_WIDTH + (outSide === 1 ? flare : 0);
+    const fP = flarePos[i];
+    const fN = flareNeg[i];
+    const flare = Math.max(fP, fN);
+    const innerBarrierHW = BARRIER_HALF_WIDTH + fN;
+    const outerBarrierHW = BARRIER_HALF_WIDTH + fP;
 
     return {
       ...s,
       bankAngle,
       bankedRight,
       normal,
-      leftBarrierHalfWidth: outerBarrierHW,   // sideSign = -1 is +X/right vector * -1
-      rightBarrierHalfWidth: innerBarrierHW,  // Wait: keep convention symmetric via getBarrierHalfWidth(sideSign)
-      gravelOuterSide: flare > 2.2 ? (s.signedCurvature > 0 ? 1 : -1) : 0,
+      leftBarrierHalfWidth: outerBarrierHW,
+      rightBarrierHalfWidth: innerBarrierHW,
+      gravelOuterSide: flare > 2.2 ? (fP >= fN ? 1 : -1) : 0,
       flareAmount: flare,
       getBarrierHalfWidth(sideSign) {
-        if (sideSign > 0) {
-          return BARRIER_HALF_WIDTH + (s.signedCurvature > 0 ? flare : 0);
-        }
-        return BARRIER_HALF_WIDTH + (s.signedCurvature < 0 ? flare : 0);
+        return sideSign > 0 ? outerBarrierHW : innerBarrierHW;
       },
       isGravelSide(sideSign) {
-        return flare > 2.4 && ((sideSign > 0 && s.signedCurvature > 0) || (sideSign < 0 && s.signedCurvature < 0));
+        return (sideSign > 0 ? fP : fN) > 2.4;
       },
     };
   });
@@ -704,25 +886,31 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
   const pitCurve = new THREE.CatmullRomCurve3(pitLanePoints, false, 'catmullrom', 0.45);
   const pitSamples = [];
   const pitSegs = 48;
+  const PIT_LANE_HALF_WIDTH = 3.2;
+  const pitYOffsetAt = (idx) => {
+    const edgeDist = Math.min(idx, pitSegs - idx);
+    const t = Math.min(1, edgeDist / 8);
+    const smooth = t * t * (3 - 2 * t);
+    return 0.036 + (0.022 - 0.036) * smooth;
+  };
   for (let i = 0; i <= pitSegs; i += 1) {
     const pt = pitCurve.getPointAt(i / pitSegs);
     const tang = pitCurve.getTangentAt(i / pitSegs).setY(0).normalize();
     const rVec = new THREE.Vector3().crossVectors(up, tang).normalize();
-    pitSamples.push({ point: pt, tangent: tang, right: rVec });
+    pitSamples.push({ point: pt, tangent: tang, right: rVec, yOffset: pitYOffsetAt(i) });
   }
   const pitLaneGeo = (() => {
     const pos = [];
     const uv = [];
     const idx = [];
-    const halfW = 3.2;
     pitSamples.forEach((ps, i) => {
       pos.push(
-        ps.point.x - ps.right.x * halfW,
-        ps.point.y + 0.011,
-        ps.point.z - ps.right.z * halfW,
-        ps.point.x + ps.right.x * halfW,
-        ps.point.y + 0.011,
-        ps.point.z + ps.right.z * halfW
+        ps.point.x - ps.right.x * PIT_LANE_HALF_WIDTH,
+        ps.point.y + ps.yOffset,
+        ps.point.z - ps.right.z * PIT_LANE_HALF_WIDTH,
+        ps.point.x + ps.right.x * PIT_LANE_HALF_WIDTH,
+        ps.point.y + ps.yOffset,
+        ps.point.z + ps.right.z * PIT_LANE_HALF_WIDTH
       );
       uv.push(0, (i / pitSegs) * 14, 1, (i / pitSegs) * 14);
     });
@@ -738,11 +926,13 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     return g;
   })();
 
+  const segGrid = buildSegmentSpatialGrid(samples, 24);
+
   // Third pass: clamp barrier half-widths strictly clear of adjacent road legs & pit apron,
-  // and flag tight hairpin inside tips where a median wall would bisect tarmac.
+  // and flag pit entry/exit openings so barriers open cleanly where pit tarmac splits/merges.
   const minRoadBarrierClear = ROAD_HALF_WIDTH + 0.85;
   const minRoadBarrierClearSq = minRoadBarrierClear * minRoadBarrierClear;
-  const minPitBarrierClearSq = 3.1 * 3.1;
+  const minPitBarrierClearSq = 3.55 * 3.55;
 
   function minClearanceFromCorridors(px, pz, selfIdx) {
     let bestRoadD2 = Infinity;
@@ -767,10 +957,12 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     return { bestRoadD2, bestPitD2 };
   }
 
+  const safeHWList = [];
   for (let i = 0; i < SAMPLES_COUNT; i += 1) {
     const s = samples[i];
     const safeHW = { '-1': s.getBarrierHalfWidth(-1), '1': s.getBarrierHalfWidth(1) };
     const suppressed = { '-1': false, '1': false };
+    const pitOpen = { '-1': false, '1': false };
 
     for (const side of [-1, 1]) {
       const targetHW = safeHW[String(side)];
@@ -778,7 +970,34 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
       const bzTarget = s.point.z + s.bankedRight.z * side * targetHW;
       const clr = minClearanceFromCorridors(bxTarget, bzTarget, i);
 
-      const inPitBlendZone = s.point.z > 94 && s.point.x > -125 && s.point.x < 148;
+      const inPitBlendZone = s.point.z > 94 && s.point.x > -128 && s.point.x < 148;
+      if (inPitBlendZone) {
+        // Detect if the pit lane tarmac crosses this sample's barrier line outside main road asphalt
+        let pitCrossesBarrier = false;
+        for (let probeLat = ROAD_HALF_WIDTH + 0.5; probeLat <= targetHW + 1.0; probeLat += 1.2) {
+          const px = s.point.x + s.right.x * side * probeLat;
+          const pz = s.point.z + s.right.z * side * probeLat;
+          for (let p = 0; p < pitSamples.length - 1; p += 1) {
+            const p0 = pitSamples[p].point;
+            const p1 = pitSamples[p + 1].point;
+            const { distSq, t } = pointSegDistXZ(px, pz, p0.x, p0.z, p1.x, p1.z);
+            if (distSq < (PIT_LANE_HALF_WIDTH + 0.35) ** 2) {
+              const pitX = p0.x + (p1.x - p0.x) * t;
+              const pitZ = p0.z + (p1.z - p0.z) * t;
+              const pitLatFromRoad = (pitX - s.point.x) * s.right.x * side + (pitZ - s.point.z) * s.right.z * side;
+              if (pitLatFromRoad > ROAD_HALF_WIDTH - 2.0 && pitLatFromRoad < targetHW + PIT_LANE_HALF_WIDTH + 0.5) {
+                pitCrossesBarrier = true;
+                break;
+              }
+            }
+          }
+          if (pitCrossesBarrier) break;
+        }
+        if (pitCrossesBarrier) {
+          pitOpen[String(side)] = true;
+        }
+      }
+
       const pitBlocked = !inPitBlendZone && clr.bestPitD2 < minPitBarrierClearSq;
       if (clr.bestRoadD2 < minRoadBarrierClearSq || pitBlocked) {
         let foundHW = null;
@@ -801,57 +1020,168 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
       }
     }
 
+    safeHWList.push(safeHW);
     s.getBarrierHalfWidth = (sideSign) => safeHW[sideSign > 0 ? '1' : '-1'];
     s.isBarrierSuppressed = (sideSign) => suppressed[sideSign > 0 ? '1' : '-1'];
+    s.isPitOpening = (sideSign) => pitOpen[sideSign > 0 ? '1' : '-1'];
   }
 
-  // Core unified drivable ribbons shared directly with Rapier PhysicsWorld:
-  // Terrain has explicit road+pit cutouts; left/right shoulders are strictly separated outside asphalt edges
-  const terrainGeo = buildTerrainGeometry(samples, pitSamples, preset);
-  const asphaltGeo = buildBankedRibbon(samples, () => [-ROAD_HALF_WIDTH, ROAD_HALF_WIDTH], 0.04, 4);
-  const shoulderLeftGeo = buildBankedRibbon(
-    samples,
-    (s) => [-s.getBarrierHalfWidth(-1) - 0.45, -(ROAD_HALF_WIDTH - 0.02)],
-    -0.004,
-    4,
-    { innerEdgeDrop: -0.028 }
-  );
-  const shoulderRightGeo = buildBankedRibbon(
-    samples,
-    (s) => [ROAD_HALF_WIDTH - 0.02, s.getBarrierHalfWidth(1) + 0.45],
-    -0.004,
-    4,
-    { innerEdgeDrop: -0.028 }
-  );
-
-  // Guard tight hairpins (e.g. gp-circuit Turn 10/11 inner edge): clamp or cull shoulder verts/tris
-  // that fold into an adjacent curve's asphalt or pit apron.
-  const segCellSize = 24;
-  const shoulderSegGrid = new Map();
-  for (let i = 0; i < SAMPLES_COUNT; i += 1) {
-    const a = samples[i].point;
-    const b = samples[(i + 1) % SAMPLES_COUNT].point;
-    const minGX = Math.floor(Math.min(a.x, b.x) / segCellSize) - 1;
-    const maxGX = Math.floor(Math.max(a.x, b.x) / segCellSize) + 1;
-    const minGZ = Math.floor(Math.min(a.z, b.z) / segCellSize) - 1;
-    const maxGZ = Math.floor(Math.max(a.z, b.z) / segCellSize) + 1;
-    for (let gx = minGX; gx <= maxGX; gx += 1) {
-      for (let gz = minGZ; gz <= maxGZ; gz += 1) {
-        const key = `${gx},${gz}`;
-        let list = shoulderSegGrid.get(key);
-        if (!list) {
-          list = [];
-          shoulderSegGrid.set(key, list);
-        }
-        list.push(i);
-      }
+  // Smooth pull-in only (Math.min) after Pass 3 so tight loop clamps never create sharp barrier spikes or inward kinks
+  for (let pass = 0; pass < 8; pass += 1) {
+    for (let i = 0; i < SAMPLES_COUNT; i += 1) {
+      const prevHW = safeHWList[(i - 1 + SAMPLES_COUNT) % SAMPLES_COUNT];
+      const nextHW = safeHWList[(i + 1) % SAMPLES_COUNT];
+      safeHWList[i]['-1'] = Math.min(safeHWList[i]['-1'], prevHW['-1'] + 0.85, nextHW['-1'] + 0.85);
+      safeHWList[i]['1'] = Math.min(safeHWList[i]['1'], prevHW['1'] + 0.85, nextHW['1'] + 0.85);
     }
   }
 
+  // Precompute unified corner surface zone bounds (kerb, green runoff, gravel trap) per sample & side
+  // so visuals, Rapier colliders, shoulders, and getSurfaceInfoAt share identical spatial boundaries.
+  const kerbRuns = [];
+  const greenRuns = [];
+  const gravelRuns = [];
+  const sideZones = Array.from({ length: SAMPLES_COUNT }, () => ({
+    '-1': { kerb: null, green: null, gravel: null, kerbCap: false, greenCap: false, gravelCap: false },
+    '1': { kerb: null, green: null, gravel: null, kerbCap: false, greenCap: false, gravelCap: false },
+  }));
+
+  for (let i = 0; i < SAMPLES_COUNT; i += 1) {
+    const s = samples[i];
+    const inCorner = s.curvature > 0.012;
+    const onPitStraight = s.point.z > 96 && s.point.x > -95 && s.point.x < 105;
+    if (onPitStraight) continue;
+
+    if (inCorner) {
+      let j = i;
+      while (j < SAMPLES_COUNT && samples[j].curvature > 0.011) j += 1;
+      if (j - i >= 4) {
+        const apexSign = samples[Math.floor((i + j) * 0.5)].signedCurvature > 0 ? -1 : 1;
+        const apexKey = apexSign > 0 ? '1' : '-1';
+        const outSign = -apexSign;
+        const outKey = outSign > 0 ? '1' : '-1';
+
+        const kInStart = i;
+        const kInEnd = Math.min(SAMPLES_COUNT - 1, j);
+        kerbRuns.push({ start: kInStart, end: kInEnd, sideSign: apexSign, innerYOff: 0.028, midPeakYOff: 0.068, outerYOff: 0.008, width: 1.32, vScale: Math.max(2, Math.round((kInEnd - kInStart) * 0.65)) });
+        for (let k = kInStart; k <= kInEnd; k += 1) {
+          const maxKerbOut = Math.max(ROAD_HALF_WIDTH + 0.35, samples[k].getBarrierHalfWidth(apexSign) - 0.25);
+          sideZones[k][apexKey].kerb = { in: ROAD_HALF_WIDTH - 0.18, out: Math.min(ROAD_HALF_WIDTH + 1.14, maxKerbOut) };
+          if (k === kInStart || k === kInEnd) sideZones[k][apexKey].kerbCap = true;
+        }
+
+        const kOutStart = Math.max(i, Math.floor(i + (j - i) * 0.25));
+        const kOutEnd = Math.min(SAMPLES_COUNT - 1, j + 4);
+        if (kOutEnd - kOutStart >= 2) {
+          kerbRuns.push({ start: kOutStart, end: kOutEnd, sideSign: outSign, innerYOff: 0.028, midPeakYOff: 0.066, outerYOff: 0.018, width: 1.28, vScale: Math.max(2, Math.round((kOutEnd - kOutStart) * 0.55)) });
+          for (let k = kOutStart; k <= kOutEnd; k += 1) {
+            const maxKerbOut = Math.max(ROAD_HALF_WIDTH + 0.35, samples[k].getBarrierHalfWidth(outSign) - 0.25);
+            sideZones[k][outKey].kerb = { in: ROAD_HALF_WIDTH - 0.18, out: Math.min(ROAD_HALF_WIDTH + 1.10, maxKerbOut) };
+            if (k === kOutStart || k === kOutEnd) sideZones[k][outKey].kerbCap = true;
+          }
+        }
+
+        // Green FIA painted runoff on outer corner where barrier clearance allows >= 2.2m beyond road edge
+        const gStart = i;
+        const gEnd = Math.min(SAMPLES_COUNT - 1, j);
+        let greenSubStart = null;
+        for (let k = gStart; k <= gEnd + 1; k += 1) {
+          const valid = k <= gEnd && samples[k].getBarrierHalfWidth(outSign) >= ROAD_HALF_WIDTH + 2.2;
+          if (valid && greenSubStart === null) greenSubStart = k;
+          if ((!valid || k > gEnd) && greenSubStart !== null) {
+            const subEnd = k - 1;
+            if (subEnd - greenSubStart >= 2) {
+              greenRuns.push({ start: greenSubStart, end: subEnd, sideSign: outSign });
+              for (let m = greenSubStart; m <= subEnd; m += 1) {
+                const kerbAtM = sideZones[m][outKey].kerb;
+                const gIn = kerbAtM ? Math.min(kerbAtM.out - 0.04, ROAD_HALF_WIDTH + 1.06) : ROAD_HALF_WIDTH - 0.04;
+                const gOut = Math.min(ROAD_HALF_WIDTH + 3.62, samples[m].getBarrierHalfWidth(outSign) + 0.04);
+                sideZones[m][outKey].green = { in: gIn, out: gOut };
+                if (m === greenSubStart || m === subEnd) sideZones[m][outKey].greenCap = true;
+              }
+            }
+            greenSubStart = null;
+          }
+        }
+
+        // Outer gravel trap strictly inside green runoff end and inside barrier line (never poking outside barrier!)
+        let gravSubStart = null;
+        for (let k = gStart; k <= gEnd + 1; k += 1) {
+          const zOut = k <= gEnd ? sideZones[k][outKey] : null;
+          const valid = k <= gEnd && zOut?.green && samples[k].getBarrierHalfWidth(outSign) >= ROAD_HALF_WIDTH + 5.2;
+          if (valid && gravSubStart === null) gravSubStart = k;
+          if ((!valid || k > gEnd) && gravSubStart !== null) {
+            const subEnd = k - 1;
+            if (subEnd - gravSubStart >= 2) {
+              gravelRuns.push({ start: gravSubStart, end: subEnd, sideSign: outSign });
+              for (let m = gravSubStart; m <= subEnd; m += 1) {
+                const grIn = sideZones[m][outKey].green.out - 0.04;
+                const grOut = samples[m].getBarrierHalfWidth(outSign) + 0.08;
+                sideZones[m][outKey].gravel = { in: grIn, out: grOut };
+                if (m === gravSubStart || m === subEnd) sideZones[m][outKey].gravelCap = true;
+              }
+            }
+            gravSubStart = null;
+          }
+        }
+      }
+      i = j;
+    }
+  }
+
+  for (let i = 0; i < SAMPLES_COUNT; i += 1) {
+    const zNeg = sideZones[i]['-1'];
+    const zPos = sideZones[i]['1'];
+    const zNegNext = sideZones[(i + 1) % SAMPLES_COUNT]['-1'];
+    const zPosNext = sideZones[(i + 1) % SAMPLES_COUNT]['1'];
+    const hasPosGravel = Boolean(zPos.gravel && zPosNext.gravel);
+    const hasNegGravel = Boolean(zNeg.gravel && zNegNext.gravel);
+    samples[i].gravelOuterSide = hasPosGravel ? 1 : hasNegGravel ? -1 : 0;
+    samples[i].isGravelSide = (sideSign) => Boolean(sideSign > 0 ? hasPosGravel : hasNegGravel);
+    samples[i].getSurfaceZones = (sideSign) => sideZones[i][sideSign > 0 ? '1' : '-1'];
+  }
+
+  // Core unified drivable ribbons shared directly with Rapier PhysicsWorld:
+  // Terrain has explicit road+pit cutouts; left/right shoulders partition seamlessly outside asphalt/kerb/green/gravel
+  const terrainGeo = buildTerrainGeometry(samples, pitSamples, preset, segGrid);
+  const asphaltGeo = buildBankedRibbon(samples, () => [-ROAD_HALF_WIDTH, ROAD_HALF_WIDTH], 0.04, 4);
+
+  function shoulderInnerLatFor(idx, sideSign) {
+    const key = sideSign > 0 ? '1' : '-1';
+    const z = sideZones[idx][key];
+    const hw = samples[idx].getBarrierHalfWidth(sideSign);
+    // Keep end-cap cross-sections anchored to inner road/kerb edge so transition quads stay watertight
+    if (z.gravel && !z.gravelCap) {
+      return Math.min(hw - 0.05, z.gravel.out - 0.12);
+    }
+    if (z.green && !z.greenCap) {
+      return Math.max(ROAD_HALF_WIDTH - 0.02, z.green.out - 0.06);
+    }
+    if (z.kerb && !z.kerbCap) {
+      return Math.max(ROAD_HALF_WIDTH - 0.02, z.kerb.out - 0.08);
+    }
+    return ROAD_HALF_WIDTH - 0.02;
+  }
+
+  const shoulderLeftGeo = buildBankedRibbon(
+    samples,
+    (s, idx) => [-s.getBarrierHalfWidth(-1) - 0.45, -shoulderInnerLatFor(idx, -1)],
+    0.008,
+    4,
+    { innerEdgeDrop: -0.022 }
+  );
+  const shoulderRightGeo = buildBankedRibbon(
+    samples,
+    (s, idx) => [shoulderInnerLatFor(idx, 1), s.getBarrierHalfWidth(1) + 0.45],
+    0.008,
+    4,
+    { innerEdgeDrop: -0.022 }
+  );
+
   function evalCorridorClearance(x, z) {
-    const gx = Math.floor(x / segCellSize);
-    const gz = Math.floor(z / segCellSize);
-    const cand = shoulderSegGrid.get(`${gx},${gz}`);
+    const gx = Math.floor(x / segGrid.cell);
+    const gz = Math.floor(z / segGrid.cell);
+    const cand = segGrid.segMap.get(`${gx},${gz}`);
     let bestRoadD2 = Infinity;
     let bestRoadY = 0;
     if (cand) {
@@ -882,7 +1212,8 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
       const { distSq, t } = pointSegDistXZ(x, z, p0.point.x, p0.point.z, p1.point.x, p1.point.z);
       if (distSq < bestPitD2) {
         bestPitD2 = distSq;
-        bestPitY = p0.point.y + (p1.point.y - p0.point.y) * t + 0.011;
+        const yOff = p0.yOffset + (p1.yOffset - p0.yOffset) * t;
+        bestPitY = p0.point.y + (p1.point.y - p0.point.y) * t + yOff;
       }
     }
     return { bestRoadD2, bestRoadY, bestPitD2, bestPitY };
@@ -891,7 +1222,7 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
   function clampShoulderOutsideCorridors(geo) {
     const posAttr = geo.attributes.position;
     const roadClampR2 = (ROAD_HALF_WIDTH + 0.25) ** 2;
-    const pitClampR2 = 3.2 ** 2;
+    const pitClampR2 = (PIT_LANE_HALF_WIDTH + 0.1) ** 2;
     for (let v = 0; v < posAttr.count; v += 1) {
       const vx = posAttr.getX(v);
       const vy = posAttr.getY(v);
@@ -899,10 +1230,10 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
       const { bestRoadD2, bestRoadY, bestPitD2, bestPitY } = evalCorridorClearance(vx, vz);
       let nextY = vy;
       if (bestRoadD2 < roadClampR2) {
-        nextY = Math.min(nextY, bestRoadY - 0.075);
+        nextY = Math.min(nextY, bestRoadY - 0.065);
       }
       if (bestPitD2 < pitClampR2) {
-        nextY = Math.min(nextY, bestPitY - 0.065);
+        nextY = Math.min(nextY, bestPitY - 0.055);
       }
       if (nextY !== vy) {
         posAttr.setY(v, nextY);
@@ -910,15 +1241,32 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     }
     const oldIdx = geo.index.array;
     const kept = [];
-    const innerCullR2 = (ROAD_HALF_WIDTH - 0.12) ** 2;
+    const innerRoadCullR2 = (ROAD_HALF_WIDTH - 0.12) ** 2;
+    const innerPitCullR2 = (PIT_LANE_HALF_WIDTH - 0.18) ** 2;
     for (let k = 0; k < oldIdx.length; k += 3) {
       const ia = oldIdx[k];
       const ib = oldIdx[k + 1];
       const ic = oldIdx[k + 2];
-      const cx = (posAttr.getX(ia) + posAttr.getX(ib) + posAttr.getX(ic)) / 3;
-      const cz = (posAttr.getZ(ia) + posAttr.getZ(ib) + posAttr.getZ(ic)) / 3;
-      const { bestRoadD2 } = evalCorridorClearance(cx, cz);
-      if (bestRoadD2 >= innerCullR2) {
+      const x0 = posAttr.getX(ia);
+      const z0 = posAttr.getZ(ia);
+      const x1 = posAttr.getX(ib);
+      const z1 = posAttr.getZ(ib);
+      const x2 = posAttr.getX(ic);
+      const z2 = posAttr.getZ(ic);
+      const cx = (x0 + x1 + x2) / 3;
+      const cz = (z0 + z1 + z2) / 3;
+      const cClr = evalCorridorClearance(cx, cz);
+      const m01 = evalCorridorClearance((x0 + x1) * 0.5, (z0 + z1) * 0.5);
+      const m12 = evalCorridorClearance((x1 + x2) * 0.5, (z1 + z2) * 0.5);
+      const m20 = evalCorridorClearance((x2 + x0) * 0.5, (z2 + z0) * 0.5);
+      if (
+        cClr.bestRoadD2 >= innerRoadCullR2 &&
+        m01.bestRoadD2 >= innerRoadCullR2 &&
+        m12.bestRoadD2 >= innerRoadCullR2 &&
+        m20.bestRoadD2 >= innerRoadCullR2 &&
+        cClr.bestPitD2 >= innerPitCullR2 &&
+        m01.bestPitD2 >= innerPitCullR2
+      ) {
         kept.push(ia, ib, ic);
       }
     }
@@ -929,74 +1277,109 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
   clampShoulderOutsideCorridors(shoulderLeftGeo);
   clampShoulderOutsideCorridors(shoulderRightGeo);
 
-  // Build beveled low-profile apex kerbs (smooth 3.4cm ramp) + green runoff + gravel traps strictly ordered in Y
+  // Build beveled low-profile apex kerbs + painted FIA green runoff + outer gravel traps from unified sideZones
   const kerbParts = [];
-  const gravelParts = [];
   const greenRunoffParts = [];
+  const gravelParts = [];
 
-  for (let i = 0; i < SAMPLES_COUNT; i += 1) {
-    const s = samples[i];
-    const inCorner = s.curvature > 0.012;
-    const onPitStraight = s.point.z > 96 && s.point.x > -95 && s.point.x < 105;
-    if (onPitStraight) continue;
+  for (const run of kerbRuns) {
+    const key = run.sideSign > 0 ? '1' : '-1';
+    const kGeo = buildRunoffSegmentRibbon(samples, run.start, run.end, run.sideSign, ROAD_HALF_WIDTH - 0.18, run.width, {
+      outerWidthFn: (samp, idx) => {
+        const kz = sideZones[idx % SAMPLES_COUNT][key].kerb;
+        return kz ? kz.out - kz.in : run.width;
+      },
+      innerYOff: run.innerYOff,
+      midPeakYOff: run.midPeakYOff,
+      outerYOff: run.outerYOff,
+      repeatVScale: run.vScale,
+    });
+    if (kGeo) kerbParts.push(kGeo);
+  }
 
-    if (inCorner) {
-      let j = i;
-      while (j < SAMPLES_COUNT && samples[j].curvature > 0.011) j += 1;
-      if (j - i >= 4) {
-        const apexSign = samples[Math.floor((i + j) * 0.5)].signedCurvature > 0 ? -1 : 1;
-        // Inner Apex Red/White Raised Beveled Kerb
-        const kIn = buildRunoffSegmentRibbon(samples, i, j, apexSign, ROAD_HALF_WIDTH - 0.18, 1.32, {
-          innerYOff: 0.036,
-          midPeakYOff: 0.072,
-          outerYOff: 0.014,
-          repeatVScale: Math.max(2, Math.round((j - i) * 0.65)),
-        });
-        if (kIn) kerbParts.push(kIn);
-
-        // Outer Exit Kerb + Painted Green FIA Runoff Apron + Outer Gravel Trap
-        const outSign = -apexSign;
-        const kOut = buildRunoffSegmentRibbon(
-          samples,
-          Math.max(i, Math.floor(i + (j - i) * 0.25)),
-          Math.min(SAMPLES_COUNT - 1, j + 4),
-          outSign,
-          ROAD_HALF_WIDTH - 0.18,
-          1.28,
-          {
-            innerYOff: 0.036,
-            midPeakYOff: 0.070,
-            outerYOff: 0.014,
-            repeatVScale: Math.max(2, Math.round((j - i) * 0.55)),
-          }
+  for (const run of greenRuns) {
+    const key = run.sideSign > 0 ? '1' : '-1';
+    const count = run.end - run.start;
+    if (count < 2) continue;
+    const cols = 2;
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+    const vScale = Math.max(2, Math.round(count * 0.4));
+    for (let k = 0; k <= count; k += 1) {
+      const idx = (run.start + k) % SAMPLES_COUNT;
+      const s = samples[idx];
+      const gz = sideZones[idx][key].green;
+      const gIn = gz ? gz.in : ROAD_HALF_WIDTH - 0.04;
+      const gOut = gz ? gz.out : ROAD_HALF_WIDTH + 3.6;
+      const vCoord = (k / count) * vScale;
+      const lats = [run.sideSign * gIn, run.sideSign * gOut];
+      const yOffs = [0.022, 0.020];
+      for (let j = 0; j < cols; j += 1) {
+        positions.push(
+          s.point.x + s.bankedRight.x * lats[j],
+          s.point.y + s.bankedRight.y * lats[j] + yOffs[j],
+          s.point.z + s.bankedRight.z * lats[j]
         );
-        if (kOut) kerbParts.push(kOut);
-
-        const greenRunoff = buildRunoffSegmentRibbon(samples, i, j, outSign, ROAD_HALF_WIDTH + 0.85, 2.85, {
-          innerYOff: 0.022,
-          outerYOff: 0.020,
-          repeatVScale: Math.max(2, Math.round((j - i) * 0.4)),
-        });
-        if (greenRunoff) greenRunoffParts.push(greenRunoff);
-
-        const gravelSeg = buildRunoffSegmentRibbon(
-          samples,
-          Math.max(0, i - 2),
-          Math.min(SAMPLES_COUNT - 1, j + 3),
-          outSign,
-          ROAD_HALF_WIDTH + 3.55,
-          4.2,
-          {
-            outerWidthFn: (samp) => Math.max(2.2, samp.getBarrierHalfWidth(outSign) - (ROAD_HALF_WIDTH + 3.7)),
-            innerYOff: 0.013,
-            outerYOff: 0.013,
-            repeatVScale: Math.max(3, Math.round((j - i) * 0.5)),
-          }
-        );
-        if (gravelSeg) gravelParts.push(gravelSeg);
+        uvs.push(j, vCoord);
       }
-      i = j;
     }
+    for (let k = 0; k < count; k += 1) {
+      const a = k * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = c + 1;
+      if (run.sideSign > 0) indices.push(a, c, b, b, c, d);
+      else indices.push(a, b, c, b, d, c);
+    }
+    const gGeo = new THREE.BufferGeometry();
+    gGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    gGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    gGeo.setIndex(indices);
+    gGeo.computeVertexNormals();
+    greenRunoffParts.push(gGeo);
+  }
+
+  for (const run of gravelRuns) {
+    const key = run.sideSign > 0 ? '1' : '-1';
+    const count = run.end - run.start;
+    if (count < 2) continue;
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+    const vScale = Math.max(3, Math.round(count * 0.5));
+    for (let k = 0; k <= count; k += 1) {
+      const idx = (run.start + k) % SAMPLES_COUNT;
+      const s = samples[idx];
+      const gr = sideZones[idx][key].gravel;
+      const grIn = gr ? gr.in : ROAD_HALF_WIDTH + 3.55;
+      const grOut = gr ? gr.out : s.getBarrierHalfWidth(run.sideSign) + 0.08;
+      const vCoord = (k / count) * vScale;
+      const lats = [run.sideSign * grIn, run.sideSign * grOut];
+      const yOffs = [0.015, 0.013];
+      for (let j = 0; j < 2; j += 1) {
+        positions.push(
+          s.point.x + s.bankedRight.x * lats[j],
+          s.point.y + s.bankedRight.y * lats[j] + yOffs[j],
+          s.point.z + s.bankedRight.z * lats[j]
+        );
+        uvs.push(j, vCoord);
+      }
+    }
+    for (let k = 0; k < count; k += 1) {
+      const a = k * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = c + 1;
+      if (run.sideSign > 0) indices.push(a, c, b, b, c, d);
+      else indices.push(a, b, c, b, d, c);
+    }
+    const gGeo = new THREE.BufferGeometry();
+    gGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    gGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    gGeo.setIndex(indices);
+    gGeo.computeVertexNormals();
+    gravelParts.push(gGeo);
   }
 
   function mergeGeos(list) {
@@ -1038,103 +1421,328 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
   const greenRunoffGeo = mergeGeos(greenRunoffParts);
   const gravelGeo = mergeGeos(gravelParts);
 
-  function getNearestSample(x, z, hintIndex = -1) {
-    let bestIdx = 0;
+  const seenSegStamp = new Int32Array(SAMPLES_COUNT);
+  let searchStamp = 0;
+
+  /**
+   * Projects world XZ coordinates continuously onto the nearest closed-loop track segment,
+   * using the local sample hint first and O(1) spatial hash lookup outside the hint window.
+   */
+  function projectOntoTrack(x, z, hintIndex = -1, out = null) {
+    let bestSegIdx = 0;
+    let bestT = 0;
     let bestD2 = Infinity;
-    if (hintIndex >= 0) {
-      for (let offset = -36; offset <= 36; offset += 1) {
-        const idx = (hintIndex + offset + samples.length) % samples.length;
-        const p = samples[idx].point;
-        const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          bestIdx = idx;
+
+    if (hintIndex >= 0 && hintIndex < SAMPLES_COUNT) {
+      const win = 28;
+      for (let offset = -win; offset <= win; offset += 1) {
+        const segIdx = (hintIndex + offset + SAMPLES_COUNT) % SAMPLES_COUNT;
+        const a = samples[segIdx].point;
+        const b = samples[(segIdx + 1) % SAMPLES_COUNT].point;
+        const { distSq, t } = pointSegDistXZ(x, z, a.x, a.z, b.x, b.z);
+        if (distSq < bestD2) {
+          bestD2 = distSq;
+          bestSegIdx = segIdx;
+          bestT = t;
         }
       }
-      if (bestD2 < 28 * 28) {
-        return { index: bestIdx, sample: samples[bestIdx], distSq: bestD2 };
+    }
+
+    if (bestD2 >= 26 * 26) {
+      searchStamp += 1;
+      if (searchStamp > 0x7ffffff0) {
+        seenSegStamp.fill(0);
+        searchStamp = 1;
+      }
+      const gxCenter = Math.floor(x / segGrid.cell);
+      const gzCenter = Math.floor(z / segGrid.cell);
+      for (let dx = -1; dx <= 1; dx += 1) {
+        for (let dz = -1; dz <= 1; dz += 1) {
+          const cand = segGrid.segMap.get(`${gxCenter + dx},${gzCenter + dz}`);
+          if (!cand) continue;
+          for (let k = 0; k < cand.length; k += 1) {
+            const segIdx = cand[k];
+            if (seenSegStamp[segIdx] === searchStamp) continue;
+            seenSegStamp[segIdx] = searchStamp;
+            const a = samples[segIdx].point;
+            const b = samples[(segIdx + 1) % SAMPLES_COUNT].point;
+            const { distSq, t } = pointSegDistXZ(x, z, a.x, a.z, b.x, b.z);
+            if (distSq < bestD2) {
+              bestD2 = distSq;
+              bestSegIdx = segIdx;
+              bestT = t;
+            }
+          }
+        }
+      }
+
+      if (bestD2 >= 46 * 46) {
+        for (let segIdx = 0; segIdx < SAMPLES_COUNT; segIdx += 1) {
+          const a = samples[segIdx].point;
+          const b = samples[(segIdx + 1) % SAMPLES_COUNT].point;
+          const { distSq, t } = pointSegDistXZ(x, z, a.x, a.z, b.x, b.z);
+          if (distSq < bestD2) {
+            bestD2 = distSq;
+            bestSegIdx = segIdx;
+            bestT = t;
+          }
+        }
       }
     }
-    for (let i = 0; i < samples.length; i += 1) {
-      const p = samples[i].point;
-      const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
-      if (d2 < bestD2) {
-        bestD2 = d2;
+
+    const nextIdx = (bestSegIdx + 1) % SAMPLES_COUNT;
+    const s0 = samples[bestSegIdx];
+    const s1 = samples[nextIdx];
+    const omt = 1 - bestT;
+
+    const px = s0.point.x * omt + s1.point.x * bestT;
+    const py = s0.point.y * omt + s1.point.y * bestT;
+    const pz = s0.point.z * omt + s1.point.z * bestT;
+
+    let tx = s0.tangent.x * omt + s1.tangent.x * bestT;
+    let ty = s0.tangent.y * omt + s1.tangent.y * bestT;
+    let tz = s0.tangent.z * omt + s1.tangent.z * bestT;
+    const tLen = Math.hypot(tx, ty, tz) || 1;
+    tx /= tLen;
+    ty /= tLen;
+    tz /= tLen;
+
+    let rx = s0.right.x * omt + s1.right.x * bestT;
+    let rz = s0.right.z * omt + s1.right.z * bestT;
+    const rLen = Math.hypot(rx, rz) || 1;
+    rx /= rLen;
+    rz /= rLen;
+
+    let brx = s0.bankedRight.x * omt + s1.bankedRight.x * bestT;
+    let bry = s0.bankedRight.y * omt + s1.bankedRight.y * bestT;
+    let brz = s0.bankedRight.z * omt + s1.bankedRight.z * bestT;
+    const brLen = Math.hypot(brx, bry, brz) || 1;
+    brx /= brLen;
+    bry /= brLen;
+    brz /= brLen;
+
+    const bankAngle = s0.bankAngle * omt + s1.bankAngle * bestT;
+    const curvature = s0.curvature * omt + s1.curvature * bestT;
+    const signedCurvature = s0.signedCurvature * omt + s1.signedCurvature * bestT;
+
+    const horizLat = (x - px) * rx + (z - pz) * rz;
+    const cosB = Math.max(0.5, Math.cos(bankAngle));
+    const signedLat = horizLat / cosB;
+    const absLat = Math.abs(signedLat);
+    const sideSign = signedLat >= 0 ? 1 : -1;
+
+    const hw0 = s0.getBarrierHalfWidth(sideSign);
+    const hw1 = s1.getBarrierHalfWidth(sideSign);
+    const barrierHW = hw0 * omt + hw1 * bestT;
+
+    const clampedLat = Math.max(-ROAD_HALF_WIDTH, Math.min(ROAD_HALF_WIDTH, signedLat));
+    const normLat = Math.abs(clampedLat) / ROAD_HALF_WIDTH;
+    const crownDrop = (1 - Math.min(1, Math.abs(bankAngle) / 0.04)) * -0.008 * normLat * normLat;
+    const roadY = py + bry * clampedLat + 0.04 + crownDrop;
+
+    const sampleIndex = bestT < 0.5 ? bestSegIdx : nextIdx;
+    const res = out || {};
+    res.segmentIndex = bestSegIdx;
+    res.nextIndex = nextIdx;
+    res.segmentT = bestT;
+    res.sampleIndex = sampleIndex;
+    res.sample = samples[sampleIndex];
+    res.distSq = bestD2;
+    res.pointX = px;
+    res.pointY = py;
+    res.pointZ = pz;
+    res.tangentX = tx;
+    res.tangentY = ty;
+    res.tangentZ = tz;
+    res.rightX = rx;
+    res.rightZ = rz;
+    res.bankedRightX = brx;
+    res.bankedRightY = bry;
+    res.bankedRightZ = brz;
+    res.bankAngle = bankAngle;
+    res.curvature = curvature;
+    res.signedCurvature = signedCurvature;
+    res.signedLat = signedLat;
+    res.absLat = absLat;
+    res.sideSign = sideSign;
+    res.barrierHW = barrierHW;
+    res.roadY = roadY;
+    return res;
+  }
+
+  /**
+   * Projects world XZ coordinates onto the pit-lane spline when within the pit apron bounding box.
+   */
+  function projectOntoPitLane(x, z, out = null) {
+    if (x < -142 || x > 152 || z < 98 || z > 142) return null;
+    let bestIdx = 0;
+    let bestT = 0;
+    let bestD2 = Infinity;
+    for (let i = 0; i < pitSamples.length - 1; i += 1) {
+      const a = pitSamples[i].point;
+      const b = pitSamples[i + 1].point;
+      const { distSq, t } = pointSegDistXZ(x, z, a.x, a.z, b.x, b.z);
+      if (distSq < bestD2) {
+        bestD2 = distSq;
         bestIdx = i;
+        bestT = t;
       }
     }
-    return { index: bestIdx, sample: samples[bestIdx], distSq: bestD2 };
+    const p0 = pitSamples[bestIdx];
+    const p1 = pitSamples[bestIdx + 1];
+    const omt = 1 - bestT;
+    const yOff = p0.yOffset * omt + p1.yOffset * bestT;
+    const pitY = p0.point.y * omt + p1.point.y * bestT + yOff;
+    const res = out || {};
+    res.segmentIndex = bestIdx;
+    res.segmentT = bestT;
+    res.distSq = bestD2;
+    res.dist = Math.sqrt(bestD2);
+    res.pitY = pitY;
+    return res;
+  }
+
+  function getNearestSample(x, z, hintIndex = -1, out = null) {
+    const proj = projectOntoTrack(x, z, hintIndex, out?.projection || null);
+    const res = out || {};
+    res.index = proj.sampleIndex;
+    res.sample = proj.sample;
+    res.distSq = proj.distSq;
+    res.projection = proj;
+    return res;
   }
 
   /**
    * Classifies surface type under any world position (asphalt, kerb, runoff_green,
-   * gravel, grass, pitlane) directly from spline offsets so tire physics match visuals.
+   * gravel, grass, pitlane) directly from continuous segment projection + unified zone bounds
+   * so tire physics, HUD/penalties, and Rapier colliders agree seamlessly.
    */
-  function getSurfaceInfoAt(x, z, hintIndex = -1) {
-    const nearest = getNearestSample(x, z, hintIndex);
-    const s = nearest.sample;
-    const dx = x - s.point.x;
-    const dz = z - s.point.z;
-    const signedLat = dx * s.right.x + dz * s.right.z;
-    const absLat = Math.abs(signedLat);
-    const sideSign = signedLat >= 0 ? 1 : -1;
-    const barrierHW = s.getBarrierHalfWidth(sideSign);
+  function getSurfaceInfoAt(x, z, hintIndex = -1, out = null) {
+    const res = out || {};
+    const proj = projectOntoTrack(x, z, hintIndex, res.projection || null);
+    const nearest = res.nearest || {};
+    nearest.index = proj.sampleIndex;
+    nearest.sample = proj.sample;
+    nearest.distSq = proj.distSq;
+    nearest.projection = proj;
 
-    const onPitLaneApron = x > -106 && x < 118 && z > 118.8 && z < 129.0;
-    if (onPitLaneApron) {
-      return { surface: 'pitlane', offTrack: false, nearest, signedLat, absLat, barrierHW };
+    const sideKey = proj.sideSign > 0 ? '1' : '-1';
+    const z0 = sideZones[proj.segmentIndex][sideKey];
+    const z1 = sideZones[proj.nextIndex][sideKey];
+    const t = proj.segmentT;
+    const omt = 1 - t;
+
+    let surface = 'grass';
+    let offTrack = true;
+    let surfaceY = proj.pointY + proj.bankedRightY * proj.signedLat - 0.004;
+
+    const resolveZoneAt = (zoneName) => {
+      const a = z0[zoneName];
+      const b = z1[zoneName];
+      if (a && b) {
+        return { in: a.in * omt + b.in * t, out: a.out * omt + b.out * t };
+      }
+      if (t >= 0.99 && b) {
+        const next2 = sideZones[(proj.nextIndex + 1) % SAMPLES_COUNT][sideKey][zoneName];
+        if (next2) return b;
+      }
+      if (t <= 0.01 && a) {
+        const prev0 = sideZones[(proj.segmentIndex - 1 + SAMPLES_COUNT) % SAMPLES_COUNT][sideKey][zoneName];
+        if (prev0) return a;
+      }
+      return null;
+    };
+
+    const pitProj = projectOntoPitLane(x, z, res._pitTmp || null);
+    if (pitProj && pitProj.dist <= PIT_LANE_HALF_WIDTH + 0.18 && proj.absLat > ROAD_HALF_WIDTH) {
+      surface = 'pitlane';
+      offTrack = false;
+      surfaceY = pitProj.pitY;
+    } else if (proj.absLat <= ROAD_HALF_WIDTH + 0.06) {
+      surface = 'asphalt';
+      offTrack = false;
+      surfaceY = proj.roadY;
+    } else {
+      const kZone = resolveZoneAt('kerb');
+      const hasKerb = kZone !== null && proj.absLat >= kZone.in - 0.04 && proj.absLat <= kZone.out + 0.04;
+
+      const gZone = resolveZoneAt('green');
+      const hasGreen = gZone !== null && proj.absLat >= gZone.in - 0.04 && proj.absLat <= gZone.out + 0.04;
+
+      const grZone = resolveZoneAt('gravel');
+      const hasGravel =
+        grZone !== null &&
+        proj.absLat >= grZone.in - 0.04 &&
+        proj.absLat <= Math.min(grZone.out + 0.15, proj.barrierHW + 0.2);
+
+      if (hasKerb) {
+        surface = 'kerb';
+        offTrack = false;
+        const frac = Math.max(0, Math.min(1, (proj.absLat - kZone.in) / Math.max(0.2, kZone.out - kZone.in)));
+        const kOff = frac < 0.25 ? 0.028 + (0.067 - 0.028) * (frac / 0.25) : 0.067 - 0.052 * ((frac - 0.25) / 0.75);
+        surfaceY = proj.pointY + proj.bankedRightY * proj.signedLat + kOff;
+      } else if (hasGreen) {
+        surface = 'runoff_green';
+        offTrack = true;
+        surfaceY = proj.pointY + proj.bankedRightY * proj.signedLat + 0.021;
+      } else if (hasGravel) {
+        surface = 'gravel';
+        offTrack = true;
+        surfaceY = proj.pointY + proj.bankedRightY * proj.signedLat + 0.014;
+      }
     }
-    if (absLat <= ROAD_HALF_WIDTH + 0.15) {
-      return { surface: 'asphalt', offTrack: false, nearest, signedLat, absLat, barrierHW };
-    }
-    if (absLat <= ROAD_HALF_WIDTH + 1.35 && s.curvature > 0.011) {
-      return { surface: 'kerb', offTrack: false, nearest, signedLat, absLat, barrierHW };
-    }
-    if (s.isGravelSide(sideSign) && absLat <= ROAD_HALF_WIDTH + 3.65) {
-      return { surface: 'runoff_green', offTrack: true, nearest, signedLat, absLat, barrierHW };
-    }
-    if (s.isGravelSide(sideSign) && absLat > ROAD_HALF_WIDTH + 3.65) {
-      return { surface: 'gravel', offTrack: true, nearest, signedLat, absLat, barrierHW };
-    }
-    return { surface: 'grass', offTrack: true, nearest, signedLat, absLat, barrierHW };
+
+    res.surface = surface;
+    res.offTrack = offTrack;
+    res.nearest = nearest;
+    res.projection = proj;
+    res.signedLat = proj.signedLat;
+    res.absLat = proj.absLat;
+    res.barrierHW = proj.barrierHW;
+    res.curvature = proj.curvature;
+    res.surfaceY = surfaceY;
+    res.trackY = proj.pointY;
+    return res;
   }
 
   function getRoadSurfaceHeightAt(x, z, hintIndex = -1) {
-    const nearest = getNearestSample(x, z, hintIndex);
-    const s = nearest.sample;
-    const dx = x - s.point.x;
-    const dz = z - s.point.z;
-    const signedLat = dx * s.right.x + dz * s.right.z;
-    const clampedLat = Math.max(-ROAD_HALF_WIDTH, Math.min(ROAD_HALF_WIDTH, signedLat));
-    return s.point.y + s.bankedRight.y * clampedLat + 0.04;
+    return projectOntoTrack(x, z, hintIndex).roadY;
   }
 
   function getTerrainOnlyHeightAt(x, z, hintIndex = -1) {
-    const nearest = getNearestSample(x, z, hintIndex);
-    const minDist = Math.sqrt(nearest.distSq);
+    const proj = projectOntoTrack(x, z, hintIndex);
+    const minDist = Math.sqrt(proj.distSq);
     if (isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl)) {
-      return z > 100 && z < 166 ? -0.18 : Math.max(-0.18, nearest.sample.point.y - 0.28);
+      return z > 100 && z < 166 ? -0.18 : Math.max(-0.18, proj.pointY - 0.28);
     }
-    const maxB = Math.max(nearest.sample.getBarrierHalfWidth(-1), nearest.sample.getBarrierHalfWidth(1));
-    let h = sampleTerrainHillHeight(x, z, Math.max(0, minDist - Math.max(0, maxB - BARRIER_HALF_WIDTH)), nearest.sample.point.y, preset.hillAmplitude, {
-      hasStadiumBowl: preset.hasStadiumBowl,
-    });
+    const maxB = Math.max(
+      proj.sample.getBarrierHalfWidth(-1),
+      proj.sample.getBarrierHalfWidth(1),
+      proj.barrierHW
+    );
+    let h = sampleTerrainHillHeight(
+      x,
+      z,
+      Math.max(0, minDist - Math.max(0, maxB - BARRIER_HALF_WIDTH)),
+      proj.pointY,
+      preset.hillAmplitude,
+      { hasStadiumBowl: preset.hasStadiumBowl }
+    );
     if (minDist <= maxB + 4.5) {
-      h = Math.min(h, nearest.sample.point.y - 0.55);
+      h = Math.min(h, proj.pointY - 0.55);
     }
     return h;
   }
 
   function getGroundHeightAt(x, z, hintIndex = -1) {
-    const nearest = getNearestSample(x, z, hintIndex);
-    const minDist = Math.sqrt(nearest.distSq);
-    if (minDist <= ROAD_HALF_WIDTH + 0.5) {
-      return getRoadSurfaceHeightAt(x, z, nearest.index);
+    const info = getSurfaceInfoAt(x, z, hintIndex);
+    if (info.surface !== 'grass' || info.absLat <= info.barrierHW) {
+      return info.surfaceY;
     }
     if (isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl)) {
-      return z > 100 && z < 166 ? -0.06 : Math.max(-0.06, nearest.sample.point.y - 0.08);
+      return z > 100 && z < 166 ? -0.06 : Math.max(-0.06, info.trackY - 0.08);
     }
-    return getTerrainOnlyHeightAt(x, z, nearest.index);
+    return getTerrainOnlyHeightAt(x, z, info.nearest.index);
   }
 
   return {
@@ -1143,6 +1751,7 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     curve,
     samples,
     pitSamples,
+    pitLaneHalfWidth: PIT_LANE_HALF_WIDTH,
     pitLaneGeo,
     totalLength,
     roadHalfWidth: ROAD_HALF_WIDTH,
@@ -1160,6 +1769,8 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     greenRunoffGeo,
     gravelGeo,
     setStartLights() {},
+    projectOntoTrack,
+    projectOntoPitLane,
     getNearestSample,
     getSurfaceInfoAt,
     getRoadSurfaceHeightAt,
@@ -1175,6 +1786,10 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
         vergeIdx: shoulderGeo.index.array,
         kerbPos: kerbGeo?.attributes.position.array || null,
         kerbIdx: kerbGeo?.index.array || null,
+        greenPos: greenRunoffGeo?.attributes.position.array || null,
+        greenIdx: greenRunoffGeo?.index.array || null,
+        gravelPos: gravelGeo?.attributes.position.array || null,
+        gravelIdx: gravelGeo?.index.array || null,
         terrainPos: terrainGeo.attributes.position.array,
         terrainIdx: terrainGeo.index.array,
       };

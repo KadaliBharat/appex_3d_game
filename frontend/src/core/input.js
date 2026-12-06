@@ -9,6 +9,10 @@ export class InputController {
     this.handlers = handlers;
 
     this._onKeyDown = (event) => {
+      const tag = event.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target?.isContentEditable) {
+        return;
+      }
       const code = event.code;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'F3', 'Tab'].includes(code)) {
         event.preventDefault();

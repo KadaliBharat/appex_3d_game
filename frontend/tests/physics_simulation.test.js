@@ -375,3 +375,181 @@ test('Controlled handbrake drift holds stable slip angle without spinning out an
     physics.destroy();
   }
 });
+
+test('Surface Classification & Boundary Transitions: continuous projection distinguishes all 6 surface types accurately', () => {
+  const circuit = buildCircuitCoreData('gp-circuit');
+  const samples = circuit.samples;
+
+  // Locate a corner with kerb + green runoff + outer gravel trap, plus straight without corner runoff
+  const cornerIdx = samples.findIndex((s, i) => {
+    const sNext = samples[(i + 1) % samples.length];
+    return (
+      (s.getSurfaceZones(1).gravel && sNext.getSurfaceZones(1).gravel && s.getSurfaceZones(1).kerb && sNext.getSurfaceZones(1).kerb) ||
+      (s.getSurfaceZones(-1).gravel && sNext.getSurfaceZones(-1).gravel && s.getSurfaceZones(-1).kerb && sNext.getSurfaceZones(-1).kerb)
+    );
+  });
+  assert.ok(cornerIdx >= 0, 'Must locate a corner with kerb, green runoff, and gravel trap');
+  const cs = samples[cornerIdx];
+  const csNext = samples[(cornerIdx + 1) % samples.length];
+  const outSide = cs.getSurfaceZones(1).gravel && csNext.getSurfaceZones(1).gravel ? 1 : -1;
+  const zones = cs.getSurfaceZones(outSide);
+
+  const probe = (sample, lat) => {
+    const px = sample.point.x + sample.bankedRight.x * lat;
+    const pz = sample.point.z + sample.bankedRight.z * lat;
+    return circuit.getSurfaceInfoAt(px, pz, sample.index);
+  };
+
+  // 1. Asphalt (center & inside road edge)
+  const sAsphalt = probe(cs, 0);
+  assert.equal(sAsphalt.surface, 'asphalt');
+  assert.equal(sAsphalt.offTrack, false);
+  const sAsphaltEdge = probe(cs, outSide * (circuit.roadHalfWidth - 0.3));
+  assert.equal(sAsphaltEdge.surface, 'asphalt');
+  assert.equal(sAsphaltEdge.offTrack, false);
+
+  // 2. Kerb & Asphalt-to-Kerb boundary
+  const sKerb = probe(cs, outSide * ((zones.kerb.in + zones.kerb.out) * 0.5 + 0.35));
+  assert.equal(sKerb.surface, 'kerb');
+  assert.equal(sKerb.offTrack, false);
+
+  // 3. Green FIA runoff & Kerb-to-Green boundary
+  const sGreen = probe(cs, outSide * ((zones.green.in + zones.green.out) * 0.5 + 0.25));
+  assert.equal(sGreen.surface, 'runoff_green');
+  assert.equal(sGreen.offTrack, true);
+
+  // 4. Gravel trap & Green-to-Gravel boundary
+  const sGravel = probe(cs, outSide * ((zones.gravel.in + zones.gravel.out) * 0.5));
+  assert.equal(sGravel.surface, 'gravel');
+  assert.equal(sGravel.offTrack, true);
+
+  // 5. Grass outside barrier & on straight shoulder outside road edge
+  const straightSample = samples.find((s) => s.curvature < 0.004 && Math.abs(s.point.z - 108) > 25);
+  assert.ok(straightSample, 'Must locate straight grass shoulder sample away from pit lane');
+  const sGrassShoulder = probe(straightSample, circuit.roadHalfWidth + 1.4);
+  assert.equal(sGrassShoulder.surface, 'grass');
+  assert.equal(sGrassShoulder.offTrack, true);
+
+  // 6. Pit lane along entry, mid stalls, and exit (all offTrack === false)
+  const pitMid = circuit.pitSamples[Math.floor(circuit.pitSamples.length * 0.5)];
+  const pitEntry = circuit.pitSamples[7];
+  const pitExit = circuit.pitSamples[circuit.pitSamples.length - 8];
+  for (const ps of [pitEntry, pitMid, pitExit]) {
+    const info = circuit.getSurfaceInfoAt(ps.point.x, ps.point.z);
+    assert.equal(info.surface, 'pitlane', `Expected pitlane at (${ps.point.x.toFixed(1)}, ${ps.point.z.toFixed(1)}), got ${info.surface}`);
+    assert.equal(info.offTrack, false);
+  }
+
+  // Continuous mid-segment interpolation accuracy check
+  const nextS = samples[(cornerIdx + 1) % samples.length];
+  const midX = (cs.point.x + nextS.point.x) * 0.5 + cs.bankedRight.x * 2.5;
+  const midZ = (cs.point.z + nextS.point.z) * 0.5 + cs.bankedRight.z * 2.5;
+  const midProj = circuit.projectOntoTrack(midX, midZ, cs.index);
+  assert.ok(midProj.segmentT > 0.25 && midProj.segmentT < 0.75, `Segment interpolation parameter should sit cleanly mid-segment (${midProj.segmentT})`);
+  assert.ok(Math.abs(midProj.signedLat - 2.5) < 0.35, `Signed lateral distance must match 2.5m (got ${midProj.signedLat.toFixed(2)})`);
+});
+
+test('Physics Surface Behavior, Pit Travel & High-Speed Barrier Containment: gravel drag, wheel contact, pit entry/exit, and wall CCD', async () => {
+  const circuit = buildCircuitCoreData('gp-circuit');
+  const pw = await createPhysicsWorld(circuit);
+
+  try {
+    const car = pw.addVehicle(SPORTS_CARS[0], { x: 0, y: 0, z: 108, yaw: Math.PI / 2 });
+
+    // 1. Enter pit entry at race approach speed (~72 km/h) and drive through Pit Entry -> Pit Stalls -> Pit Exit without obstruction or false reset
+    const pitEntrySample = circuit.pitSamples[3];
+    const pitEntryYaw = Math.atan2(pitEntrySample.tangent.x, pitEntrySample.tangent.z);
+    car.resetToPose({ x: pitEntrySample.point.x, y: pitEntrySample.point.y, z: pitEntrySample.point.z, yaw: pitEntryYaw });
+    for (let i = 0; i < 15; i += 1) pw.stepFixed(DT);
+    car.chassisBody.setLinvel({ x: pitEntrySample.tangent.x * 20, y: 0, z: pitEntrySample.tangent.z * 20 }, true);
+
+    let sawPitlane = false;
+    let wheelOffGroundCount = 0;
+    for (let step = 0; step < 520; step += 1) {
+      const pos = car.chassisBody.translation();
+      // Steer gently along pitSamples centerline
+      let bestP = 0;
+      let bestD2 = Infinity;
+      for (let p = 0; p < circuit.pitSamples.length; p += 1) {
+        const d2 = (pos.x - circuit.pitSamples[p].point.x) ** 2 + (pos.z - circuit.pitSamples[p].point.z) ** 2;
+        if (d2 < bestD2) { bestD2 = d2; bestP = p; }
+      }
+      const target = circuit.pitSamples[Math.min(circuit.pitSamples.length - 1, bestP + 3)];
+      const q = car.chassisBody.rotation();
+      const fwdX = 2 * (q.x * q.z + q.w * q.y);
+      const fwdZ = 1 - 2 * (q.x * q.x + q.y * q.y);
+      const dx = target.point.x - pos.x;
+      const dz = target.point.z - pos.z;
+      const cross = fwdX * dz - fwdZ * dx;
+      const steerCmd = Math.max(-0.8, Math.min(0.8, -cross * 0.08));
+      car.setControls({ throttle: 0.65, steer: steerCmd, handbrake: false, nitro: false });
+      pw.stepFixed(DT);
+      if (car.surfaceType === 'pitlane') sawPitlane = true;
+      if (!car.vc.wheelIsInContact(0) || !car.vc.wheelIsInContact(2)) wheelOffGroundCount += 1;
+      if (pos.x > 130) break;
+    }
+    const afterPitPos = car.chassisBody.translation();
+    assert.ok(sawPitlane, 'Car driving pit spline must register pitlane surface');
+    assert.ok(afterPitPos.x > 120, `Pit entry and exit must stay completely open to exit back onto track (x=${afterPitPos.x.toFixed(1)})`);
+    assert.equal(wheelOffGroundCount, 0, 'Wheels must stay grounded throughout pit lane');
+
+    // 2. Gravel deceleration test: spawn on outer corner gravel trap at 45 m/s and confirm strong slowdown & valid wheel ground contact
+    const gravelIdx = circuit.samples.findIndex((s, i) => {
+      const sNext = circuit.samples[(i + 1) % circuit.samples.length];
+      return s.gravelOuterSide !== 0 && sNext.gravelOuterSide === s.gravelOuterSide;
+    });
+    assert.ok(gravelIdx >= 0);
+    const gs = circuit.samples[gravelIdx];
+    const gSide = gs.gravelOuterSide;
+    const gZone = gs.getSurfaceZones(gSide).gravel;
+    const midGravelLat = gSide * ((gZone.in + gZone.out) * 0.5);
+    const gx = gs.point.x + gs.bankedRight.x * midGravelLat;
+    const gz = gs.point.z + gs.bankedRight.z * midGravelLat;
+    const gy = gs.point.y + gs.bankedRight.y * midGravelLat + 0.02;
+    const gYaw = Math.atan2(gs.flatTangent.x, gs.flatTangent.z);
+    car.resetToPose({ x: gx, y: gy, z: gz, yaw: gYaw });
+    car.chassisBody.setLinvel({ x: gs.flatTangent.x * 45, y: 0, z: gs.flatTangent.z * 45 }, true);
+    for (let i = 0; i < 90; i += 1) {
+      car.setControls({ throttle: 1, steer: 0, handbrake: false, nitro: false });
+      pw.stepFixed(DT);
+    }
+    const gravelEndSpeed = car.actualSpeedMs;
+    const gravelPostPos = car.chassisBody.translation();
+    const gravelPostSurf = circuit.getSurfaceInfoAt(gravelPostPos.x, gravelPostPos.z, gravelIdx);
+    assert.ok(gravelEndSpeed < 34, `Gravel resistance and lower speed cap must slow car from 45 m/s, got ${gravelEndSpeed.toFixed(1)} m/s`);
+    assert.ok(car.vc.wheelIsInContact(0) && car.vc.wheelIsInContact(2), 'All axles must stay in contact with gravel collider');
+    assert.ok(
+      Math.abs(gravelPostPos.y - gravelPostSurf.surfaceY) < 0.35,
+      `Car must rest smoothly on gravel collider (y=${gravelPostPos.y.toFixed(2)}, expected=${gravelPostSurf.surfaceY.toFixed(2)})`
+    );
+
+    // 3. High-speed (>180 km/h) angled barrier collision containment test (no tunneling, no sky launch, no barrel roll)
+    const straightIdx = circuit.samples.findIndex((s) => s.point.z < -200 && s.curvature < 0.004);
+    assert.ok(straightIdx >= 0);
+    const ws = circuit.samples[straightIdx];
+    const angledYaw = Math.atan2(ws.flatTangent.x + ws.right.x * 0.42, ws.flatTangent.z + ws.right.z * 0.42);
+    car.resetToPose({ x: ws.point.x, y: ws.point.y + 0.05, z: ws.point.z, yaw: angledYaw });
+    const dirX = Math.sin(angledYaw);
+    const dirZ = Math.cos(angledYaw);
+    car.chassisBody.setLinvel({ x: dirX * 56, y: 0, z: dirZ * 56 }, true); // 201 km/h!
+
+    let maxHeightAboveTrack = -Infinity;
+    for (let i = 0; i < 90; i += 1) {
+      car.setControls({ throttle: 1, steer: 0, handbrake: false, nitro: false });
+      pw.stepFixed(DT);
+      const cp = car.chassisBody.translation();
+      const stepInfo = circuit.getSurfaceInfoAt(cp.x, cp.z, car.lastSampleIdx);
+      assert.ok(
+        stepInfo.absLat <= stepInfo.barrierHW + 0.3,
+        `High-speed car must stay contained inside local barrier at step ${i} (${stepInfo.absLat.toFixed(2)} <= ${stepInfo.barrierHW.toFixed(2)})`
+      );
+      const heightAboveTrack = cp.y - stepInfo.trackY;
+      if (heightAboveTrack > maxHeightAboveTrack) maxHeightAboveTrack = heightAboveTrack;
+    }
+    const hitTilt = car.chassisBody.rotation();
+    assert.ok(maxHeightAboveTrack < 2.0, `Barrier impact must not launch car into the air (maxDeltaY=${maxHeightAboveTrack.toFixed(2)})`);
+    assert.ok(hitTilt.x * hitTilt.x + hitTilt.z * hitTilt.z < 0.12, 'Barrier impact must not flip car upside down');
+  } finally {
+    pw.destroy();
+  }
+});

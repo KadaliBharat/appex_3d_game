@@ -625,9 +625,9 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
     envMapIntensity: 1.6,
   });
 
-  // Main Pit Concrete Dividing Wall along Z = 119.2 (separating Pit Straight & Pit Lane)
-  const pitWall = new THREE.Mesh(new THREE.BoxGeometry(162, 1.18, 0.82), concreteMat);
-  pitWall.position.set(4, 0.59, 119.2);
+  // Main Pit Concrete Dividing Wall along Z = 119.2 (X = -66..+76, leaving curved Pit Entry & Pit Exit open)
+  const pitWall = new THREE.Mesh(new THREE.BoxGeometry(142, 1.18, 0.82), concreteMat);
+  pitWall.position.set(5, 0.59, 119.2);
   pitWall.castShadow = false;
   pitWall.receiveShadow = true;
   group.add(pitWall);
@@ -902,7 +902,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   // -------------------------------------------------------------------------
   // 3. Sponsor Boards cleanly outside perimeter barrier alignment (never straddling tight S-bend peninsulas)
   // -------------------------------------------------------------------------
-  const boardGeo = new THREE.BoxGeometry(14, 2.8, 0.4);
+  const boardGeo = new THREE.BoxGeometry(0.4, 2.8, 14);
   const boardSampleFracs = [0.02, 0.14, 0.34, 0.46, 0.62];
   boardSampleFracs.forEach((frac, idx) => {
     const sIdx = Math.floor(frac * samples.length) % samples.length;

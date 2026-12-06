@@ -1,0 +1,154 @@
+import { ALLOWED_CAR_IDS } from './config.js';
+
+export const ROOM_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ROOM_ID_REGEX = /^[A-Z0-9]{6}$/;
+
+export function normalizeRoomId(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().toUpperCase();
+}
+
+export function isValidRoomId(roomId) {
+  return ROOM_ID_REGEX.test(roomId);
+}
+
+export function sanitizeNickname(raw, fallback = '') {
+  if (typeof raw !== 'string') return fallback;
+  // Strip control characters and angle brackets, collapse whitespace
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return fallback;
+  return cleaned.slice(0, 18);
+}
+
+export function isValidCarId(carId) {
+  return typeof carId === 'string' && ALLOWED_CAR_IDS.includes(carId);
+}
+
+export function sanitizeCarId(carId, fallback = ALLOWED_CAR_IDS[0]) {
+  return isValidCarId(carId) ? carId : fallback;
+}
+
+export function sanitizePaintHex(raw, fallback = 0xf1f5f9) {
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 0 || num > 0xffffff) return fallback;
+  return num;
+}
+
+export function sanitizeTotalLaps(raw, fallback = 3) {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  const rounded = Math.round(num);
+  return rounded === 3 || rounded === 5 || (rounded >= 1 && rounded <= 10) ? rounded : fallback;
+}
+
+function finiteOr(val, def) {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : def;
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+export function sanitizeTelemetry(raw, prevPlayer) {
+  if (!raw || typeof raw !== 'object') return null;
+
+  const px = clamp(finiteOr(raw.x, prevPlayer.pos.x), -2500, 2500);
+  const py = clamp(finiteOr(raw.y, prevPlayer.pos.y), -50, 250);
+  const pz = clamp(finiteOr(raw.z, prevPlayer.pos.z), -2500, 2500);
+
+  let qx = finiteOr(raw.qx, prevPlayer.rot.x);
+  let qy = finiteOr(raw.qy, prevPlayer.rot.y);
+  let qz = finiteOr(raw.qz, prevPlayer.rot.z);
+  let qw = finiteOr(raw.qw, prevPlayer.rot.w);
+  const qLen = Math.hypot(qx, qy, qz, qw);
+  if (qLen > 1e-5) {
+    qx /= qLen;
+    qy /= qLen;
+    qz /= qLen;
+    qw /= qLen;
+  } else {
+    qx = 0;
+    qy = 0;
+    qz = 0;
+    qw = 1;
+  }
+
+  const vx = clamp(finiteOr(raw.vx, 0), -140, 140);
+  const vy = clamp(finiteOr(raw.vy, 0), -80, 80);
+  const vz = clamp(finiteOr(raw.vz, 0), -140, 140);
+
+  const lap = Math.max(1, Math.min(20, Math.floor(finiteOr(raw.lap, prevPlayer.lap))));
+  const checkpoint = Math.max(0, Math.min(12, Math.floor(finiteOr(raw.checkpoint, prevPlayer.checkpoint))));
+  const trackProgress = clamp(finiteOr(raw.trackProgress, prevPlayer.trackProgress), 0, 1.01);
+  const totalProgress = clamp(finiteOr(raw.totalProgress, prevPlayer.totalProgress), -1, 25);
+
+  const lastLapMs =
+    raw.lastLapMs !== null && raw.lastLapMs !== undefined && Number.isFinite(Number(raw.lastLapMs)) && Number(raw.lastLapMs) > 500
+      ? Math.round(Number(raw.lastLapMs))
+      : prevPlayer.lastLapMs;
+  const bestLapMs =
+    raw.bestLapMs !== null && raw.bestLapMs !== undefined && Number.isFinite(Number(raw.bestLapMs)) && Number(raw.bestLapMs) > 500
+      ? prevPlayer.bestLapMs === null
+        ? Math.round(Number(raw.bestLapMs))
+        : Math.min(prevPlayer.bestLapMs, Math.round(Number(raw.bestLapMs)))
+      : prevPlayer.bestLapMs;
+
+  return {
+    pos: { x: px, y: py, z: pz },
+    rot: { x: qx, y: qy, z: qz, w: qw },
+    vel: { x: vx, y: vy, z: vz },
+    speedMs: clamp(finiteOr(raw.speedMs, 0), -50, 140),
+    forwardSpeed: clamp(finiteOr(raw.forwardSpeed, 0), -50, 140),
+    rpm: clamp(finiteOr(raw.rpm, 950), 500, 12000),
+    gear: typeof raw.gear === 'string' ? raw.gear.slice(0, 2) : clamp(Math.round(finiteOr(raw.gear, 1)), 1, 8),
+    steerAngle: clamp(finiteOr(raw.steerAngle, 0), -0.9, 0.9),
+    braking: Boolean(raw.braking),
+    drifting: Boolean(raw.drifting),
+    offTrack: Boolean(raw.offTrack),
+    boosting: Boolean(raw.boosting),
+    wrongWay: Boolean(raw.wrongWay),
+    lap,
+    checkpoint,
+    trackProgress,
+    totalProgress,
+    lastLapMs,
+    bestLapMs,
+  };
+}
+
+/**
+ * Sliding-window per-client rate limiter for room creation and join attempts.
+ */
+export class RateLimiter {
+  constructor({ maxAttempts = 12, windowMs = 15000 } = {}) {
+    this.maxAttempts = maxAttempts;
+    this.windowMs = windowMs;
+    this.buckets = new Map();
+  }
+
+  allow(key, now = Date.now()) {
+    const id = String(key || 'unknown');
+    let list = this.buckets.get(id);
+    if (!list) {
+      list = [];
+      this.buckets.set(id, list);
+    }
+    const cutoff = now - this.windowMs;
+    while (list.length && list[0] < cutoff) {
+      list.shift();
+    }
+    if (list.length >= this.maxAttempts) {
+      return false;
+    }
+    list.push(now);
+    return true;
+  }
+
+  clearKey(key) {
+    this.buckets.delete(String(key || 'unknown'));
+  }
+}

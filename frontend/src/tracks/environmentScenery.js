@@ -40,8 +40,8 @@ function isBarrierSpanClear(p0x, p0z, midX, midZ, p1x, p1z, sampleIdx, samples, 
  * Checks whether a point lies inside flat stadium/pit footprintpads so trees/boulders stay outside buildings.
  */
 function isExcludedFacilityFootprint(x, z, hasStadiumBowl) {
-  // Main pit + garages + grandstand pad around Z = 65..172
-  if (x > -115 && x < 120 && z > 66 && z < 174) return true;
+  // Main pit + garages + grandstand pad around Z = 52..178
+  if (x > -122 && x < 124 && z > 52 && z < 178) return true;
   // Twin Stadium Bowl footprint
   if (hasStadiumBowl && x > -255 && x < -84 && z > -24 && z < 98) return true;
   // Turn 1/2 Crest, Turn 5 Hairpin & Turn 8 Alpine stands (4.0 km GP Circuit)
@@ -113,7 +113,14 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     }
 
     for (const side of [-1, 1]) {
-      if (s.isBarrierSuppressed?.(side) || sNext.isBarrierSuppressed?.(side)) continue;
+      if (
+        s.isBarrierSuppressed?.(side) ||
+        sNext.isBarrierSuppressed?.(side) ||
+        s.isPitOpening?.(side) ||
+        sNext.isPitOpening?.(side)
+      ) {
+        continue;
+      }
 
       const hw0 = s.getBarrierHalfWidth(side);
       const hw1 = sNext.getBarrierHalfWidth(side);
@@ -131,9 +138,9 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       const midZ = (p0z + p1z) * 0.5;
       if (!isBarrierSpanClear(p0x, p0z, midX, midZ, p1x, p1z, i, samples, 8.4)) continue;
 
-      const onPitMerge = s.point.z > 94 && s.point.x > -120 && s.point.x < 130;
-      if (!onPitMerge && pitSamples.length > 1) {
+      if (pitSamples.length > 1) {
         let onPit = false;
+        const pitClrSq = 3.35 * 3.35;
         for (let p = 0; p < pitSamples.length - 1; p += 1) {
           const a = pitSamples[p].point;
           const b = pitSamples[p + 1].point;
@@ -141,7 +148,7 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
           const dz = b.z - a.z;
           const lenSq = dx * dx + dz * dz;
           const t = lenSq > 1e-8 ? Math.max(0, Math.min(1, ((midX - a.x) * dx + (midZ - a.z) * dz) / lenSq)) : 0;
-          if ((midX - (a.x + dx * t)) ** 2 + (midZ - (a.z + dz * t)) ** 2 < 3.1 * 3.1) {
+          if ((midX - (a.x + dx * t)) ** 2 + (midZ - (a.z + dz * t)) ** 2 < pitClrSq) {
             onPit = true;
             break;
           }
@@ -155,12 +162,18 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       const yaw = Math.atan2(segDx, segDz);
       const segLen = Math.hypot(segDx, segDy, segDz) + 0.16;
 
+      // Concrete dividing pit wall along X=-68..+78 is built seamlessly by stadiumCrowd without tall catch fencing
+      if (side === -1 && s.point.z > 96 && s.point.x >= -68 && s.point.x <= 78) {
+        continue;
+      }
+
       // Pit straight & open Stadium outer perimeter get concrete FIA walls; keep tight inner chicane islands fence-free
       const onMainStraight = s.point.z > 96 && s.point.x > -104 && s.point.x < 108;
       const wideOuterStadiumWall =
         preset.hasStadiumBowl &&
+        side === -1 &&
         s.point.x < -140 &&
-        s.point.z > -4 &&
+        s.point.z > -32 &&
         s.point.z < 90 &&
         isPointClearOfOtherSegments(midX, midZ, i, samples, 24, 6);
       const nearConcreteZone = onMainStraight || wideOuterStadiumWall;
@@ -240,6 +253,46 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
           side,
         });
       }
+    }
+  }
+
+  // Outer south perimeter concrete wall along Pit Lane (connects cleanly into main straight outer barrier)
+  if (pitSamples.length > 1) {
+    const pitWallClearSq = 10.5 * 10.5;
+    for (let p = 0; p < pitSamples.length - 1; p += 1) {
+      const a = pitSamples[p];
+      const b = pitSamples[p + 1];
+      const p0x = a.point.x - a.right.x * 3.85;
+      const p0z = a.point.z - a.right.z * 3.85;
+      const p1x = b.point.x - b.right.x * 3.85;
+      const p1z = b.point.z - b.right.z * 3.85;
+      const midX = (p0x + p1x) * 0.5;
+      const midZ = (p0z + p1z) * 0.5;
+      let clearOfMain = true;
+      for (let k = 0; k < n; k += 1) {
+        const s0 = samples[k].point;
+        if ((midX - s0.x) ** 2 + (midZ - s0.z) ** 2 > 900) continue;
+        const s1 = samples[(k + 1) % n].point;
+        const dx = s1.x - s0.x;
+        const dz = s1.z - s0.z;
+        const lenSq = dx * dx + dz * dz;
+        const t = lenSq > 1e-8 ? Math.max(0, Math.min(1, ((midX - s0.x) * dx + (midZ - s0.z) * dz) / lenSq)) : 0;
+        const dSq = (midX - (s0.x + dx * t)) ** 2 + (midZ - (s0.z + dz * t)) ** 2;
+        if (dSq < pitWallClearSq) {
+          clearOfMain = false;
+          break;
+        }
+      }
+      if (!clearOfMain) continue;
+      const segDx = p1x - p0x;
+      const segDz = p1z - p0z;
+      const yaw = Math.atan2(segDx, segDz);
+      const segLen = Math.hypot(segDx, segDz) + 0.16;
+      dummy.position.set(midX, (a.point.y + b.point.y) * 0.5 + 0.54, midZ);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(0.46, 1.12, segLen);
+      dummy.updateMatrix();
+      wallTransforms.push(dummy.matrix.clone());
     }
   }
 

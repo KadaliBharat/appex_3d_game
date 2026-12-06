@@ -393,3 +393,143 @@ test('Track Cutouts & Colliders: zero terrain or shoulder overlap over asphalt a
     gpPhysics.destroy();
   }
 });
+
+test('Geometry Quality & Visual-Collider Parity: valid finite coordinates, non-degenerate triangles, watertight seams, and Rapier height parity across all surfaces', async () => {
+  const circuit = buildCircuitCoreData('gp-circuit');
+  const meshes = [
+    ['asphalt', circuit.asphaltGeo],
+    ['pitlane', circuit.pitLaneGeo],
+    ['shoulder', circuit.shoulderGeo],
+    ['kerb', circuit.kerbGeo],
+    ['runoff_green', circuit.greenRunoffGeo],
+    ['gravel', circuit.gravelGeo],
+    ['terrain', circuit.terrainGeo],
+  ];
+
+  for (const [name, geo] of meshes) {
+    assert.ok(geo && geo.attributes?.position && geo.index, `${name} BufferGeometry must exist with position and index`);
+    const pos = geo.attributes.position.array;
+    const norm = geo.attributes.normal?.array;
+    const idx = geo.index.array;
+    assert.ok(idx.length >= 3, `${name} must contain triangles`);
+
+    for (let i = 0; i < pos.length; i += 1) {
+      assert.ok(Number.isFinite(pos[i]), `${name} vertex coordinate at ${i} must be finite`);
+    }
+    if (norm) {
+      for (let i = 0; i < norm.length; i += 1) {
+        assert.ok(Number.isFinite(norm[i]), `${name} normal component at ${i} must be finite`);
+      }
+    }
+
+    let degenerateCount = 0;
+    let flippedCount = 0;
+    for (let k = 0; k < idx.length; k += 3) {
+      const i0 = idx[k] * 3;
+      const i1 = idx[k + 1] * 3;
+      const i2 = idx[k + 2] * 3;
+      const ax = pos[i1] - pos[i0];
+      const ay = pos[i1 + 1] - pos[i0 + 1];
+      const az = pos[i1 + 2] - pos[i0 + 2];
+      const bx = pos[i2] - pos[i0];
+      const by = pos[i2 + 1] - pos[i0 + 1];
+      const bz = pos[i2 + 2] - pos[i0 + 2];
+      const cx = ay * bz - az * by;
+      const cy = az * bx - ax * bz;
+      const cz = ax * by - ay * bx;
+      const doubleArea = Math.hypot(cx, cy, cz);
+      if (doubleArea <= 1e-6) degenerateCount += 1;
+      if (cy <= 0) flippedCount += 1;
+    }
+    assert.equal(degenerateCount, 0, `${name} must not contain degenerate zero-area triangles (found ${degenerateCount})`);
+    assert.equal(flippedCount, 0, `${name} must maintain upward-facing normals across all triangles (found ${flippedCount})`);
+  }
+
+  // Verify closed-loop road & barrier continuity (no seam cracks or sudden barrier jumps across S-bend inflections)
+  const samples = circuit.samples;
+  for (let i = 0; i < samples.length; i += 1) {
+    const s = samples[i];
+    const sNext = samples[(i + 1) % samples.length];
+    const segLen = s.point.distanceTo(sNext.point);
+    assert.ok(segLen > 1.0 && segLen < 12.0, `Segment ${i} spacing must be continuous (len=${segLen.toFixed(2)})`);
+    for (const side of [-1, 1]) {
+      const hwDelta = Math.abs(s.getBarrierHalfWidth(side) - sNext.getBarrierHalfWidth(side));
+      assert.ok(hwDelta <= 1.2, `Barrier width transition at sample ${i} side ${side} must stay smooth (delta=${hwDelta.toFixed(2)}m)`);
+    }
+  }
+
+  // Verify Rapier colliders match visual surfaceY across every surface layer (asphalt, kerb, green runoff, gravel, pitlane, shoulder grass)
+  const pw = await createPhysicsWorld(circuit);
+  try {
+    pw.stepFixed(1 / 60);
+    const WHEEL_MASK = 0x000f0001;
+    let maxErr = 0;
+    let checked = 0;
+
+    for (let i = 0; i < samples.length; i += 4) {
+      const s = samples[i];
+      const sNext = samples[(i + 1) % samples.length];
+      // Evaluate strictly mid-segment (t=0.5) so raycasts test triangle interiors across full circuit without vertex-seam rounding noise
+      const midPtX = (s.point.x + sNext.point.x) * 0.5;
+      const midPtY = (s.point.y + sNext.point.y) * 0.5;
+      const midPtZ = (s.point.z + sNext.point.z) * 0.5;
+      const midBrX = (s.bankedRight.x + sNext.bankedRight.x) * 0.5;
+      const midBrY = (s.bankedRight.y + sNext.bankedRight.y) * 0.5;
+      const midBrZ = (s.bankedRight.z + sNext.bankedRight.z) * 0.5;
+
+      // Centerline & road edges
+      for (const latFrac of [-0.9, 0, 0.9]) {
+        const lat = latFrac * circuit.roadHalfWidth;
+        const x = midPtX + midBrX * lat;
+        const z = midPtZ + midBrZ * lat;
+        const info = circuit.getSurfaceInfoAt(x, z, i);
+        const hit = pw.world.castRay(new RAPIER.Ray({ x, y: info.surfaceY + 1.5, z }, { x: 0, y: -1, z: 0 }), 4, true, undefined, WHEEL_MASK);
+        assert.ok(hit, `Missing road collider at segment ${i}, lat=${lat.toFixed(2)}`);
+        const err = Math.abs(info.surfaceY + 1.5 - hit.timeOfImpact - info.surfaceY);
+        if (err > maxErr) maxErr = err;
+        assert.ok(err <= 0.03, `Road visual-vs-Rapier height mismatch (${err.toFixed(4)}m) at segment ${i}`);
+        checked += 1;
+      }
+
+      // Corner kerbs, green runoff, gravel, and grass shoulders
+      for (const side of [-1, 1]) {
+        const z0 = s.getSurfaceZones(side);
+        const z1 = sNext.getSurfaceZones(side);
+        const zones = [
+          z0.kerb && z1.kerb ? ['kerb', side * (((z0.kerb.in + z0.kerb.out) + (z1.kerb.in + z1.kerb.out)) * 0.25)] : null,
+          z0.green && z1.green ? ['runoff_green', side * (((z0.green.in + z0.green.out) + (z1.green.in + z1.green.out)) * 0.25)] : null,
+          z0.gravel && z1.gravel ? ['gravel', side * (((z0.gravel.in + z0.gravel.out) + (z1.gravel.in + z1.gravel.out)) * 0.25)] : null,
+        ];
+        for (const item of zones) {
+          if (!item) continue;
+          const [expectedSurf, lat] = item;
+          const x = midPtX + midBrX * lat;
+          const z = midPtZ + midBrZ * lat;
+          const info = circuit.getSurfaceInfoAt(x, z, i);
+          assert.equal(info.surface, expectedSurf, `Expected ${expectedSurf} at segment ${i} side ${side}`);
+          const hit = pw.world.castRay(new RAPIER.Ray({ x, y: midPtY + midBrY * lat + 1.5, z }, { x: 0, y: -1, z: 0 }), 4, true, undefined, WHEEL_MASK);
+          assert.ok(hit, `Missing ${expectedSurf} Rapier collider at segment ${i} side ${side}`);
+          const err = Math.abs(midPtY + midBrY * lat + 1.5 - hit.timeOfImpact - info.surfaceY);
+          if (err > maxErr) maxErr = err;
+          assert.ok(err <= 0.04, `${expectedSurf} collider height mismatch (${err.toFixed(4)}m) at segment ${i}`);
+          checked += 1;
+        }
+      }
+    }
+
+    // Pit lane entry, middle stalls, and exit collider + visual parity
+    for (const ps of circuit.pitSamples) {
+      const info = circuit.getSurfaceInfoAt(ps.point.x, ps.point.z);
+      assert.ok(info.surface === 'pitlane' || info.surface === 'asphalt', `Pit spline point must be drivable, got ${info.surface}`);
+      const hit = pw.world.castRay(new RAPIER.Ray({ x: ps.point.x, y: ps.point.y + 1.5, z: ps.point.z }, { x: 0, y: -1, z: 0 }), 4, true, undefined, WHEEL_MASK);
+      assert.ok(hit, `Pit collider missing at (${ps.point.x.toFixed(1)}, ${ps.point.z.toFixed(1)})`);
+      const err = Math.abs(ps.point.y + 1.5 - hit.timeOfImpact - info.surfaceY);
+      assert.ok(err <= 0.03, `Pit collider mismatch (${err.toFixed(4)}m)`);
+      checked += 1;
+    }
+
+    assert.ok(checked > 500 && maxErr <= 0.04, `Checked ${checked} samples, max height error=${maxErr.toFixed(4)}m`);
+  } finally {
+    pw.destroy();
+  }
+});

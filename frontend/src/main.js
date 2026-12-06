@@ -12,6 +12,9 @@ import { AI_DRIVER_NAMES, SPORTS_CARS, getCarSpec } from './vehicles/carSpecs.js
 import { createPhysicsWorld } from './physics/physicsWorld.js';
 import { AIRacerController } from './ai/aiDriver.js';
 import { RACE_STATES, RaceManager } from './race/raceManager.js';
+import { MultiplayerNetworkClient } from './multiplayer/networkClient.js';
+import { RemoteCarRegistry } from './multiplayer/remoteCarRegistry.js';
+import { MultiplayerRaceController } from './multiplayer/multiplayerRaceController.js';
 import { GameHUD, formatRaceTime } from './ui/hud.js';
 
 const _pos = new THREE.Vector3();
@@ -94,13 +97,134 @@ async function bootstrap() {
       hud.showPause(false);
     },
     onRestart() {
+      if (isMultiplayerActive()) {
+        if (!mpPaused) return;
+        mpPaused = false;
+        hud.showPause(false);
+        return;
+      }
       audio.unlock(hud.selectedCarId);
       hud.showPause(false);
       startRace(hud.selectedCarId, hud.selectedColor, hud.selectedLaps);
       audio.triggerEngineStart(hud.selectedCarId);
     },
     onExitMenu() {
+      if (isMultiplayerActive()) {
+        mpPaused = false;
+        hud.showPause(false);
+        leaveMultiplayerRoom();
+        return;
+      }
       returnToMenu();
+    },
+    onModeSelect(mode) {
+      if (mode === 'single' || mode === 'mode') {
+        if (mpClient?.room) {
+          leaveMultiplayerRoom();
+        } else {
+          sessionMode = mode === 'single' ? 'single' : 'mode';
+        }
+      } else if (mode === 'multiplayer') {
+        sessionMode = 'multiplayer';
+      }
+    },
+    async onMpCreateRoom({ nickname, carId, paintHex, totalLaps }) {
+      audio.unlock(carId);
+      try {
+        await mpClient.createRoom({ nickname, carId, paintHex, totalLaps });
+        sessionMode = 'multiplayer';
+        rebuildGridWithSelection(carId, paintHex);
+        hud.updateLobby(mpClient.room, mpClient.playerId, {
+          status: mpClient.status,
+          pingMs: mpClient.pingMs,
+        });
+        hud.showScreen('mp-lobby');
+      } catch (err) {
+        hud.showPortalError(err.message);
+      }
+    },
+    async onMpJoinRoom({ roomId, nickname, carId, paintHex }) {
+      audio.unlock(carId);
+      try {
+        const res = await mpClient.joinRoom({ roomId, nickname, carId, paintHex });
+        sessionMode = 'multiplayer';
+        rebuildGridWithSelection(carId, paintHex);
+        hud.updateLobby(res.room, res.playerId, {
+          status: mpClient.status,
+          pingMs: mpClient.pingMs,
+        });
+        if (res.room.state === 'countdown' || res.room.state === 'racing') {
+          beginMultiplayerRace({
+            room: res.room,
+            raceStartTimestamp: res.room.raceStartTimestamp,
+            raceSnapshot: res.raceSnapshot,
+          });
+        } else {
+          hud.showScreen('mp-lobby');
+        }
+      } catch (err) {
+        hud.showPortalError(err.message);
+      }
+    },
+    async onMpLeaveRoom() {
+      await leaveMultiplayerRoom();
+    },
+    async onMpSelectCar({ carId, paintHex }) {
+      try {
+        rebuildGridWithSelection(carId, paintHex);
+        const room = await mpClient.selectCar({ carId, paintHex });
+        hud.updateLobby(room, mpClient.playerId, {
+          status: mpClient.status,
+          pingMs: mpClient.pingMs,
+        });
+      } catch (err) {
+        hud.showLobbyNotice(err.message);
+      }
+    },
+    async onMpToggleReady() {
+      audio.unlock(hud.selectedCarId);
+      try {
+        const me = mpClient.room?.players?.find((p) => p.playerId === mpClient.playerId);
+        const room = await mpClient.setReady(!(me?.ready));
+        hud.updateLobby(room, mpClient.playerId, {
+          status: mpClient.status,
+          pingMs: mpClient.pingMs,
+        });
+      } catch (err) {
+        hud.showLobbyNotice(err.message);
+      }
+    },
+    async onMpUpdateSettings({ totalLaps }) {
+      try {
+        const room = await mpClient.updateSettings({ totalLaps });
+        hud.updateLobby(room, mpClient.playerId, {
+          status: mpClient.status,
+          pingMs: mpClient.pingMs,
+        });
+      } catch (err) {
+        hud.showLobbyNotice(err.message);
+      }
+    },
+    async onMpStartRace() {
+      try {
+        await mpClient.startRace();
+      } catch (err) {
+        hud.showLobbyNotice(err.message);
+      }
+    },
+    async onMpRaceAgain() {
+      try {
+        await mpClient.raceAgain();
+      } catch (err) {
+        hud.showLobbyNotice(err.message);
+      }
+    },
+    async onMpReturnLobby() {
+      try {
+        await mpClient.returnToLobby();
+      } catch (err) {
+        hud.showLobbyNotice(err.message);
+      }
     },
   });
   hud.setMuteLabel(audio.muted);
@@ -158,6 +282,183 @@ async function bootstrap() {
   let lastPlayerGear = 1;
   let collisionAudioCooldown = 0;
   let countdownRevRpm = 950;
+
+  let sessionMode = 'mode'; // 'mode' | 'single' | 'multiplayer'
+  let mpPaused = false;
+  let lastMpState = RACE_STATES.MENU;
+  const remoteRegistry = new RemoteCarRegistry(engine.scene, flakeNormalMap);
+  const mpRaceCtrl = new MultiplayerRaceController({
+    circuit,
+    networkClient: null, // assigned immediately below
+    remoteRegistry,
+  });
+
+  function isMultiplayerActive() {
+    return sessionMode === 'multiplayer' && mpRaceCtrl.state !== RACE_STATES.MENU;
+  }
+
+  function spawnLocalOnlyPlayer(carId, paintHex, gridIdx = 0) {
+    clearGrid();
+    activeCarId = carId;
+    activeColor = paintHex;
+    const spec = getCarSpec(carId);
+    const slot = circuit.gridSlots[gridIdx % circuit.gridSlots.length] || circuit.gridSlots[0];
+    const mesh = createSportsCar(spec.id, {
+      color: paintHex,
+      flakeNormalMap,
+      useLod: false,
+    });
+    mesh.position.set(slot.x, slot.y, slot.z);
+    mesh.rotation.y = slot.yaw;
+    engine.scene.add(mesh);
+
+    const vehicle = physics.addVehicle(spec, slot);
+    const racerObj = {
+      id: mpClient.playerId || `${spec.id}_${gridIdx}`,
+      name: mpClient.session?.nickname || 'YOU',
+      carSpec: spec,
+      paintHex,
+      isPlayer: true,
+      slot,
+      mesh,
+      vehicle,
+    };
+    racers = [racerObj];
+    aiRacers = [];
+    aiControllers = [];
+    playerRacer = racerObj;
+    return racerObj;
+  }
+
+  function beginMultiplayerRace({ room, raceStartTimestamp, raceSnapshot }) {
+    sessionMode = 'multiplayer';
+    mpPaused = false;
+    hud.showPause(false);
+    remoteRegistry.clear();
+
+    const myId = mpClient.playerId;
+    const list = raceSnapshot?.players || room.players || [];
+    const me = list.find((p) => p.playerId === myId) || room.players?.find((p) => p.playerId === myId);
+    const carId = me?.carId || hud.selectedCarId;
+    const paintHex = me?.paintHex ?? hud.selectedColor;
+    const gridIdx = me?.gridIndex ?? 0;
+
+    spawnLocalOnlyPlayer(carId, paintHex, gridIdx);
+    mpRaceCtrl.circuit = circuit;
+    mpRaceCtrl.startSession({ room, raceStartTimestamp, playersSnapshot: list });
+    remoteRegistry.upsertFromSnapshot(list, myId, circuit.gridSlots, mpClient.getServerNow());
+
+    lastCountdownMark = null;
+    lastMpState = RACE_STATES.COUNTDOWN;
+    lastPlayerGear = 1;
+    countdownRevRpm = 950;
+    collisionAudioCooldown = 0;
+    hud.toggleFullMap(false);
+    hud.minimapBounds = null;
+    audio.unlock(carId);
+    audio.triggerEngineStart(carId);
+
+    if (playerRacer) {
+      cameraRig.setMode(0);
+      cameraRig.snap(playerRacer.mesh, circuit.getGroundHeightAt);
+      hud.setCameraLabel(cameraRig.getModeLabel());
+      engine.updateShadowFocus(playerRacer.slot.x, playerRacer.slot.z);
+    }
+    engine.invalidateShadows();
+    hud.updateRaceTelemetry(mpRaceCtrl.getSnapshot(playerRacer), circuit, 0);
+    hud.showScreen('race');
+  }
+
+  async function leaveMultiplayerRoom() {
+    mpPaused = false;
+    mpRaceCtrl.state = RACE_STATES.MENU;
+    lastMpState = RACE_STATES.MENU;
+    remoteRegistry.clear();
+    await mpClient.leaveRoom();
+    audio.triggerEngineStop(activeCarId);
+    audio.updateEngine({ active: false });
+    audio.updateAiVehicles({ active: false, aiRacers: [] });
+    audio.updateCrowdAmbience({ active: false });
+    sessionMode = 'multiplayer';
+    buildGrid(hud.selectedCarId, hud.selectedColor);
+    hud.showScreen('mp-portal');
+  }
+
+  const mpClient = new MultiplayerNetworkClient({
+    onStatusChange(statusInfo) {
+      hud.setNetworkStatus(statusInfo);
+      if (mpClient.room && hud.screenMode === 'mp-lobby') {
+        hud.updateLobby(mpClient.room, mpClient.playerId, statusInfo);
+      }
+    },
+    onRoomState(room, meta = {}) {
+      hud.updateLobby(room, mpClient.playerId, { status: mpClient.status, pingMs: mpClient.pingMs });
+      if (meta.reconnected && (room.state === 'countdown' || room.state === 'racing') && meta.raceSnapshot) {
+        if (mpRaceCtrl.state === RACE_STATES.MENU) {
+          beginMultiplayerRace({
+            room,
+            raceStartTimestamp: room.raceStartTimestamp,
+            raceSnapshot: meta.raceSnapshot,
+          });
+        } else {
+          mpRaceCtrl.onServerRaceState(meta.raceSnapshot, circuit.gridSlots);
+        }
+      }
+    },
+    onNotice(notice) {
+      if (notice?.type === 'host_transfer' && notice.newHostNickname) {
+        const msg = `${notice.nickname || 'Previous host'} disconnected — ${notice.newHostNickname} is now Host.`;
+        if (hud.screenMode === 'mp-lobby') hud.showLobbyNotice(msg);
+        else hud.showLapToast(msg);
+      } else if (notice?.type === 'player_disconnected' && notice.nickname) {
+        const msg = `${notice.nickname} disconnected from the room.`;
+        if (hud.screenMode === 'mp-lobby') hud.showLobbyNotice(msg);
+        else hud.showLapToast(msg);
+      }
+    },
+    onCountdown(payload) {
+      if (!circuit || activeTrackId !== 'gp-circuit') return;
+      beginMultiplayerRace(payload);
+    },
+    onRaceStarted(payload) {
+      mpRaceCtrl.onServerStarted(payload);
+    },
+    onRaceState(payload) {
+      if (isMultiplayerActive()) {
+        mpRaceCtrl.onServerRaceState(payload, circuit.gridSlots);
+      }
+    },
+    onRaceResults(payload) {
+      mpRaceCtrl.onServerResults(payload, circuit.gridSlots);
+      if (sessionMode === 'multiplayer') {
+        mpPaused = false;
+        hud.showPause(false);
+        hud.showMultiplayerResults(payload, {
+          myPlayerId: mpClient.playerId,
+          hostId: mpClient.room?.hostId,
+        });
+      }
+    },
+    onLobbyReturned({ room }) {
+      mpPaused = false;
+      mpRaceCtrl.state = RACE_STATES.MENU;
+      lastMpState = RACE_STATES.MENU;
+      remoteRegistry.clear();
+      audio.triggerEngineStop(activeCarId);
+      audio.updateEngine({ active: false });
+      audio.updateAiVehicles({ active: false, aiRacers: [] });
+      audio.updateCrowdAmbience({ active: false });
+      buildGrid(hud.selectedCarId, hud.selectedColor);
+      hud.updateLobby(room, mpClient.playerId, { status: mpClient.status, pingMs: mpClient.pingMs });
+      hud.showScreen('mp-lobby');
+    },
+    onConnectionLost(msg) {
+      if (sessionMode === 'multiplayer') {
+        hud.showPortalError(msg);
+      }
+    },
+  });
+  mpRaceCtrl.networkClient = mpClient;
 
   function clearGrid() {
     for (const r of racers) {
@@ -338,7 +639,9 @@ async function bootstrap() {
       hud.setCameraLabel(mode.label);
     },
     onReset() {
-      if (raceManager.state !== RACE_STATES.RACING || !playerRacer) return;
+      const canResetSingle = raceManager.state === RACE_STATES.RACING;
+      const canResetMp = isMultiplayerActive() && mpRaceCtrl.state === RACE_STATES.RACING && !mpRaceCtrl.local.finished;
+      if ((!canResetSingle && !canResetMp) || !playerRacer) return;
       const t = playerRacer.vehicle.chassisBody.translation();
       const nearest = circuit.getNearestSample(t.x, t.z);
       const s = nearest.sample;
@@ -354,11 +657,20 @@ async function bootstrap() {
       hud.setTractionLabel(next);
     },
     onMapToggle() {
-      if (raceManager.state === RACE_STATES.RACING || raceManager.state === RACE_STATES.COUNTDOWN) {
+      const spActive = raceManager.state === RACE_STATES.RACING || raceManager.state === RACE_STATES.COUNTDOWN;
+      const mpActive = isMultiplayerActive() && (mpRaceCtrl.state === RACE_STATES.RACING || mpRaceCtrl.state === RACE_STATES.COUNTDOWN);
+      if (spActive || mpActive) {
         hud.toggleFullMap();
       }
     },
     onPauseToggle() {
+      if (isMultiplayerActive()) {
+        if (mpRaceCtrl.state === RACE_STATES.RACING) {
+          mpPaused = !mpPaused;
+          hud.showPause(mpPaused, { isMultiplayer: true });
+        }
+        return;
+      }
       if (raceManager.state === RACE_STATES.RACING) {
         raceManager.pause();
         hud.showPause(true);
@@ -380,10 +692,13 @@ async function bootstrap() {
   window.addEventListener('resize', () => engine.handleResize());
 
   hud.setLoadingProgress(1, 'Ready — Engine Running');
-  hud.showScreen('menu');
   if (isShowcase) {
+    hud.showScreen('menu');
     document.getElementById('loading-overlay')?.classList.add('hidden');
   } else {
+    const startMode = params.get('mode') === 'single' ? 'menu' : 'mode';
+    if (startMode === 'menu') sessionMode = 'single';
+    hud.showScreen(startMode);
     hud.hideLoading();
   }
 
@@ -421,6 +736,161 @@ async function bootstrap() {
 
     if (!raceManager || !circuit || !physics) {
       engine.renderer.render(engine.scene, engine.camera);
+      return;
+    }
+
+    if (isMultiplayerActive()) {
+      const mpState = mpRaceCtrl.state;
+      if (mpState === RACE_STATES.COUNTDOWN) {
+        const cd = mpRaceCtrl.getCountdownDisplay();
+        if (cd && cd.text !== lastCountdownMark) {
+          lastCountdownMark = cd.text;
+          audio.playTone(cd.text === 'GO!' ? 880 : 440, cd.text === 'GO!' ? 0.28 : 0.14);
+        }
+      } else if (lastMpState === RACE_STATES.COUNTDOWN && mpState === RACE_STATES.RACING) {
+        audio.playTone(880, 0.3);
+        hud.showLapToast('LIGHTS OUT — RACE STARTED!');
+      }
+      lastMpState = mpState;
+
+      const isMpRacing = mpState === RACE_STATES.RACING;
+      const isMpFinished = mpState === RACE_STATES.FINISHED || mpRaceCtrl.local.finished;
+      const pInput = input.getState();
+      if (playerRacer) {
+        if (isMpRacing && !mpRaceCtrl.local.finished && !mpPaused) {
+          playerRacer.vehicle.setControls(pInput);
+        } else if (isMpFinished && !mpPaused) {
+          playerRacer.vehicle.setControls({ throttle: 0.35, steer: 0, handbrake: false, nitro: false });
+        } else {
+          playerRacer.vehicle.setControls({ throttle: 0, steer: 0, handbrake: true, nitro: false });
+        }
+      }
+
+      accumulator += frameDt;
+      const tPhyStart = performance.now();
+      let phySteps = 0;
+      while (accumulator >= FIXED_DT && phySteps < 2) {
+        physics.stepFixed(FIXED_DT);
+        accumulator -= FIXED_DT;
+        phySteps += 1;
+      }
+      if (accumulator > FIXED_DT) accumulator = 0;
+      smoothedPhysicsMs = smoothedPhysicsMs * 0.85 + (performance.now() - tPhyStart) * 0.15;
+
+      const interpAlpha = accumulator / FIXED_DT;
+      if (playerRacer) {
+        playerRacer.vehicle.getInterpolatedPose(interpAlpha, _pos, _quat);
+        playerRacer.mesh.position.copy(_pos);
+        playerRacer.mesh.quaternion.copy(_quat);
+        updateCarVisual(playerRacer.mesh, {
+          dt: frameDt,
+          speed: playerRacer.vehicle.speedMs,
+          steerAngle: playerRacer.vehicle.steerAngle,
+          accel: playerRacer.vehicle.throttleInput * 20,
+          braking: playerRacer.vehicle.controls.throttle < -0.1 || playerRacer.vehicle.controls.handbrake,
+          wheelRotations: playerRacer.vehicle.getWheelRotations(),
+          wheelSuspensionOffsets: playerRacer.vehicle.getWheelSuspensionOffsets(),
+        });
+      }
+
+      const mpEvents = mpRaceCtrl.update(frameDt, playerRacer);
+      if (mpEvents.lapCompletedEvent) {
+        const ev = mpEvents.lapCompletedEvent;
+        const isNewPb = hud.savePersonalBest(ev.lapTimeMs);
+        hud.showLapToast(
+          `LAP ${ev.lapJustFinished} COMPLETE — ${formatRaceTime(ev.lapTimeMs)}${isNewPb ? ' (NEW TRACK RECORD!)' : ''}`
+        );
+      }
+
+      const snapshot = mpRaceCtrl.getSnapshot(playerRacer);
+      if (mpEvents.finishedNowEvent) {
+        hud.showLapToast(`FINISH! P${snapshot.playerPosition} — WATCHING REMAINING RACERS`);
+      }
+
+      const remoteRacers = remoteRegistry.getRemoteRacers();
+      let inTunnel = false;
+      if (playerRacer) {
+        const pv = playerRacer.vehicle;
+        inTunnel = Boolean(circuit.isPointInTunnel?.(playerRacer.mesh.position.x, playerRacer.mesh.position.z));
+        cameraRig.update(playerRacer.mesh, frameDt, {
+          speed: pv.speedMs,
+          steerAngle: pv.steerAngle,
+          longAccel: pv.longAccel,
+          latAccel: pv.latAccel,
+          worldVel: pv.worldVel,
+          boosting: pv.boosting,
+          braking: pv.braking,
+          inTunnel,
+          surfaceType: pv.surfaceType,
+          getGroundHeightAt: circuit.getGroundHeightAt,
+          raycastEnvironment: physics.raycastEnvironment,
+        });
+        engine.updateShadowFocus(playerRacer.mesh.position.x, playerRacer.mesh.position.z);
+
+        if (isMpRacing && pv.gear !== lastPlayerGear) {
+          if (pv.gear >= 1 && lastPlayerGear >= 1) audio.playShiftBlip(pv.gear > lastPlayerGear);
+          lastPlayerGear = pv.gear;
+        }
+        if (isMpRacing && pv.collisionImpact > 7.0 && collisionAudioCooldown <= 0) {
+          audio.playCollision(pv.collisionImpact);
+          collisionAudioCooldown = 0.25;
+        }
+
+        const idleBase = playerRacer.carSpec.audioProfile?.idleRpm || 950;
+        const maxRpm = playerRacer.carSpec.redlineRpm || 8400;
+        let effectiveRpm = pv.rpm;
+        if (mpState === RACE_STATES.COUNTDOWN && Math.abs(pv.actualSpeedMs) < 1.5) {
+          const targetGridRev = pInput.throttle > 0.05 ? idleBase + pInput.throttle * (maxRpm * 0.62) : idleBase;
+          countdownRevRpm += (targetGridRev - countdownRevRpm) * Math.min(1, frameDt * 7.5);
+          effectiveRpm = countdownRevRpm;
+          pv.rpm = effectiveRpm;
+        }
+
+        audio.updateEngine({
+          active: !mpPaused && (isMpRacing || mpState === RACE_STATES.COUNTDOWN),
+          carId: playerRacer.carSpec.id,
+          rpm: effectiveRpm,
+          maxRpm,
+          idleRpm: idleBase,
+          throttle: isMpRacing ? Math.max(0, pInput.throttle) : Math.max(0, pInput.throttle * 0.65),
+          speedMs: pv.actualSpeedMs,
+          braking: pv.braking,
+          boosting: pv.boosting,
+          drifting: pv.drifting,
+          offTrack: pv.offTrack,
+          surfaceType: pv.surfaceType,
+          slipRatio: pv.wheelSlip || 0,
+          handbrake: pInput.handbrake,
+          longAccel: pv.longAccel,
+          inTunnel,
+          dt: frameDt,
+        });
+
+        engine.camera.updateMatrixWorld();
+        _listenerRight.setFromMatrixColumn(engine.camera.matrixWorld, 0);
+        audio.updateAiVehicles({
+          active: !mpPaused && (isMpRacing || mpState === RACE_STATES.COUNTDOWN),
+          listenerPos: engine.camera.position,
+          listenerRight: _listenerRight,
+          listenerVel: pv.worldVel,
+          aiRacers: remoteRacers,
+        });
+
+        const dBowl = Math.hypot(playerRacer.mesh.position.x + 172, playerRacer.mesh.position.z - 38);
+        const dMain = Math.hypot(playerRacer.mesh.position.x, playerRacer.mesh.position.z - 108);
+        const standProx = Math.max(0, 1 - Math.min(dBowl, dMain) / 110);
+        const crowdExcite = standProx * 0.85 + (hud.toastTimer > 0 ? 0.65 : 0.2);
+        audio.updateCrowdAmbience({ active: !mpPaused, excitement: crowdExcite });
+        circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite);
+      }
+
+      hud.updateRaceTelemetry(snapshot, circuit, frameDt, { inTunnel });
+      if (isMpRacing || isMpFinished) {
+        tireSmoke.emitFromRacers(playerRacer ? [playerRacer, ...remoteRacers] : remoteRacers, frameDt);
+      }
+      tireSmoke.update(frameDt, engine.camera);
+      engine.updateSky(elapsed);
+      engine.render();
       return;
     }
 
@@ -623,7 +1093,7 @@ async function bootstrap() {
     if (debugTrack && playerRacer) {
       const px = playerRacer.mesh.position.x;
       const pz = playerRacer.mesh.position.z;
-      const hint = playerRacer.vehicle.nearestSampleIdx ?? -1;
+      const hint = playerRacer.vehicle.lastSampleIdx ?? playerRacer.vehicle.nearestSampleIdx ?? -1;
       const sInfo = circuit.getSurfaceInfoAt(px, pz, hint);
       const roadY = circuit.getRoadSurfaceHeightAt(px, pz, sInfo.nearest.index);
       const terrainY = circuit.getTerrainOnlyHeightAt(px, pz, sInfo.nearest.index);

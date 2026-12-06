@@ -1,5 +1,11 @@
 import { TRACK_PRESETS } from '../tracks/circuit.js';
 import { PAINT_SWATCHES, SPORTS_CARS, getCarSpec } from '../vehicles/carSpecs.js';
+import { resolveMultiplayerServerUrl } from '../multiplayer/networkClient.js';
+import {
+  renderMultiplayerResultsMarkup,
+  renderMultiplayerScreensMarkup,
+  updateLobbyDOM,
+} from './multiplayerUi.js';
 import { renderAnalogSpeedometer } from './speedometer.js';
 import { computeTrackMapBounds, renderCircuitPreview, renderTrackMap } from './trackMap.js';
 
@@ -29,6 +35,8 @@ export class GameHUD {
     this.toastTimer = 0;
     this._uiRedrawAcc = 0;
     this._lastLeaderboardSig = '';
+    this.mpCreateLaps = 3;
+    this.screenMode = 'mode';
 
     this.personalBestMs = this._loadPersonalBest();
 
@@ -88,12 +96,17 @@ export class GameHUD {
         </div>
       </header>
 
-      <section id="menu-screen" class="menu-screen showroom-stage">
+      ${renderMultiplayerScreensMarkup(this.selectedCarId, this.selectedColor, resolveMultiplayerServerUrl())}
+
+      <section id="menu-screen" class="menu-screen showroom-stage hidden">
         <div class="showroom-top-row">
           <div class="showroom-hero-info">
             <div class="showroom-meta-line">
               <span id="menu-track-label" class="intro-eyebrow">APEX GP CIRCUIT</span>
-              <span class="pb-badge">BEST <strong id="menu-best-lap">${formatRaceTime(this.personalBestMs)}</strong></span>
+              <div style="display:flex;align-items:center;gap:6px">
+                <button id="btn-sp-back-mode" type="button" class="mini-chip-btn">← MODES</button>
+                <span class="pb-badge">BEST <strong id="menu-best-lap">${formatRaceTime(this.personalBestMs)}</strong></span>
+              </div>
             </div>
             <h1 id="showroom-car-name" class="showroom-title">${activeCar.name}</h1>
             <p id="showroom-car-class" class="showroom-subtitle">${activeCar.classLabel}</p>
@@ -179,6 +192,13 @@ export class GameHUD {
       </section>
 
       <div id="hud-layer" class="hud-layer hidden">
+        <div id="mp-hud-bar" class="mp-hud-bar hidden">
+          <span id="mp-hud-room" class="mp-hud-pill">ROOM ------</span>
+          <span id="mp-hud-active" class="mp-hud-pill">2 ACTIVE</span>
+          <span id="mp-hud-conn" class="mp-hud-pill ok">CONNECTED</span>
+        </div>
+        <div id="mp-finished-banner" class="mp-finished-banner hidden"></div>
+
         <!-- Section 6 TOP-CENTER: Race Timer, Sector Progress Bar, Countdown & Wrong-Way Alert -->
         <div class="hud-top-center">
           <div class="telemetry-card center-timer">
@@ -331,6 +351,8 @@ export class GameHUD {
           </div>
         </div>
       </div>
+
+      ${renderMultiplayerResultsMarkup()}
     `;
   }
 
@@ -446,6 +468,120 @@ export class GameHUD {
     document.getElementById('btn-exit-garage')?.addEventListener('click', () => this.callbacks.onExitMenu?.());
     document.getElementById('btn-race-again')?.addEventListener('click', () => this.callbacks.onRestart?.());
     document.getElementById('btn-results-garage')?.addEventListener('click', () => this.callbacks.onExitMenu?.());
+
+    // Mode Selection & Multiplayer Paddock Events
+    document.getElementById('btn-mode-single')?.addEventListener('click', () => {
+      this.showScreen('menu');
+      this.callbacks.onModeSelect?.('single');
+    });
+    document.getElementById('btn-mode-multiplayer')?.addEventListener('click', () => {
+      this.showPortalError('');
+      this.showScreen('mp-portal');
+      this.callbacks.onModeSelect?.('multiplayer');
+    });
+    document.getElementById('btn-sp-back-mode')?.addEventListener('click', () => {
+      this.showScreen('mode');
+      this.callbacks.onModeSelect?.('mode');
+    });
+    document.getElementById('btn-mp-back-mode')?.addEventListener('click', () => {
+      this.showScreen('mode');
+      this.callbacks.onModeSelect?.('mode');
+    });
+    document.getElementById('btn-mp-join-back')?.addEventListener('click', () => {
+      this.showScreen('mode');
+      this.callbacks.onModeSelect?.('mode');
+    });
+
+    const createNickEl = document.getElementById('mp-create-nickname');
+    const joinNickEl = document.getElementById('mp-join-nickname');
+    createNickEl?.addEventListener('input', () => {
+      if (joinNickEl && (!joinNickEl.value.trim() || joinNickEl.value === 'Racer')) {
+        joinNickEl.value = createNickEl.value;
+      }
+    });
+
+    const joinRoomInput = document.getElementById('mp-join-room-id');
+    joinRoomInput?.addEventListener('input', () => {
+      joinRoomInput.value = joinRoomInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    });
+
+    this.root.querySelectorAll('[data-mp-create-laps]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.mpCreateLaps = Number(btn.dataset.mpCreateLaps);
+        this.root.querySelectorAll('[data-mp-create-laps]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+
+    document.getElementById('btn-mp-create-room')?.addEventListener('click', () => {
+      const nickname = document.getElementById('mp-create-nickname')?.value?.trim() || 'Host Driver';
+      this.showPortalError('');
+      this.callbacks.onMpCreateRoom?.({
+        nickname,
+        carId: this.selectedCarId,
+        paintHex: this.selectedColor,
+        totalLaps: this.mpCreateLaps,
+      });
+    });
+
+    document.getElementById('btn-mp-join-room')?.addEventListener('click', () => {
+      const roomId = document.getElementById('mp-join-room-id')?.value?.trim().toUpperCase() || '';
+      const nickname = document.getElementById('mp-join-nickname')?.value?.trim() || '';
+      this.showPortalError('');
+      this.callbacks.onMpJoinRoom?.({
+        roomId,
+        nickname,
+        carId: this.selectedCarId,
+        paintHex: this.selectedColor,
+      });
+    });
+
+    document.getElementById('btn-lobby-copy')?.addEventListener('click', async (e) => {
+      const code = document.getElementById('lobby-room-id')?.textContent?.trim() || '';
+      const btn = e.currentTarget;
+      try {
+        await navigator.clipboard?.writeText(code);
+        btn.textContent = 'COPIED!';
+        window.setTimeout(() => {
+          btn.textContent = 'COPY ROOM ID';
+        }, 1800);
+      } catch {
+        btn.textContent = code || 'COPY';
+      }
+    });
+
+    document.getElementById('btn-lobby-leave')?.addEventListener('click', () => this.callbacks.onMpLeaveRoom?.());
+    document.getElementById('btn-lobby-ready')?.addEventListener('click', () => this.callbacks.onMpToggleReady?.());
+    document.getElementById('btn-lobby-start')?.addEventListener('click', () => this.callbacks.onMpStartRace?.());
+
+    this.root.querySelectorAll('[data-mp-car-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const carId = btn.dataset.mpCarId;
+        const spec = getCarSpec(carId);
+        this.selectedCarId = carId;
+        this.selectedColor = spec.defaultColor;
+        this.callbacks.onMpSelectCar?.({ carId, paintHex: spec.defaultColor });
+      });
+    });
+
+    this.root.querySelectorAll('[data-mp-color]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const paintHex = Number(btn.dataset.mpColor);
+        this.selectedColor = paintHex;
+        this.callbacks.onMpSelectCar?.({ carId: this.selectedCarId, paintHex });
+      });
+    });
+
+    this.root.querySelectorAll('[data-mp-lobby-laps]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const totalLaps = Number(btn.dataset.mpLobbyLaps);
+        this.callbacks.onMpUpdateSettings?.({ totalLaps });
+      });
+    });
+
+    document.getElementById('btn-mp-race-again')?.addEventListener('click', () => this.callbacks.onMpRaceAgain?.());
+    document.getElementById('btn-mp-return-lobby')?.addEventListener('click', () => this.callbacks.onMpReturnLobby?.());
+    document.getElementById('btn-mp-results-leave')?.addEventListener('click', () => this.callbacks.onMpLeaveRoom?.());
   }
 
   _syncCarStats(spec) {
@@ -543,14 +679,111 @@ export class GameHUD {
   }
 
   showScreen(mode) {
+    this.screenMode = mode;
+    document.getElementById('mode-select-screen')?.classList.toggle('hidden', mode !== 'mode');
+    document.getElementById('mp-portal-screen')?.classList.toggle('hidden', mode !== 'mp-portal');
+    document.getElementById('mp-lobby-screen')?.classList.toggle('hidden', mode !== 'mp-lobby');
     document.getElementById('menu-screen')?.classList.toggle('hidden', mode !== 'menu');
     document.getElementById('hud-layer')?.classList.toggle('hidden', mode !== 'race');
     document.getElementById('pause-modal')?.classList.toggle('hidden', mode !== 'pause');
     document.getElementById('results-modal')?.classList.toggle('hidden', mode !== 'results');
+    document.getElementById('mp-results-modal')?.classList.toggle('hidden', mode !== 'mp-results');
   }
 
-  showPause(paused) {
+  showPortalError(msg) {
+    const el = document.getElementById('mp-portal-error');
+    if (!el) return;
+    if (!msg) {
+      el.textContent = '';
+      el.classList.add('hidden');
+    } else {
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+  }
+
+  showLobbyNotice(msg) {
+    const el = document.getElementById('lobby-notice-banner');
+    if (!el) return;
+    if (!msg) {
+      el.textContent = '';
+      el.classList.add('hidden');
+    } else {
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      window.setTimeout(() => el.classList.add('hidden'), 4500);
+    }
+  }
+
+  setNetworkStatus({ status = 'disconnected', detail = '', pingMs = null } = {}) {
+    const labelMap = {
+      disconnected: 'OFFLINE',
+      connecting: 'CONNECTING...',
+      connected: Number.isFinite(pingMs) ? `CONNECTED · ${pingMs}MS` : 'CONNECTED',
+      reconnecting: 'RECONNECTING...',
+      error: 'UNAVAILABLE',
+    };
+    const text = labelMap[status] || status.toUpperCase();
+    const portalChip = document.getElementById('mp-portal-conn-chip');
+    if (portalChip) portalChip.textContent = status === 'disconnected' ? 'READY' : text;
+    const lobbyChip = document.getElementById('lobby-conn-chip');
+    if (lobbyChip) lobbyChip.textContent = text;
+    const hudConn = document.getElementById('mp-hud-conn');
+    if (hudConn) {
+      hudConn.textContent = text;
+      hudConn.className = `mp-hud-pill ${status === 'connected' ? 'ok' : 'warn'}`;
+    }
+    if (status === 'error' && detail) {
+      this.showPortalError(detail);
+    }
+  }
+
+  updateLobby(room, myPlayerId, networkStatus) {
+    updateLobbyDOM(room, myPlayerId, networkStatus);
+  }
+
+  showMultiplayerResults(snapshot, { myPlayerId, hostId } = {}) {
+    const tbody = document.getElementById('mp-results-body');
+    const title = document.getElementById('mp-results-title');
+    const list = snapshot?.players || snapshot?.standings || [];
+    const me = list.find((p) => p.playerId === myPlayerId || p.isPlayer);
+    const amHost = Boolean(me?.isHost || (hostId && myPlayerId === hostId));
+
+    if (title && me) {
+      title.textContent = me.rank === 1 ? 'VICTORY — P1 FINISH' : `MULTIPLAYER RESULTS — P${me.rank}`;
+    }
+    if (tbody) {
+      tbody.innerHTML = list
+        .map((r) => {
+          const isMe = r.playerId === myPlayerId || r.isPlayer;
+          const spec = r.carSpec || getCarSpec(r.carId);
+          const statusLabel = r.connected === false || r.status === 'disconnected'
+            ? '<span class="mp-tag warn">DISCONNECTED</span>'
+            : '<span class="mp-tag ready">FINISHED</span>';
+          return `
+            <tr class="${isMe ? 'player-row' : ''}">
+              <td>P${r.rank}</td>
+              <td>${(r.nickname || r.name || 'Driver').replace(/[<>&]/g, '')}${isMe ? ' (YOU)' : ''}</td>
+              <td>${spec.name}</td>
+              <td>${r.finishTimeMs ? formatRaceTime(r.finishTimeMs) : '--:--.--'}</td>
+              <td>${formatRaceTime(r.bestLapMs)}</td>
+              <td>${statusLabel}</td>
+            </tr>`;
+        })
+        .join('');
+    }
+
+    document.getElementById('btn-mp-race-again')?.classList.toggle('hidden', !amHost);
+    document.getElementById('btn-mp-return-lobby')?.classList.toggle('hidden', !amHost);
+    document.getElementById('mp-results-wait-note')?.classList.toggle('hidden', amHost);
+    this.showScreen('mp-results');
+  }
+
+  showPause(paused, { isMultiplayer = false } = {}) {
     document.getElementById('pause-modal')?.classList.toggle('hidden', !paused);
+    document.getElementById('btn-restart')?.classList.toggle('hidden', isMultiplayer);
+    const exitBtn = document.getElementById('btn-exit-garage');
+    if (exitBtn) exitBtn.textContent = isMultiplayer ? 'LEAVE ROOM' : 'EXIT TO GARAGE';
   }
 
   showLapToast(text) {
@@ -724,18 +957,45 @@ export class GameHUD {
       }
     }
 
+    const mpBar = document.getElementById('mp-hud-bar');
+    if (mpBar) {
+      mpBar.classList.toggle('hidden', !snapshot.isMultiplayer);
+      if (snapshot.isMultiplayer) {
+        const rmEl = document.getElementById('mp-hud-room');
+        if (rmEl) rmEl.textContent = `ROOM ${snapshot.roomId || '------'}`;
+        const actEl = document.getElementById('mp-hud-active');
+        if (actEl) actEl.textContent = `${snapshot.activeCount || snapshot.totalCars} ACTIVE`;
+      }
+    }
+
+    const mpFinEl = document.getElementById('mp-finished-banner');
+    if (mpFinEl) {
+      const showWaiting = Boolean(snapshot.isMultiplayer && snapshot.localFinished && snapshot.state !== 'finished');
+      mpFinEl.classList.toggle('hidden', !showWaiting);
+      if (showWaiting) {
+        mpFinEl.textContent = `FINISHED P${snapshot.playerPosition} — WATCHING REMAINING RACERS`;
+      }
+    }
+
     const lbEl = document.getElementById('leaderboard-card');
     if (lbEl) {
-      const sig = snapshot.standings.map((r) => `${r.id}:${r.lap}:${r.rank}`).join('|');
+      const sig = snapshot.standings.map((r) => `${r.id}:${r.lap}:${r.rank}:${r.connected === false ? 0 : 1}:${r.finished ? 1 : 0}`).join('|');
       if (sig !== this._lastLeaderboardSig) {
         this._lastLeaderboardSig = sig;
         lbEl.innerHTML = snapshot.standings
           .map((r) => {
             const hex = `#${(Number(r.paintHex) || 0xe11d48).toString(16).padStart(6, '0')}`;
+            const labelName = snapshot.isMultiplayer && r.isPlayer ? `${r.name} (YOU)` : r.name;
+            const statusSuffix =
+              r.connected === false
+                ? ' · OFF'
+                : r.finished
+                  ? ' · FIN'
+                  : ` L${r.lap}`;
             return `
               <div class="lb-row ${r.isPlayer ? 'player' : ''}">
-                <span><i class="lb-swatch" style="background:${hex}"></i>P${r.rank} ${r.name}</span>
-                <span>L${r.lap}</span>
+                <span><i class="lb-swatch" style="background:${hex}"></i>${r.rank}. ${labelName}</span>
+                <span>${statusSuffix}</span>
               </div>`;
           })
           .join('');
