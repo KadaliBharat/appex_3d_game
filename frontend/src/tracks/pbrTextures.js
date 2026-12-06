@@ -426,7 +426,170 @@ export function createCarPaintFlakeNormalMap(size = 128) {
 }
 
 /**
- * High-detail botanical leaf/needle cluster textures (512px) for instanced organic trees & shrubs.
+ * Dilates opaque RGB pixel colors outward into fully transparent texels so WebGL bilinear
+ * and mipmap filtering never produces dark soot halos around alpha-tested foliage silhouettes.
+ */
+function bleedAlphaColor(ctx, size, fallbackR = 46, fallbackG = 66, fallbackB = 34) {
+  const img = ctx.getImageData(0, 0, size, size);
+  const d = img.data;
+  let copy = new Uint8ClampedArray(d);
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = new Uint8ClampedArray(copy);
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const idx = (y * size + x) * 4;
+        if (copy[idx + 3] >= 24) continue;
+
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let count = 0;
+        for (let oy = -1; oy <= 1; oy += 1) {
+          const ny = y + oy;
+          if (ny < 0 || ny >= size) continue;
+          for (let ox = -1; ox <= 1; ox += 1) {
+            const nx = x + ox;
+            if (nx < 0 || nx >= size) continue;
+            const nIdx = (ny * size + nx) * 4;
+            if (copy[nIdx + 3] >= 24) {
+              sr += copy[nIdx];
+              sg += copy[nIdx + 1];
+              sb += copy[nIdx + 2];
+              count += 1;
+            }
+          }
+        }
+        if (count > 0) {
+          next[idx] = Math.round(sr / count);
+          next[idx + 1] = Math.round(sg / count);
+          next[idx + 2] = Math.round(sb / count);
+        } else if (pass === 2) {
+          next[idx] = fallbackR;
+          next[idx + 1] = fallbackG;
+          next[idx + 2] = fallbackB;
+        }
+      }
+    }
+    copy = next;
+  }
+
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 24) {
+      d[i] = copy[i];
+      d[i + 1] = copy[i + 1];
+      d[i + 2] = copy[i + 2];
+    } else {
+      // Preserve crisp silhouette coverage down mipmap chain
+      d[i + 3] = Math.min(255, Math.round(d[i + 3] * 1.08));
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+/**
+ * Tileable weathered tree bark diffuse + height-derived normal texture pair (natural ash-brown & moss).
+ */
+export function createBarkTextures(size = 256) {
+  if (typeof document === 'undefined') return { map: null, normalMap: null };
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return { map: null, normalMap: null };
+
+  const img = ctx.createImageData(size, size);
+  const out = img.data;
+  const heightBuf = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      // Seamless vertical bark furrows + fine horizontal lenticel grain
+      const angle = u * Math.PI * 2;
+      const vAngle = v * Math.PI * 2;
+      const furrow =
+        Math.sin(angle * 7 + Math.sin(vAngle * 2) * 0.9) * 0.45 +
+        Math.sin(angle * 15 - Math.cos(vAngle * 3) * 0.7) * 0.30 +
+        Math.sin(angle * 29 + vAngle * 4) * 0.15;
+      const grain = (hash2d(x, y, 409) - 0.5) * 0.22 + (hash2d(x >> 1, y >> 2, 419) - 0.5) * 0.28;
+      const hVal = Math.max(0, Math.min(1, 0.54 + furrow * 0.34 + grain * 0.32));
+      heightBuf[y * size + x] = hVal;
+
+      // Natural sunlit weathered grey-umber bark palette so ridges read clearly against foliage & sky
+      const crevice = Math.pow(hVal, 1.25);
+      let r = 88 + crevice * 94;
+      let g = 78 + crevice * 82;
+      let b = 67 + crevice * 70;
+
+      // Subtle lichen / moss speckles along bark plates
+      const lichen = hash2d(x >> 2, y >> 2, 503);
+      if (lichen > 0.82 && hVal > 0.48) {
+        r = r * 0.72 + 124 * 0.28;
+        g = g * 0.72 + 132 * 0.28;
+        b = b * 0.72 + 102 * 0.28;
+      }
+
+      const idx = (y * size + x) * 4;
+      out[idx] = Math.max(0, Math.min(255, Math.round(r)));
+      out[idx + 1] = Math.max(0, Math.min(255, Math.round(g)));
+      out[idx + 2] = Math.max(0, Math.min(255, Math.round(b)));
+      out[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 4;
+
+  const normalMap = heightBufferToNormalTexture(heightBuf, size, 1.85, 1, 1);
+  return { map, normalMap };
+}
+
+/**
+ * Stratified limestone/granite boulder texture with hairline mineral fractures & moss specks.
+ */
+export function createRockTexture(size = 256) {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const img = ctx.createImageData(size, size);
+  const out = img.data;
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const strata = Math.sin((u * 3 + v * 7) * Math.PI * 2) * 0.14 + Math.sin(v * Math.PI * 12) * 0.08;
+      const grit = (hash2d(x, y, 613) - 0.5) * 0.16 + (hash2d(x >> 2, y >> 2, 617) - 0.5) * 0.22;
+      const tone = Math.max(0.28, Math.min(1.0, 0.62 + strata + grit));
+      const idx = (y * size + x) * 4;
+      out[idx] = Math.round(146 * tone);
+      out[idx + 1] = Math.round(140 * tone);
+      out[idx + 2] = Math.round(128 * tone);
+      out[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * High-detail botanical leaf/needle spray cluster textures (512px) for multi-tier organic 3D foliage cards.
  */
 export function createFoliageTexture(size = 512, species = 'oak') {
   if (typeof document === 'undefined') return null;
@@ -439,85 +602,152 @@ export function createFoliageTexture(size = 512, species = 'oak') {
   const k = size / 512;
   ctx.clearRect(0, 0, size, size);
   const cx = size * 0.5;
-  const cy = size * 0.52;
+  const cy = species === 'bush' ? size * 0.54 : size * 0.50;
 
   if (species === 'pine') {
-    // Central woody branch stems radiating outward + upward
-    ctx.strokeStyle = '#4a3320';
-    ctx.lineWidth = Math.max(1.5, 4 * k);
-    for (let b = 0; b < 9; b += 1) {
-      const ang = -Math.PI * 0.88 + (b / 8) * Math.PI * 0.76 - Math.PI * 0.0;
-      const bLen = size * (0.28 + hash2d(b, 2, 81) * 0.14);
+    // Central woody conifer shoot hub + dark needle depth core so bough tufts look dense & full
+    ctx.strokeStyle = '#3b2f24';
+    ctx.lineCap = 'round';
+    for (let b = 0; b < 7; b += 1) {
+      const ang = (b / 7) * Math.PI * 2 + (hash2d(b, 1, 91) - 0.5) * 0.35;
+      const bLen = size * (0.28 + hash2d(b, 2, 91) * 0.11);
+      ctx.lineWidth = Math.max(1.8, (4.8 - b * 0.15) * k);
       ctx.beginPath();
-      ctx.moveTo(cx, size * 0.78);
-      ctx.lineTo(cx + Math.cos(ang) * bLen, size * 0.52 + Math.sin(ang) * bLen);
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(ang) * bLen, cy + Math.sin(ang) * bLen);
       ctx.stroke();
     }
-    // Layered sunlit conifer needle clusters forming lush natural pine boughs
-    for (let i = 0; i < 620; i += 1) {
-      const yFrac = hash2d(i, 1, 173); // 0 top .. 1 bottom
-      const coneHalfW = (0.08 + yFrac * 0.40) * size;
-      const lx = cx + (hash2d(i, 2, 173) - 0.5) * 2 * coneHalfW;
-      const ly = size * (0.09 + yFrac * 0.78);
-      const sprayLen = (15 + hash2d(i, 3, 173) * 22) * k;
-      const ang = (hash2d(i, 4, 173) - 0.5) * Math.PI * 0.95 - Math.PI * 0.5;
-      const shade = hash2d(i, 5, 173);
+
+    // Soft scalloped inner spruce silhouette cushion (natural forest tone, avoids ink-black ACES crush)
+    for (let i = 0; i < 190; i += 1) {
+      const r = Math.sqrt(hash2d(i, 1, 161)) * size * 0.30;
+      const ang = hash2d(i, 2, 161) * Math.PI * 2;
+      const tx = cx + Math.cos(ang) * r;
+      const ty = cy + Math.sin(ang) * r * 0.92;
+      const tr = (12 + hash2d(i, 3, 161) * 14) * k;
+      ctx.fillStyle = hash2d(i, 4, 161) > 0.45 ? '#2f4926' : '#3a572d';
+      ctx.beginPath();
+      ctx.arc(tx, ty, tr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Rich radiating spruce needle fans from shadowed inner green to warm alpine olive needle tips
+    for (let i = 0; i < 920; i += 1) {
+      const lobe = Math.floor(hash2d(i, 7, 173) * 7);
+      const lobeAng = (lobe / 7) * Math.PI * 2;
+      const radialT = Math.pow(hash2d(i, 1, 173), 0.72);
+      const r = radialT * size * (0.37 + 0.06 * Math.sin(lobeAng * 5));
+      const ang = lobeAng + (hash2d(i, 2, 173) - 0.5) * 0.85;
+      const lx = cx + Math.cos(ang) * r;
+      const ly = cy + Math.sin(ang) * r;
+      const sprayLen = (11 + (1 - radialT * 0.3) * 14 + hash2d(i, 3, 173) * 8) * k;
+      const dir = ang + (hash2d(i, 4, 173) - 0.5) * 0.55;
+      const shade = hash2d(i, 5, 173) * 0.65 + radialT * 0.35;
 
       ctx.save();
       ctx.translate(lx, ly);
-      ctx.rotate(ang);
+      ctx.rotate(dir);
       ctx.strokeStyle =
-        shade < 0.25 ? '#1b3d1b' : shade < 0.56 ? '#2d5d26' : shade < 0.84 ? '#417d33' : '#5e9e42';
-      ctx.lineWidth = Math.max(1.2, 2.5 * k);
-      for (let n = -3; n <= 3; n += 1) {
+        shade < 0.28
+          ? '#2d4725'
+          : shade < 0.56
+            ? '#3e5e31'
+            : shade < 0.82
+              ? '#52753d'
+              : '#698d4b';
+      ctx.lineWidth = Math.max(1.2, 2.3 * k);
+      for (let n = -2; n <= 2; n += 1) {
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(n * 0.23) * sprayLen, Math.sin(n * 0.23) * sprayLen);
+        ctx.lineTo(Math.cos(n * 0.28) * sprayLen, Math.sin(n * 0.28) * sprayLen);
         ctx.stroke();
       }
       ctx.restore();
     }
+    bleedAlphaColor(ctx, size, 62, 92, 48);
   } else {
-    // Crooked woodland oak branches
-    ctx.strokeStyle = '#47321f';
-    ctx.lineWidth = Math.max(2, 6 * k);
-    for (let b = 0; b < 7; b += 1) {
-      const ang = (b / 7) * Math.PI * 2;
+    const isBirch = species === 'birch';
+    const isBush = species === 'bush';
+    // Branching woody twig armature radiating from bouquet center
+    ctx.strokeStyle = isBirch ? '#6e685c' : '#574839';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(1.5, (isBirch ? 3.2 : 4.5) * k);
+    const branchCount = isBirch ? 8 : 7;
+    for (let b = 0; b < branchCount; b += 1) {
+      const ang = (b / branchCount) * Math.PI * 2 + hash2d(b, 3, 73) * 0.35;
+      const len = size * (isBirch ? 0.32 : 0.28);
       ctx.beginPath();
-      ctx.moveTo(cx, cy + size * 0.15);
-      ctx.lineTo(cx + Math.cos(ang) * size * 0.26, cy + Math.sin(ang) * size * 0.22);
+      ctx.moveTo(cx, cy + size * 0.06);
+      ctx.quadraticCurveTo(
+        cx + Math.cos(ang + 0.18) * len * 0.55,
+        cy + Math.sin(ang + 0.18) * len * 0.55,
+        cx + Math.cos(ang) * len,
+        cy + Math.sin(ang) * len
+      );
       ctx.stroke();
     }
-    const count = species === 'bush' ? 420 : 660;
-    const radScale = species === 'bush' ? 0.40 : 0.45;
-    for (let i = 0; i < count; i += 1) {
-      const r = Math.sqrt(hash2d(i, 1, 71)) * size * radScale;
-      const ang = hash2d(i, 2, 71) * Math.PI * 2;
+
+    // Inner organic sub-clump depth leaves (natural shaded moss-olive backdrop)
+    const innerCount = isBirch ? 130 : isBush ? 180 : 210;
+    for (let i = 0; i < innerCount; i += 1) {
+      const r = Math.sqrt(hash2d(i, 1, 79)) * size * (isBirch ? 0.28 : 0.31);
+      const ang = hash2d(i, 2, 79) * Math.PI * 2;
       const lx = cx + Math.cos(ang) * r;
-      const ly = cy + Math.sin(ang) * r * (species === 'bush' ? 0.78 : 0.92);
-      const leafR = (8 + hash2d(i, 3, 71) * 15) * k;
-      const shade = hash2d(i, 4, 71);
+      const ly = cy + Math.sin(ang) * r * (isBush ? 0.82 : 0.94);
+      const lr = (11 + hash2d(i, 3, 79) * 14) * k;
+      ctx.fillStyle = isBirch ? '#3c582b' : isBush ? '#3b5626' : '#324d23';
+      ctx.beginPath();
+      ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Scalloped multi-lobe leaf cluster sprays with natural midrib detail
+    const leafCount = isBirch ? 780 : isBush ? 820 : 980;
+    const radScale = isBush ? 0.41 : 0.43;
+    const lobeCount = isBirch ? 6 : 5;
+    for (let i = 0; i < leafCount; i += 1) {
+      const u = hash2d(i, 1, 71);
+      const ang = hash2d(i, 2, 71) * Math.PI * 2;
+      const lobeMod = 0.84 + 0.16 * Math.cos(ang * lobeCount + 0.6);
+      const r = Math.pow(u, 0.58) * size * radScale * lobeMod;
+      const lx = cx + Math.cos(ang) * r;
+      const ly = cy + Math.sin(ang) * r * (isBush ? 0.82 : 0.94);
+      const leafL = (isBirch ? 9 : 11) * k + hash2d(i, 3, 71) * (isBirch ? 9 : 12) * k;
+      const leafW = leafL * (isBirch ? 0.48 : 0.58);
+      const radialT = r / (size * radScale);
+      const shade = hash2d(i, 4, 71) * 0.65 + radialT * 0.35;
 
       ctx.save();
       ctx.translate(lx, ly);
-      ctx.rotate(ang + hash2d(i, 6, 71) * 0.8);
-      if (shade < 0.26) {
-        ctx.fillStyle = species === 'bush' ? '#254a1b' : '#1f4419';
-      } else if (shade < 0.62) {
-        ctx.fillStyle = species === 'bush' ? '#447228' : '#376a24';
-      } else if (shade < 0.86) {
-        ctx.fillStyle = species === 'bush' ? '#669536' : '#588c31';
+      ctx.rotate(ang + (hash2d(i, 6, 71) - 0.5) * 1.3);
+      if (isBirch) {
+        ctx.fillStyle =
+          shade < 0.25 ? '#3f5d2c' : shade < 0.56 ? '#5a7b38' : shade < 0.84 ? '#749646' : '#8cab53';
+      } else if (isBush) {
+        ctx.fillStyle =
+          shade < 0.25 ? '#3a5425' : shade < 0.58 ? '#537032' : shade < 0.85 ? '#6b8940' : '#809b4b';
       } else {
-        ctx.fillStyle = species === 'bush' ? '#84af46' : '#77a840';
+        ctx.fillStyle =
+          shade < 0.25 ? '#335023' : shade < 0.56 ? '#496c30' : shade < 0.85 ? '#60853d' : '#789b4b';
       }
-      ctx.globalAlpha = 0.94;
       ctx.beginPath();
-      ctx.moveTo(-leafR, 0);
-      ctx.quadraticCurveTo(0, -leafR * 0.82, leafR, 0);
-      ctx.quadraticCurveTo(0, leafR * 0.82, -leafR, 0);
+      ctx.moveTo(-leafL, 0);
+      ctx.quadraticCurveTo(0, -leafW, leafL, 0);
+      ctx.quadraticCurveTo(0, leafW, -leafL, 0);
       ctx.fill();
+
+      // Subtle central leaf midrib highlight on outer sunlit leaves
+      if (shade > 0.72) {
+        ctx.strokeStyle = 'rgba(205, 224, 150, 0.22)';
+        ctx.lineWidth = Math.max(0.8, 1.2 * k);
+        ctx.beginPath();
+        ctx.moveTo(-leafL * 0.65, 0);
+        ctx.lineTo(leafL * 0.65, 0);
+        ctx.stroke();
+      }
       ctx.restore();
     }
+    bleedAlphaColor(ctx, size, isBirch ? 70 : 54, isBirch ? 102 : 84, isBirch ? 46 : 38);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
