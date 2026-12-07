@@ -24,6 +24,7 @@ export class InputController {
         if (code === 'Digit3') this.handlers.onCameraSelect?.(2);
         if (code === 'KeyR') this.handlers.onReset?.();
         if (code === 'KeyT') this.handlers.onTractionToggle?.();
+        if (code === 'KeyL') this.handlers.onHeadlightsToggle?.();
         if (code === 'Tab') this.handlers.onMapToggle?.();
         if (code === 'Escape' || code === 'KeyP') this.handlers.onPauseToggle?.();
         if (code === 'F3') this.handlers.onFpsToggle?.();

@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
 import { ALLOWED_CAR_IDS } from './config.js';
+import { sanitizeCarSetup } from './validation.js';
 
 export function createPlayerRecord({
   socketId,
   nickname,
   carId = ALLOWED_CAR_IDS[0],
   paintHex = 0xf1f5f9,
+  setup = null,
   isHost = false,
   gridIndex = 0,
 }) {
@@ -19,6 +21,7 @@ export function createPlayerRecord({
     nickname,
     carId,
     paintHex,
+    setup: sanitizeCarSetup(setup),
     isHost,
     ready: false,
     connected: true,
@@ -38,11 +41,17 @@ export function createPlayerRecord({
     rpm: 950,
     gear: 1,
     steerAngle: 0,
+    latAccel: 0,
     braking: false,
+    reversing: false,
+    headlightsOn: true,
     drifting: false,
     offTrack: false,
     boosting: false,
     wrongWay: false,
+    brakeTemp: 0,
+    exhaustFlash: 0,
+    damage: 0,
 
     lap: 1,
     checkpoint: 0,
@@ -77,11 +86,16 @@ export function resetPlayerRaceState(player, gridIndex) {
   player.rpm = 950;
   player.gear = 1;
   player.steerAngle = 0;
+  player.latAccel = 0;
   player.braking = false;
+  player.reversing = false;
   player.drifting = false;
   player.offTrack = false;
   player.boosting = false;
   player.wrongWay = false;
+  player.brakeTemp = 0;
+  player.exhaustFlash = 0;
+  player.damage = 0;
   player.vel = { x: 0, y: 0, z: 0 };
   player.lastTelemetrySeq = 0;
   player.lastTelemetryServerTs = 0;
@@ -94,6 +108,7 @@ export function toPublicLobbyPlayer(player) {
     nickname: player.nickname,
     carId: player.carId,
     paintHex: player.paintHex,
+    setup: player.setup,
     isHost: player.isHost,
     ready: player.ready,
     connected: player.connected,
@@ -108,6 +123,7 @@ export function toPublicRacePlayer(player) {
     nickname: player.nickname,
     carId: player.carId,
     paintHex: player.paintHex,
+    setup: player.setup,
     isHost: player.isHost,
     connected: player.connected,
     gridIndex: player.gridIndex,
@@ -129,10 +145,16 @@ export function toPublicRacePlayer(player) {
     rpm: player.rpm,
     gear: player.gear,
     steerAngle: player.steerAngle,
+    latAccel: player.latAccel,
     braking: player.braking,
+    reversing: player.reversing,
+    headlightsOn: player.headlightsOn,
     drifting: player.drifting,
     offTrack: player.offTrack,
     boosting: player.boosting,
     wrongWay: player.wrongWay,
+    brakeTemp: player.brakeTemp,
+    exhaustFlash: player.exhaustFlash,
+    damage: player.damage,
   };
 }

@@ -1,5 +1,13 @@
 import { TRACK_PRESETS } from '../tracks/circuit.js';
 import { PAINT_SWATCHES, SPORTS_CARS, getCarSpec } from '../vehicles/carSpecs.js';
+import {
+  DEFAULT_CAR_SETUP,
+  SETUP_PRESETS,
+  TIRE_COMPOUNDS,
+  computeEffectiveRatings,
+  getPresetSetup,
+  normalizeCarSetup,
+} from '../vehicles/carSetup.js';
 import { resolveMultiplayerServerUrl } from '../multiplayer/networkClient.js';
 import {
   renderMultiplayerResultsMarkup,
@@ -24,6 +32,8 @@ export class GameHUD {
     this.callbacks = callbacks;
     this.selectedCarId = SPORTS_CARS[0].id;
     this.selectedColor = SPORTS_CARS[0].defaultColor;
+    this.selectedSetup = normalizeCarSetup(DEFAULT_CAR_SETUP);
+    this.tuningExpanded = false;
     this.selectedTrackId = TRACK_PRESETS[0].id;
     this.selectedLaps = 3;
     this.selectedQuality = 'medium';
@@ -89,6 +99,7 @@ export class GameHUD {
         </div>
         <div class="top-status">
           <button id="btn-tc" class="chip-btn" type="button">TC ON</button>
+          <button id="btn-lights" class="chip-btn active" type="button" title="Toggle Headlights (L)">LIGHTS ON</button>
           <button id="btn-mute" class="chip-btn" type="button">AUDIO ON</button>
           <span id="quality-chip" class="status-chip">MEDIUM</span>
           <span id="cam-chip" class="status-chip">CHASE CAM</span>
@@ -126,6 +137,65 @@ export class GameHUD {
                 <span>HDL</span>
                 <div class="stat-track"><div id="stat-hand" class="stat-fill" style="width:${activeCar.handlingRating}%"></div></div>
                 <strong id="val-hand">${activeCar.handlingRating}</strong>
+              </div>
+            </div>
+
+            <div class="setup-garage-panel">
+              <div class="session-head-row">
+                <span class="dock-mini-label">GT3 SETUP PRESET</span>
+                <button id="btn-toggle-tuning" type="button" class="mini-chip-btn">TUNE SETUP ▾</button>
+              </div>
+              <div class="setup-preset-row">
+                ${Object.values(SETUP_PRESETS)
+                  .map(
+                    (p) => `
+                  <button type="button" class="pill-opt ${p.id === this.selectedSetup.preset ? 'active' : ''}" data-setup-preset="${p.id}">
+                    ${p.id === 'high-speed' ? 'LOW DRAG' : p.id === 'high-downforce' ? 'HIGH DF' : p.id === 'wet' ? 'WET' : 'BALANCED'}
+                  </button>`
+                  )
+                  .join('')}
+              </div>
+              <div id="setup-tune-body" class="setup-tune-body hidden">
+                <div class="compound-row">
+                  ${Object.values(TIRE_COMPOUNDS)
+                    .map(
+                      (c) => `
+                    <button type="button" class="pill-opt ${c.id === this.selectedSetup.tireCompound ? 'active' : ''}" data-setup-compound="${c.id}">
+                      ${c.label.split(' ')[0]}
+                    </button>`
+                    )
+                    .join('')}
+                </div>
+                <div class="setup-slider-row">
+                  <span>ENGINE MAP</span>
+                  <input id="tune-engine-map" type="range" min="-1" max="1" step="1" value="0" />
+                  <strong id="val-tune-engine">RACE</strong>
+                </div>
+                <div class="setup-slider-row">
+                  <span>BRAKE BIAS</span>
+                  <input id="tune-brake-bias" type="range" min="50" max="64" step="1" value="56" />
+                  <strong id="val-tune-bias">56% F</strong>
+                </div>
+                <div class="setup-slider-row">
+                  <span>SUSPENSION</span>
+                  <input id="tune-susp" type="range" min="-2" max="2" step="1" value="0" />
+                  <strong id="val-tune-susp">0</strong>
+                </div>
+                <div class="setup-slider-row">
+                  <span>RIDE HEIGHT</span>
+                  <input id="tune-height" type="range" min="-1" max="1" step="1" value="0" />
+                  <strong id="val-tune-height">0 mm</strong>
+                </div>
+                <div class="setup-slider-row">
+                  <span>REAR WING</span>
+                  <input id="tune-aero" type="range" min="-2" max="2" step="1" value="0" />
+                  <strong id="val-tune-aero">0.0°</strong>
+                </div>
+                <div class="setup-slider-row">
+                  <span>GEAR SPREAD</span>
+                  <input id="tune-gear" type="range" min="-2" max="2" step="1" value="0" />
+                  <strong id="val-tune-gear">STD</strong>
+                </div>
               </div>
             </div>
           </div>
@@ -266,8 +336,11 @@ export class GameHUD {
             <div class="nitro-track"><div id="hud-nitro-fill" class="nitro-fill"></div></div>
             <div class="status-pills-row">
               <span id="hud-tc-badge" class="status-pill active-cyan">TC ON</span>
+              <span id="hud-pill-lights" class="status-pill active-cyan">LIGHTS</span>
               <span id="hud-pill-brake" class="status-pill">BRAKE</span>
               <span id="hud-pill-drift" class="status-pill">DRIFT</span>
+              <span id="hud-pill-brkt" class="status-pill">BRK OK</span>
+              <span id="hud-pill-dmg" class="status-pill hidden">DMG 0%</span>
               <span id="hud-pill-offroad" class="status-pill">OFF-TRACK</span>
               <span id="hud-pill-tunnel" class="status-pill hidden">TUNNEL</span>
             </div>
@@ -291,6 +364,7 @@ export class GameHUD {
           <span><kbd>SHIFT</kbd> BOOST</span>
           <span><kbd>C</kbd> CAM</span>
           <span><kbd>T</kbd> TC</span>
+          <span><kbd>L</kbd> LIGHTS</span>
           <span><kbd>TAB</kbd> MAP</span>
           <span><kbd>R</kbd> RESET</span>
           <span><kbd>ESC</kbd> PAUSE</span>
@@ -434,6 +508,59 @@ export class GameHUD {
       this.callbacks.onTractionToggle?.();
     });
 
+    document.getElementById('btn-lights')?.addEventListener('click', () => {
+      this.callbacks.onHeadlightsToggle?.();
+    });
+
+    document.getElementById('btn-toggle-tuning')?.addEventListener('click', (e) => {
+      this.tuningExpanded = !this.tuningExpanded;
+      document.getElementById('setup-tune-body')?.classList.toggle('hidden', !this.tuningExpanded);
+      e.currentTarget.textContent = this.tuningExpanded ? 'TUNE SETUP ▴' : 'TUNE SETUP ▾';
+      e.currentTarget.classList.toggle('active', this.tuningExpanded);
+    });
+
+    this.root.querySelectorAll('[data-setup-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedSetup = getPresetSetup(btn.dataset.setupPreset);
+        this._syncSetupUi();
+        this._syncCarStats(getCarSpec(this.selectedCarId));
+        this.callbacks.onSetupChange?.(this.selectedSetup);
+      });
+    });
+
+    this.root.querySelectorAll('[data-setup-compound]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedSetup = normalizeCarSetup({
+          ...this.selectedSetup,
+          preset: 'custom',
+          tireCompound: btn.dataset.setupCompound,
+        });
+        this._syncSetupUi();
+        this._syncCarStats(getCarSpec(this.selectedCarId));
+        this.callbacks.onSetupChange?.(this.selectedSetup);
+      });
+    });
+
+    const bindSetupSlider = (id, onVal) => {
+      document.getElementById(id)?.addEventListener('input', (e) => {
+        const rawVal = Number(e.currentTarget.value);
+        this.selectedSetup = normalizeCarSetup({
+          ...this.selectedSetup,
+          preset: 'custom',
+          ...onVal(rawVal),
+        });
+        this._syncSetupUi();
+        this._syncCarStats(getCarSpec(this.selectedCarId));
+        this.callbacks.onSetupChange?.(this.selectedSetup);
+      });
+    };
+    bindSetupSlider('tune-engine-map', (v) => ({ engineMap: v }));
+    bindSetupSlider('tune-brake-bias', (v) => ({ brakeBalance: v }));
+    bindSetupSlider('tune-susp', (v) => ({ suspStiffness: v }));
+    bindSetupSlider('tune-height', (v) => ({ rideHeight: v }));
+    bindSetupSlider('tune-aero', (v) => ({ downforce: v }));
+    bindSetupSlider('tune-gear', (v) => ({ gearSpread: v }));
+
     document.getElementById('btn-mute')?.addEventListener('click', () => {
       this.callbacks.onMuteToggle?.();
     });
@@ -466,6 +593,7 @@ export class GameHUD {
         carId: this.selectedCarId,
         color: this.selectedColor,
         totalLaps: this.selectedLaps,
+        setup: this.selectedSetup,
       });
     });
 
@@ -527,6 +655,7 @@ export class GameHUD {
         carId: this.selectedCarId,
         paintHex: this.selectedColor,
         totalLaps: this.mpCreateLaps,
+        setup: this.selectedSetup,
       });
     });
 
@@ -539,6 +668,7 @@ export class GameHUD {
         nickname,
         carId: this.selectedCarId,
         paintHex: this.selectedColor,
+        setup: this.selectedSetup,
       });
     });
 
@@ -566,7 +696,7 @@ export class GameHUD {
         const spec = getCarSpec(carId);
         this.selectedCarId = carId;
         this.selectedColor = spec.defaultColor;
-        this.callbacks.onMpSelectCar?.({ carId, paintHex: spec.defaultColor });
+        this.callbacks.onMpSelectCar?.({ carId, paintHex: spec.defaultColor, setup: this.selectedSetup });
       });
     });
 
@@ -574,7 +704,29 @@ export class GameHUD {
       btn.addEventListener('click', () => {
         const paintHex = Number(btn.dataset.mpColor);
         this.selectedColor = paintHex;
-        this.callbacks.onMpSelectCar?.({ carId: this.selectedCarId, paintHex });
+        this.callbacks.onMpSelectCar?.({ carId: this.selectedCarId, paintHex, setup: this.selectedSetup });
+      });
+    });
+
+    this.root.querySelectorAll('[data-mp-setup-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedSetup = getPresetSetup(btn.dataset.mpSetupPreset);
+        this._syncSetupUi();
+        this._syncCarStats(getCarSpec(this.selectedCarId));
+        this.callbacks.onMpSelectCar?.({ carId: this.selectedCarId, paintHex: this.selectedColor, setup: this.selectedSetup });
+      });
+    });
+
+    this.root.querySelectorAll('[data-mp-compound]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedSetup = normalizeCarSetup({
+          ...this.selectedSetup,
+          preset: 'custom',
+          tireCompound: btn.dataset.mpCompound,
+        });
+        this._syncSetupUi();
+        this._syncCarStats(getCarSpec(this.selectedCarId));
+        this.callbacks.onMpSelectCar?.({ carId: this.selectedCarId, paintHex: this.selectedColor, setup: this.selectedSetup });
       });
     });
 
@@ -590,22 +742,46 @@ export class GameHUD {
     document.getElementById('btn-mp-results-leave')?.addEventListener('click', () => this.callbacks.onMpLeaveRoom?.());
   }
 
+  _syncSetupUi() {
+    const s = normalizeCarSetup(this.selectedSetup);
+    this.root.querySelectorAll('[data-setup-preset]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.setupPreset === s.preset);
+    });
+    this.root.querySelectorAll('[data-setup-compound]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.setupCompound === s.tireCompound);
+    });
+    const setSlider = (id, valId, sliderVal, textVal) => {
+      const inp = document.getElementById(id);
+      const lbl = document.getElementById(valId);
+      if (inp) inp.value = String(Math.round(sliderVal));
+      if (lbl) lbl.textContent = textVal;
+    };
+    setSlider('tune-engine-map', 'val-tune-engine', s.engineMap, s.engineMap > 0 ? 'QUAL' : s.engineMap < 0 ? 'END' : 'RACE');
+    setSlider('tune-brake-bias', 'val-tune-bias', s.brakeBalance, `${s.brakeBalance}% F`);
+    setSlider('tune-susp', 'val-tune-susp', s.suspStiffness, `${s.suspStiffness >= 0 ? '+' : ''}${s.suspStiffness}`);
+    setSlider('tune-height', 'val-tune-height', s.rideHeight, `${s.rideHeight * 12} mm`);
+    setSlider('tune-aero', 'val-tune-aero', s.downforce, `${s.downforce >= 0 ? '+' : ''}${(s.downforce * 1.8).toFixed(1)}°`);
+    setSlider('tune-gear', 'val-tune-gear', s.gearSpread, s.gearSpread > 0 ? `+${s.gearSpread} TALL` : s.gearSpread < 0 ? `${s.gearSpread} SHRT` : 'STD');
+  }
+
   _syncCarStats(spec) {
     const titleEl = document.getElementById('showroom-car-name');
     if (titleEl) titleEl.textContent = spec.name;
     const classEl = document.getElementById('showroom-car-class');
     if (classEl) classEl.textContent = spec.classLabel;
 
-    document.getElementById('stat-speed').style.width = `${spec.topSpeedRating}%`;
-    document.getElementById('val-speed').textContent = String(spec.topSpeedRating);
-    document.getElementById('stat-accel').style.width = `${spec.accelRating}%`;
-    document.getElementById('val-accel').textContent = String(spec.accelRating);
-    document.getElementById('stat-hand').style.width = `${spec.handlingRating}%`;
-    document.getElementById('val-hand').textContent = String(spec.handlingRating);
+    const eff = computeEffectiveRatings(spec, this.selectedSetup);
+    document.getElementById('stat-speed').style.width = `${eff.topSpeedRating}%`;
+    document.getElementById('val-speed').textContent = String(eff.topSpeedRating);
+    document.getElementById('stat-accel').style.width = `${eff.accelRating}%`;
+    document.getElementById('val-accel').textContent = String(eff.accelRating);
+    document.getElementById('stat-hand').style.width = `${eff.handlingRating}%`;
+    document.getElementById('val-hand').textContent = String(eff.handlingRating);
 
     this.root.querySelectorAll('[data-color]').forEach((b) => {
       b.classList.toggle('active', Number(b.dataset.color) === spec.defaultColor);
     });
+    this._syncSetupUi();
   }
 
   setLoadingProgress(pct, label) {
@@ -644,6 +820,18 @@ export class GameHUD {
     if (badge) {
       badge.textContent = enabled ? 'TC ON' : 'TC OFF';
       badge.className = `status-pill ${enabled ? 'active-cyan' : 'active-amber'}`;
+    }
+  }
+
+  setHeadlightsLabel(enabled) {
+    const btn = document.getElementById('btn-lights');
+    if (btn) {
+      btn.textContent = enabled ? 'LIGHTS ON' : 'LIGHTS OFF';
+      btn.classList.toggle('active', Boolean(enabled));
+    }
+    const pill = document.getElementById('hud-pill-lights');
+    if (pill) {
+      pill.classList.toggle('active-cyan', Boolean(enabled));
     }
   }
 
@@ -947,6 +1135,8 @@ export class GameHUD {
       const bDrift = Boolean(v.drifting);
       const bOff = Boolean(v.offTrack);
       const bTun = Boolean(inTunnel);
+      const brkTempState = (v.brakeTemp || 0) > 0.65 ? 2 : (v.brakeTemp || 0) > 0.35 ? 1 : 0;
+      const dmgPct = Math.round((v.damage || 0) * 100);
       if (bBrake !== prev.bBrake) {
         prev.bBrake = bBrake;
         document.getElementById('hud-pill-brake')?.classList.toggle('active-red', bBrake);
@@ -958,6 +1148,25 @@ export class GameHUD {
       if (bOff !== prev.bOff) {
         prev.bOff = bOff;
         document.getElementById('hud-pill-offroad')?.classList.toggle('active-red', bOff);
+      }
+      if (brkTempState !== prev.brkTempState) {
+        prev.brkTempState = brkTempState;
+        const brktEl = document.getElementById('hud-pill-brkt');
+        if (brktEl) {
+          brktEl.textContent = brkTempState === 2 ? 'BRK HOT' : brkTempState === 1 ? 'BRK WARM' : 'BRK OK';
+          brktEl.classList.toggle('active-amber', brkTempState === 1);
+          brktEl.classList.toggle('active-red', brkTempState === 2);
+        }
+      }
+      if (dmgPct !== prev.dmgPct) {
+        prev.dmgPct = dmgPct;
+        const dmgEl = document.getElementById('hud-pill-dmg');
+        if (dmgEl) {
+          dmgEl.classList.toggle('hidden', dmgPct < 5);
+          dmgEl.textContent = `DMG ${dmgPct}%`;
+          dmgEl.classList.toggle('active-amber', dmgPct >= 5 && dmgPct < 45);
+          dmgEl.classList.toggle('active-red', dmgPct >= 45);
+        }
       }
       if (bTun !== prev.bTun) {
         prev.bTun = bTun;

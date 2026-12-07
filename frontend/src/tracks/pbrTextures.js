@@ -886,3 +886,172 @@ export function createSponsorBannerTexture(brandName, subtitle, bgHex, accentHex
   tex.anisotropy = 8;
   return tex;
 }
+
+let _cachedRotorTextures = null;
+/**
+ * Ventilated cross-drilled GT3 steel/carbon-ceramic brake rotor diffuse + radial normal map.
+ */
+export function createBrakeRotorTextures(size = 256) {
+  if (_cachedRotorTextures || typeof document === 'undefined') return _cachedRotorTextures;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const img = ctx.createImageData(size, size);
+  const out = img.data;
+  const heightBuf = new Float32Array(size * size);
+  const half = size * 0.5;
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const dx = (x - half) / half;
+      const dy = (y - half) / half;
+      const rad = Math.hypot(dx, dy);
+      const ang = Math.atan2(dy, dx);
+      const idx = (y * size + x) * 4;
+
+      if (rad < 0.44) {
+        out[idx] = 42;
+        out[idx + 1] = 45;
+        out[idx + 2] = 52;
+        out[idx + 3] = 255;
+        heightBuf[y * size + x] = 0.25;
+      } else if (rad > 0.96) {
+        out[idx] = 68;
+        out[idx + 1] = 72;
+        out[idx + 2] = 78;
+        out[idx + 3] = 255;
+        heightBuf[y * size + x] = 0.45;
+      } else {
+        const brush = Math.sin(rad * 190) * 0.06 + (hash2d(x, y, 711) - 0.5) * 0.04;
+        const slotVal = Math.sin(ang * 10 + rad * 7.5);
+        const isSlot = slotVal > 0.92;
+        const tone = isSlot ? 0.34 : 0.72 + brush;
+        out[idx] = Math.round(176 * tone);
+        out[idx + 1] = Math.round(182 * tone);
+        out[idx + 2] = Math.round(192 * tone);
+        out[idx + 3] = 255;
+        heightBuf[y * size + x] = isSlot ? 0.12 : 0.72 + brush;
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+
+  const normalMap = heightBufferToNormalTexture(heightBuf, size, 1.4, 1, 1);
+  _cachedRotorTextures = { map, normalMap };
+  return _cachedRotorTextures;
+}
+
+let _cachedTireNormal = null;
+/**
+ * Subtle high-frequency motorsport slick rubber micro-grain normal map.
+ */
+export function createTireSurfaceNormalMap(size = 128) {
+  if (_cachedTireNormal || typeof document === 'undefined') return _cachedTireNormal;
+  const heightBuf = new Float32Array(size * size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const fine = hash2d(x, y, 811) * 0.6 + hash2d(x >> 1, y, 823) * 0.4;
+      const rib = Math.sin((x / size) * Math.PI * 16) * 0.14;
+      heightBuf[y * size + x] = 0.5 + (fine - 0.5) * 0.35 + rib;
+    }
+  }
+  _cachedTireNormal = heightBufferToNormalTexture(heightBuf, size, 0.55, 4, 4);
+  return _cachedTireNormal;
+}
+
+let _cachedHeadlightPoolTex = null;
+/**
+ * Soft dual-beam GT3 racing headlight road projection texture.
+ */
+export function createHeadlightBeamTexture(size = 128) {
+  if (_cachedHeadlightPoolTex || typeof document === 'undefined') return _cachedHeadlightPoolTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.globalCompositeOperation = 'lighter';
+  for (const bx of [size * 0.34, size * 0.66]) {
+    const grad = ctx.createRadialGradient(bx, size * 0.92, size * 0.02, bx, size * 0.45, size * 0.52);
+    grad.addColorStop(0.0, 'rgba(244, 249, 255, 0.65)');
+    grad.addColorStop(0.35, 'rgba(224, 240, 255, 0.32)');
+    grad.addColorStop(0.8, 'rgba(200, 226, 255, 0.08)');
+    grad.addColorStop(1.0, 'rgba(200, 226, 255, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  _cachedHeadlightPoolTex = tex;
+  return _cachedHeadlightPoolTex;
+}
+
+let _cachedScratchTex = null;
+/**
+ * Reversible clearcoat scuff/scrape overlay texture for post-impact collision damage feedback.
+ */
+export function createScratchDecalTexture(size = 128) {
+  if (_cachedScratchTex || typeof document === 'undefined') return _cachedScratchTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, size, size);
+  for (let i = 0; i < 42; i += 1) {
+    const y0 = size * (0.2 + hash2d(i, 1, 919) * 0.6);
+    const x0 = size * (0.05 + hash2d(i, 2, 919) * 0.45);
+    const len = size * (0.2 + hash2d(i, 3, 919) * 0.45);
+    const dark = hash2d(i, 4, 919) > 0.42;
+    ctx.strokeStyle = dark
+      ? `rgba(24, 26, 32, ${0.42 + hash2d(i, 5, 919) * 0.42})`
+      : `rgba(226, 232, 240, ${0.28 + hash2d(i, 6, 919) * 0.36})`;
+    ctx.lineWidth = 1 + hash2d(i, 7, 919) * 2.4;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x0 + len, y0 + (hash2d(i, 8, 919) - 0.5) * 14);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  _cachedScratchTex = tex;
+  return _cachedScratchTex;
+}
+
+let _cachedFlameTex = null;
+/**
+ * Crisp blue-orange exhaust backfire pop flash sprite texture.
+ */
+export function createExhaustFlameTexture(size = 64) {
+  if (_cachedFlameTex || typeof document === 'undefined') return _cachedFlameTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, size, size);
+  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.03, size * 0.5, size * 0.5, size * 0.48);
+  grad.addColorStop(0.0, 'rgba(255, 250, 235, 1.0)');
+  grad.addColorStop(0.28, 'rgba(255, 165, 55, 0.92)');
+  grad.addColorStop(0.58, 'rgba(95, 165, 255, 0.52)');
+  grad.addColorStop(1.0, 'rgba(40, 80, 220, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  _cachedFlameTex = tex;
+  return _cachedFlameTex;
+}

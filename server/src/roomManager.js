@@ -6,6 +6,7 @@ import {
   isValidRoomId,
   normalizeRoomId,
   sanitizeCarId,
+  sanitizeCarSetup,
   sanitizeNickname,
   sanitizePaintHex,
   sanitizeTotalLaps,
@@ -122,7 +123,7 @@ export class RoomManager {
     this.rooms.delete(room.roomId);
   }
 
-  createRoom({ socketId, nickname, carId, paintHex, totalLaps } = {}) {
+  createRoom({ socketId, nickname, carId, paintHex, totalLaps, setup } = {}) {
     // Detach socket from any previous room before creating a fresh room
     if (this.socketToPlayer.has(socketId)) {
       this.leaveRoomBySocket(socketId);
@@ -132,6 +133,7 @@ export class RoomManager {
     const safeNick = sanitizeNickname(nickname, 'Host Driver');
     const safeCar = sanitizeCarId(carId);
     const safeColor = sanitizePaintHex(paintHex);
+    const safeSetup = sanitizeCarSetup(setup);
     const safeLaps = sanitizeTotalLaps(totalLaps, this.config.defaultTotalLaps);
 
     const hostPlayer = createPlayerRecord({
@@ -139,6 +141,7 @@ export class RoomManager {
       nickname: safeNick,
       carId: safeCar,
       paintHex: safeColor,
+      setup: safeSetup,
       isHost: true,
       gridIndex: 0,
     });
@@ -171,7 +174,7 @@ export class RoomManager {
     };
   }
 
-  joinRoom({ socketId, roomId: rawRoomId, nickname, carId, paintHex, reconnectToken } = {}) {
+  joinRoom({ socketId, roomId: rawRoomId, nickname, carId, paintHex, setup, reconnectToken } = {}) {
     const roomId = normalizeRoomId(rawRoomId);
     if (!isValidRoomId(roomId)) {
       return { ok: false, code: 'INVALID_ROOM_ID', error: 'Invalid Room ID. Enter the 6-character room code.' };
@@ -241,6 +244,7 @@ export class RoomManager {
       nickname: safeNick,
       carId: sanitizeCarId(carId),
       paintHex: sanitizePaintHex(paintHex),
+      setup: sanitizeCarSetup(setup),
       isHost: false,
       gridIndex: room.players.length,
     });
@@ -257,7 +261,7 @@ export class RoomManager {
     };
   }
 
-  selectCar(socketId, { carId, paintHex } = {}) {
+  selectCar(socketId, { carId, paintHex, setup } = {}) {
     const found = this.getRoomPlayerBySocket(socketId);
     if (!found) return { ok: false, code: 'NOT_IN_ROOM', error: 'You are not connected to a room.' };
     const { room, player } = found;
@@ -266,6 +270,7 @@ export class RoomManager {
     }
     if (carId !== undefined) player.carId = sanitizeCarId(carId, player.carId);
     if (paintHex !== undefined) player.paintHex = sanitizePaintHex(paintHex, player.paintHex);
+    if (setup !== undefined) player.setup = sanitizeCarSetup(setup, player.setup);
     return { ok: true, room, player };
   }
 

@@ -351,3 +351,94 @@ test('Sequenced telemetry rejection, 6-player 20Hz sync & proximity-validated co
     await srv.close();
   }
 });
+
+test('GT3 Setup Validation & Telemetry Visual Sync across create/join/select_car/race:state', async () => {
+  const srv = createMultiplayerServer({
+    port: 0,
+    corsOrigin: '*',
+    reconnectWindowMs: 400,
+    countdownDurationMs: 80,
+    stateBroadcastHz: 25,
+  });
+  const port = await srv.listen(0, '127.0.0.1');
+  const url = `http://127.0.0.1:${port}`;
+  const host = createClient(url);
+  const guest = createClient(url);
+
+  try {
+    await Promise.all([waitForEvent(host, 'connect'), waitForEvent(guest, 'connect')]);
+
+    // Out-of-bounds setup must be sanitized/clamped cleanly
+    const created = await emitAck(host, 'room:create', {
+      nickname: 'SetupHost',
+      carId: 'ferrari-296-gt3',
+      setup: { preset: 'high-downforce', engineMap: 99, brakeBalance: 88, downforce: 10, tireCompound: 'soft', gearSpread: -9 },
+    });
+    assert.equal(created.ok, true);
+    const hostSetup = created.room.players[0].setup;
+    assert.equal(hostSetup.engineMap, 1);
+    assert.equal(hostSetup.brakeBalance, 64);
+    assert.equal(hostSetup.downforce, 2);
+    assert.equal(hostSetup.tireCompound, 'soft');
+    assert.equal(hostSetup.gearSpread, -2);
+
+    const joined = await emitAck(guest, 'room:join', {
+      roomId: created.room.roomId,
+      nickname: 'SetupGuest',
+      carId: 'lamborghini-huracan-gt3',
+      setup: { preset: 'wet', tireCompound: 'wet', rideHeight: 1 },
+    });
+    assert.equal(joined.ok, true);
+    assert.equal(joined.room.players[1].setup.preset, 'wet');
+    assert.equal(joined.room.players[1].setup.tireCompound, 'wet');
+
+    // Update setup in lobby & verify broadcast
+    const sel = await emitAck(guest, 'player:select_car', {
+      carId: 'bmw-m4-gt3',
+      paintHex: 0x2563eb,
+      setup: { preset: 'high-speed', downforce: -2, gearSpread: 2, tireCompound: 'medium' },
+    });
+    assert.equal(sel.ok, true);
+    const meGuest = sel.room.players.find((p) => p.nickname === 'SetupGuest');
+    assert.equal(meGuest.carId, 'bmw-m4-gt3');
+    assert.equal(meGuest.setup.preset, 'high-speed');
+    assert.equal(meGuest.setup.downforce, -2);
+
+    await emitAck(host, 'player:ready', { ready: true });
+    await emitAck(guest, 'player:ready', { ready: true });
+    await emitAck(host, 'race:start', {});
+    await waitForEvent(host, 'race:started');
+
+    guest.emit('player:telemetry', {
+      seq: 5,
+      x: 10,
+      y: 0.05,
+      z: 108,
+      speedMs: 52,
+      latAccel: 14.5,
+      reversing: false,
+      headlightsOn: false,
+      brakeTemp: 0.78,
+      exhaustFlash: 0.9,
+      damage: 0.32,
+      braking: true,
+    });
+
+    const snap = await waitForEvent(
+      host,
+      'race:state',
+      (s) => s.players.some((p) => p.nickname === 'SetupGuest' && p.brakeTemp > 0.7)
+    );
+    const gState = snap.players.find((p) => p.nickname === 'SetupGuest');
+    assert.equal(gState.headlightsOn, false);
+    assert.ok(Math.abs(gState.latAccel - 14.5) < 0.01);
+    assert.ok(Math.abs(gState.brakeTemp - 0.78) < 0.01);
+    assert.ok(Math.abs(gState.exhaustFlash - 0.9) < 0.01);
+    assert.ok(Math.abs(gState.damage - 0.32) < 0.01);
+    assert.equal(gState.setup.preset, 'high-speed');
+  } finally {
+    host?.disconnect();
+    guest?.disconnect();
+    await srv.close();
+  }
+});

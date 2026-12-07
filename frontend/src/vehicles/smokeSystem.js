@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const MAX_PUFFS = 48;
+const MAX_PUFFS = 72;
 const _tmpQuat = new THREE.Quaternion();
 const _tmpMat = new THREE.Matrix4();
 const _tmpPos = new THREE.Vector3();
@@ -90,8 +90,12 @@ export function createTireSmokeSystem(scene) {
     p.kind = kind;
     if (kind === 'spark') {
       p.life = 0.24 + Math.random() * 0.14;
-      p.size0 = 0.22;
-      p.size1 = 0.08;
+      p.size0 = 0.24;
+      p.size1 = 0.07;
+    } else if (kind === 'damage') {
+      p.life = 0.72 + Math.random() * 0.26;
+      p.size0 = 0.32;
+      p.size1 = 1.45;
     } else if (kind === 'dust') {
       p.life = 0.52 + Math.random() * 0.22;
       p.size0 = 0.55;
@@ -112,15 +116,33 @@ export function createTireSmokeSystem(scene) {
       for (let i = 0; i < racers.length; i += 1) {
         const r = racers[i];
         const v = r.vehicle;
-        if (!v || v.actualSpeedMs < 5.5) continue;
-        const isGravel = v.surfaceType === 'gravel';
-        const isSlipping = v.drifting || v.wheelSlip > 0.72 || (isGravel && v.actualSpeedMs > 7);
-        if (!isSlipping) continue;
+        if (!v) continue;
 
         const q = r.mesh.quaternion;
-        const halfTrack = (v.spec.trackHalfWidth || 0.84) * 0.92;
-        const rearZ = -((v.spec.wheelBase || 2.68) * 0.48);
         const vel = v.worldVel || { x: 0, y: 0, z: 0 };
+
+        // Emit subtle engine bay steam/smoke when vehicle suffers heavy chassis damage
+        const dmg = v.damage || 0;
+        if (dmg > 0.60 && Math.random() < (dmg - 0.50) * 1.4) {
+          _rearOffset.set((Math.random() - 0.5) * 0.35, 0.86, (v.spec.chassisCenterZ || 0) + 0.9).applyQuaternion(q);
+          spawnAt(
+            r.mesh.position.x + _rearOffset.x,
+            r.mesh.position.y + _rearOffset.y,
+            r.mesh.position.z + _rearOffset.z,
+            vel.x * 0.22 + (Math.random() - 0.5) * 0.45,
+            1.15 + Math.random() * 0.7,
+            vel.z * 0.22 + (Math.random() - 0.5) * 0.45,
+            'damage'
+          );
+        }
+
+        if (v.actualSpeedMs < 5.5) continue;
+        const isGravel = v.surfaceType === 'gravel' || v.surfaceType === 'grass';
+        const isSlipping = v.drifting || v.wheelSlip > 0.74 || (v.surfaceType === 'gravel' && v.actualSpeedMs > 7);
+        if (!isSlipping) continue;
+
+        const halfTrack = (v.spec.rearTrackHalfWidth || v.spec.trackHalfWidth || 0.84) * 0.95;
+        const rearZ = -((v.spec.wheelBase || 2.68) * 0.48);
 
         for (const side of [-1, 1]) {
           if (!r.isPlayer && Math.random() > 0.55) continue;
@@ -182,6 +204,8 @@ export function createTireSmokeSystem(scene) {
         mesh.setMatrixAt(activeIdx, _tmpMat);
         if (p.kind === 'spark') {
           _tmpCol.setRGB(1.0 * fade, 0.72 * fade, 0.22 * fade);
+        } else if (p.kind === 'damage') {
+          _tmpCol.setRGB(0.32 * fade, 0.34 * fade, 0.38 * fade);
         } else if (p.kind === 'dust') {
           _tmpCol.setRGB(0.84 * fade, 0.74 * fade, 0.54 * fade);
         } else {

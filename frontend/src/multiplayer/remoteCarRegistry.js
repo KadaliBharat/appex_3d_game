@@ -101,6 +101,7 @@ export class RemoteCarRegistry {
     this.physics = physics;
     this.entries = new Map(); // playerId -> entry
     this.currentInterpDelayMs = MIN_INTERP_DELAY_MS;
+    this.sunsetMode = false;
     this._cachedList = [];
     this._listDirty = true;
   }
@@ -109,13 +110,18 @@ export class RemoteCarRegistry {
     this.physics = physics;
   }
 
-  _buildCarMesh(carId, paintHex, nickname, connected) {
+  setSunsetMode(sunset) {
+    this.sunsetMode = Boolean(sunset);
+  }
+
+  _buildCarMesh(carId, paintHex, nickname, connected, setup = null) {
     const mesh = createSportsCar(carId, {
       color: paintHex,
       flakeNormalMap: this.flakeNormalMap,
       useLod: true,
       allowShadows: true,
       lodDistances: [0, 16, 40],
+      setup,
     });
     mesh.traverse((obj) => {
       if (obj.isMesh) {
@@ -172,9 +178,16 @@ export class RemoteCarRegistry {
       rpm: 950,
       gear: 1,
       steerAngle: 0,
+      latAccel: 0,
+      longAccel: 0,
       braking: false,
+      reversing: false,
+      headlightsOn: true,
       drifting: false,
       offTrack: false,
+      brakeTemp: 0,
+      exhaustFlash: 0,
+      damage: 0,
     };
   }
 
@@ -198,7 +211,7 @@ export class RemoteCarRegistry {
 
       let entry = this.entries.get(p.playerId);
       if (!entry) {
-        const { mesh, labelSprite } = this._buildCarMesh(p.carId, p.paintHex, p.nickname, p.connected);
+        const { mesh, labelSprite } = this._buildCarMesh(p.carId, p.paintHex, p.nickname, p.connected, p.setup);
         mesh.position.set(pos.x, pos.y, pos.z);
         mesh.quaternion.set(q.x, q.y, q.z, q.w);
 
@@ -214,6 +227,7 @@ export class RemoteCarRegistry {
           isRemote: true,
           carId: p.carId,
           paintHex: p.paintHex,
+          setup: p.setup || null,
           carSpec: spec,
           slot,
           mesh,
@@ -233,12 +247,19 @@ export class RemoteCarRegistry {
             worldVel,
             speedMs: p.speedMs || 0,
             actualSpeedMs: p.speedMs || 0,
+            longAccel: 0,
+            latAccel: p.latAccel || 0,
             rpm: p.rpm || 950,
             gear: p.gear || 1,
             steerAngle: p.steerAngle || 0,
             braking: Boolean(p.braking),
+            reversing: Boolean(p.reversing),
+            headlightsOn: p.headlightsOn !== false,
             drifting: Boolean(p.drifting),
             offTrack: Boolean(p.offTrack),
+            brakeTemp: p.brakeTemp || 0,
+            exhaustFlash: p.exhaustFlash || 0,
+            damage: p.damage || 0,
             surfaceType: 'asphalt',
             wheelSlip: p.drifting ? 1.1 : 0,
             chassisBody: {
@@ -255,17 +276,24 @@ export class RemoteCarRegistry {
         if (entry.carId !== p.carId) {
           this._disposeEntryMesh(entry);
           this._detachRemoteCollider(entry);
-          const rebuilt = this._buildCarMesh(p.carId, p.paintHex, p.nickname, p.connected);
+          const rebuilt = this._buildCarMesh(p.carId, p.paintHex, p.nickname, p.connected, p.setup);
           entry.mesh = rebuilt.mesh;
           entry.labelSprite = rebuilt.labelSprite;
           entry.carId = p.carId;
           entry.carSpec = spec;
           entry.vehicle.spec = spec;
+          entry.setup = p.setup || null;
           entry.mesh.position.copy(entry.vehicle.currPos);
           entry.mesh.quaternion.copy(entry.vehicle.currQuat);
           entry.remotePhysics = this._attachRemoteCollider(entry);
-        } else if (entry.paintHex !== p.paintHex) {
-          entry.mesh.userData?.setPaintColor?.(p.paintHex);
+        } else {
+          if (entry.paintHex !== p.paintHex) {
+            entry.mesh.userData?.setPaintColor?.(p.paintHex);
+          }
+          if (p.setup) {
+            entry.setup = p.setup;
+            entry.mesh.userData?.applySetupVisual?.(p.setup);
+          }
         }
         entry.paintHex = p.paintHex;
         entry.name = p.nickname;
@@ -308,9 +336,16 @@ export class RemoteCarRegistry {
       snap.rpm = p.rpm || 950;
       snap.gear = p.gear || 1;
       snap.steerAngle = p.steerAngle || 0;
+      snap.latAccel = p.latAccel || 0;
+      snap.longAccel = last ? Math.max(-25, Math.min(20, (p.speedMs - last.speedMs) / Math.max(0.02, (stamp - last.t) * 0.001))) : 0;
       snap.braking = Boolean(p.braking);
+      snap.reversing = Boolean(p.reversing);
+      snap.headlightsOn = p.headlightsOn !== false;
       snap.drifting = Boolean(p.drifting);
       snap.offTrack = Boolean(p.offTrack);
+      snap.brakeTemp = p.brakeTemp || 0;
+      snap.exhaustFlash = p.exhaustFlash || 0;
+      snap.damage = p.damage || 0;
       entry.snapshots.push(snap);
 
       if (entry.snapshots.length > MAX_SNAPSHOT_BUFFER) {
@@ -361,9 +396,16 @@ export class RemoteCarRegistry {
           v.speedMs = s0.speedMs;
           v.rpm = s0.rpm;
           v.steerAngle = s0.steerAngle;
+          v.latAccel = s0.latAccel;
+          v.longAccel = s0.longAccel;
           v.braking = s0.braking;
+          v.reversing = s0.reversing;
+          v.headlightsOn = s0.headlightsOn;
           v.drifting = s0.drifting;
           v.offTrack = s0.offTrack;
+          v.brakeTemp = s0.brakeTemp;
+          v.exhaustFlash = s0.exhaustFlash;
+          v.damage = s0.damage;
         } else if (renderTime <= s1.t) {
           const span = Math.max(1, s1.t - s0.t);
           const alpha = Math.max(0, Math.min(1, (renderTime - s0.t) / span));
@@ -373,9 +415,16 @@ export class RemoteCarRegistry {
           v.speedMs = s0.speedMs + (s1.speedMs - s0.speedMs) * alpha;
           v.rpm = s0.rpm + (s1.rpm - s0.rpm) * alpha;
           v.steerAngle = s0.steerAngle + (s1.steerAngle - s0.steerAngle) * alpha;
+          v.latAccel = s0.latAccel + (s1.latAccel - s0.latAccel) * alpha;
+          v.longAccel = s0.longAccel + (s1.longAccel - s0.longAccel) * alpha;
           v.braking = s1.braking;
+          v.reversing = s1.reversing;
+          v.headlightsOn = s1.headlightsOn;
           v.drifting = s1.drifting;
           v.offTrack = s1.offTrack;
+          v.brakeTemp = s0.brakeTemp + (s1.brakeTemp - s0.brakeTemp) * alpha;
+          v.exhaustFlash = s1.exhaustFlash;
+          v.damage = s1.damage;
         } else {
           // Bounded damped extrapolation to bridge short packet stalls without overshooting corners
           const extrapMs = Math.min(MAX_EXTRAPOLATE_MS, Math.max(0, renderTime - s1.t));
@@ -387,9 +436,16 @@ export class RemoteCarRegistry {
           v.speedMs = s1.speedMs * damp;
           v.rpm = s1.rpm;
           v.steerAngle = s1.steerAngle;
+          v.latAccel = s1.latAccel;
+          v.longAccel = s1.longAccel;
           v.braking = s1.braking;
+          v.reversing = s1.reversing;
+          v.headlightsOn = s1.headlightsOn;
           v.drifting = s1.drifting;
           v.offTrack = s1.offTrack;
+          v.brakeTemp = s1.brakeTemp;
+          v.exhaustFlash = s1.exhaustFlash;
+          v.damage = s1.damage;
         }
 
         const distSq = v.currPos.distanceToSquared(_tmpPos);
@@ -422,8 +478,15 @@ export class RemoteCarRegistry {
           dt: safeDt,
           speed: v.speedMs,
           steerAngle: v.steerAngle,
-          accel: 0,
+          accel: v.longAccel || 0,
+          latAccel: v.latAccel || 0,
           braking: v.braking,
+          reversing: Boolean(v.reversing),
+          headlightsOn: v.headlightsOn !== false,
+          sunsetMode: this.sunsetMode,
+          brakeTemp: v.brakeTemp || 0,
+          exhaustFlash: v.exhaustFlash || 0,
+          damage: v.damage || 0,
         });
       }
     }

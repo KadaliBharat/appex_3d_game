@@ -35,6 +35,18 @@ function hannWeight(normRpm, center, halfWidth) {
   return Math.cos((dist / halfWidth) * (Math.PI * 0.5));
 }
 
+export function computeCharacterEqParams(eqPreset = {}) {
+  return {
+    lowFreq: clamp(Number(eqPreset.lowFreq ?? 145), 75, 280),
+    lowDb: clamp(Number(eqPreset.lowDb ?? 1.5), -6, 8),
+    midFreq: clamp(Number(eqPreset.midHz ?? 1150), 380, 3200),
+    midDb: clamp(Number(eqPreset.midDb ?? 1.8), -4, 7),
+    midQ: clamp(Number(eqPreset.midQ ?? 1.05), 0.5, 2.5),
+    airFreq: clamp(Number(eqPreset.airHz ?? 3400), 2200, 6500),
+    airDb: clamp(Number(eqPreset.airDb ?? 1.0), -5, 6),
+  };
+}
+
 /**
  * Computes smooth crossfade gains & bounded playback rates for the multi-layer engine stem bank.
  */
@@ -48,6 +60,10 @@ export function computeEngineLayerState({
   boosting = false,
   longAccel = 0,
   layerRefRpms = null,
+  atLimiter = false,
+  isShifting = false,
+  limiterPulse = 1,
+  eqPreset = null,
 }) {
   const safeMax = Math.max(3000, maxRpm);
   const safeIdle = Math.max(650, Math.min(idleRpm, safeMax * 0.25));
@@ -101,21 +117,42 @@ export function computeEngineLayerState({
   };
 
   const rate = (ref, minR = 0.78, maxR = 1.26) => clamp(rpm / Math.max(500, ref), minR, maxR);
-  // Throttle-reactive induction aperture: subdued warm rumble off-gas, open racing bark under load
-  const inductionCutoffHz = Math.round(clamp(1650 + posThrottle * 7400 + clampedNorm * 1450 + (boosting ? 1200 : 0), 1400, 10800));
-  const exhaustBarkDb = Number((posThrottle * 3.6 + clampedNorm * 1.4 + (boosting ? 1.2 : 0) - decelFactor * 1.6).toFixed(2));
+  // Throttle-reactive induction aperture + sequential ignition-cut / soft rev-limiter pulse
+  const limiterDuck = atLimiter ? 0.72 + 0.28 * clamp(limiterPulse, 0, 1) : 1;
+  const shiftCutDuck = isShifting ? 0.68 : 1;
+  const loadEnvelope = limiterDuck * shiftCutDuck;
+
+  const eq = computeCharacterEqParams(eqPreset || {});
+  const inductionCutoffHz = Math.round(
+    clamp(
+      1650 + posThrottle * 7400 + clampedNorm * 1450 + (boosting ? 1200 : 0) + (atLimiter ? 450 : 0),
+      1400,
+      10800
+    )
+  );
+  const exhaustBarkDb = Number(
+    (
+      eq.midDb * 0.45 +
+      posThrottle * 3.6 +
+      clampedNorm * 1.4 +
+      (boosting ? 1.2 : 0) +
+      (atLimiter ? 0.8 : 0) -
+      decelFactor * 1.6
+    ).toFixed(2)
+  );
 
   return {
     normRpm: clampedNorm,
     inductionCutoffHz,
     exhaustBarkDb,
+    eq,
     gains: {
       idle: clamp(idleRawGain * normScale * (1 - decelFactor * 0.55), 0, 0.95),
-      low: clamp(lowRaw * normScale * masterPresence, 0, 0.95),
-      mid: clamp(midRaw * normScale * masterPresence, 0, 0.95),
-      high: clamp(highRaw * normScale * (0.64 + 0.32 * posThrottle + (boosting ? 0.08 : 0)) * (1 - decelFactor * 0.35), 0, 0.95),
-      redline: clamp(redRaw * normScale * (0.70 + 0.28 * posThrottle + (boosting ? 0.10 : 0)) * (1 - decelFactor * 0.35), 0, 0.98),
-      accel_load: clamp(accelLoadFactor * hannWeight(Math.max(0.28, clampedNorm), 0.62, 0.56) * 0.44, 0, 0.46),
+      low: clamp(lowRaw * normScale * masterPresence * loadEnvelope, 0, 0.95),
+      mid: clamp(midRaw * normScale * masterPresence * loadEnvelope, 0, 0.95),
+      high: clamp(highRaw * normScale * (0.64 + 0.32 * posThrottle + (boosting ? 0.08 : 0)) * (1 - decelFactor * 0.35) * loadEnvelope, 0, 0.95),
+      redline: clamp(redRaw * normScale * (0.70 + 0.28 * posThrottle + (boosting ? 0.10 : 0)) * (1 - decelFactor * 0.35) * limiterDuck, 0, 0.98),
+      accel_load: clamp(accelLoadFactor * hannWeight(Math.max(0.28, clampedNorm), 0.62, 0.56) * 0.44 * loadEnvelope, 0, 0.46),
       decel: clamp(decelFactor * 0.56, 0, 0.58),
     },
     rates: {

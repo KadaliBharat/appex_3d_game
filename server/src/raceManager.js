@@ -98,11 +98,17 @@ export class MultiplayerRaceManager {
     player.rpm = clean.rpm;
     player.gear = clean.gear;
     player.steerAngle = clean.steerAngle;
+    player.latAccel = clean.latAccel;
     player.braking = clean.braking;
+    player.reversing = clean.reversing;
+    player.headlightsOn = clean.headlightsOn;
     player.drifting = clean.drifting;
     player.offTrack = clean.offTrack;
     player.boosting = clean.boosting;
     player.wrongWay = clean.wrongWay;
+    player.brakeTemp = clean.brakeTemp;
+    player.exhaustFlash = clean.exhaustFlash;
+    player.damage = clean.damage;
 
     if (!player.finished) {
       player.lap = clean.lap;

@@ -88,6 +88,7 @@ export function registerSocketHandlers(io, { config, roomManager, raceManager })
         carId: payload?.carId,
         paintHex: payload?.paintHex,
         totalLaps: payload?.totalLaps,
+        setup: payload?.setup,
       });
 
       socket.join(res.room.roomId);
@@ -116,6 +117,7 @@ export function registerSocketHandlers(io, { config, roomManager, raceManager })
         nickname: payload.nickname,
         carId: payload.carId,
         paintHex: payload.paintHex,
+        setup: payload.setup,
         reconnectToken: payload.reconnectToken,
       });
 

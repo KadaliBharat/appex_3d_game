@@ -37,6 +37,27 @@ export function sanitizePaintHex(raw, fallback = 0xf1f5f9) {
   return num;
 }
 
+export const VALID_SETUP_PRESETS = ['balanced', 'high-speed', 'high-downforce', 'wet', 'custom'];
+export const VALID_TIRE_COMPOUNDS = ['soft', 'medium', 'wet'];
+
+export const DEFAULT_CAR_SETUP = Object.freeze({
+  preset: 'balanced',
+  engineMap: 0,
+  brakeBalance: 56,
+  suspStiffness: 0,
+  rideHeight: 0,
+  downforce: 0,
+  tireCompound: 'medium',
+  gearSpread: 0,
+});
+
+const PRESET_SETUPS = {
+  balanced: { preset: 'balanced', engineMap: 0, brakeBalance: 56, suspStiffness: 0, rideHeight: 0, downforce: 0, tireCompound: 'medium', gearSpread: 0 },
+  'high-speed': { preset: 'high-speed', engineMap: 1, brakeBalance: 57, suspStiffness: 1, rideHeight: -1, downforce: -2, tireCompound: 'medium', gearSpread: 2 },
+  'high-downforce': { preset: 'high-downforce', engineMap: 1, brakeBalance: 55, suspStiffness: 2, rideHeight: -1, downforce: 2, tireCompound: 'soft', gearSpread: -2 },
+  wet: { preset: 'wet', engineMap: -1, brakeBalance: 59, suspStiffness: -2, rideHeight: 1, downforce: 1, tireCompound: 'wet', gearSpread: -1 },
+};
+
 export function sanitizeTotalLaps(raw, fallback = 3) {
   const num = Number(raw);
   if (!Number.isFinite(num)) return fallback;
@@ -51,6 +72,34 @@ function finiteOr(val, def) {
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
+}
+
+export function sanitizeCarSetup(raw, fallback = DEFAULT_CAR_SETUP) {
+  const base = fallback && typeof fallback === 'object' ? fallback : DEFAULT_CAR_SETUP;
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_CAR_SETUP, ...base };
+  }
+  const presetRaw = typeof raw.preset === 'string' && VALID_SETUP_PRESETS.includes(raw.preset)
+    ? raw.preset
+    : base.preset || 'balanced';
+  const seed = presetRaw !== 'custom' && PRESET_SETUPS[presetRaw] && raw.engineMap === undefined && raw.downforce === undefined
+    ? PRESET_SETUPS[presetRaw]
+    : base;
+
+  const compoundRaw = typeof raw.tireCompound === 'string' && VALID_TIRE_COMPOUNDS.includes(raw.tireCompound)
+    ? raw.tireCompound
+    : seed.tireCompound || 'medium';
+
+  return {
+    preset: presetRaw,
+    engineMap: Math.round(clamp(finiteOr(raw.engineMap, seed.engineMap ?? 0), -1, 1)),
+    brakeBalance: Math.round(clamp(finiteOr(raw.brakeBalance, seed.brakeBalance ?? 56), 50, 64)),
+    suspStiffness: Math.round(clamp(finiteOr(raw.suspStiffness, seed.suspStiffness ?? 0), -2, 2)),
+    rideHeight: Math.round(clamp(finiteOr(raw.rideHeight, seed.rideHeight ?? 0), -1, 1)),
+    downforce: Math.round(clamp(finiteOr(raw.downforce, seed.downforce ?? 0), -2, 2)),
+    tireCompound: compoundRaw,
+    gearSpread: Math.round(clamp(finiteOr(raw.gearSpread, seed.gearSpread ?? 0), -2, 2)),
+  };
 }
 
 export function sanitizeTelemetry(raw, prevPlayer) {
@@ -112,11 +161,17 @@ export function sanitizeTelemetry(raw, prevPlayer) {
     rpm: clamp(finiteOr(raw.rpm, 950), 500, 12000),
     gear: typeof raw.gear === 'string' ? raw.gear.slice(0, 2) : clamp(Math.round(finiteOr(raw.gear, 1)), 1, 8),
     steerAngle: clamp(finiteOr(raw.steerAngle, 0), -0.9, 0.9),
+    latAccel: clamp(finiteOr(raw.latAccel, prevPlayer.latAccel ?? 0), -35, 35),
     braking: Boolean(raw.braking),
+    reversing: Boolean(raw.reversing),
+    headlightsOn: raw.headlightsOn === undefined ? (prevPlayer.headlightsOn ?? true) : Boolean(raw.headlightsOn),
     drifting: Boolean(raw.drifting),
     offTrack: Boolean(raw.offTrack),
     boosting: Boolean(raw.boosting),
     wrongWay: Boolean(raw.wrongWay),
+    brakeTemp: clamp(finiteOr(raw.brakeTemp, prevPlayer.brakeTemp ?? 0), 0, 1),
+    exhaustFlash: clamp(finiteOr(raw.exhaustFlash, 0), 0, 1),
+    damage: clamp(finiteOr(raw.damage, prevPlayer.damage ?? 0), 0, 1),
     lap,
     checkpoint,
     trackProgress,

@@ -3,6 +3,13 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SPORTS_CARS, getCarSpec } from './carSpecs.js';
+import {
+  createBrakeRotorTextures,
+  createExhaustFlameTexture,
+  createHeadlightBeamTexture,
+  createScratchDecalTexture,
+  createTireSurfaceNormalMap,
+} from '../tracks/pbrTextures.js';
 
 const _templateCache = new Map();
 const _dracoLoader = new DRACOLoader();
@@ -70,6 +77,14 @@ function isPaintMaterialName(name = '') {
   return n.includes('bodypaint') || n.includes('paint 1') || n === 'paint1';
 }
 
+function isLiveryMaterialName(name = '') {
+  return name.toLowerCase().includes('livery');
+}
+
+function isCarbonMaterialName(name = '') {
+  return name.toLowerCase().includes('carbon');
+}
+
 function isBrakeLightMaterialName(name = '') {
   const n = name.toLowerCase();
   return n.includes('taillight') || n.includes('brakelight');
@@ -81,13 +96,28 @@ function isHeadLightMaterialName(name = '') {
 }
 
 function isLightLensMaterialName(name = '') {
-  const n = name.toLowerCase();
-  return n.includes('lightlens');
+  return name.toLowerCase().includes('lightlens');
 }
 
 function isGlassMaterialName(name = '') {
   const n = name.toLowerCase();
   return n.includes('glass') && !n.includes('lens');
+}
+
+function isBrakeDiscMaterialName(name = '') {
+  return name.toLowerCase().includes('brakedisc');
+}
+
+function isBrakeCaliperMaterialName(name = '') {
+  return name.toLowerCase().includes('brakecaliper');
+}
+
+function isRimMaterialName(name = '') {
+  return name.toLowerCase() === 'rim' || name.toLowerCase().includes('wheelrim');
+}
+
+function isTireMaterialName(name = '') {
+  return name.toLowerCase() === 'tire' || name.toLowerCase().includes('rubber');
 }
 
 const WHEEL_SLOT_CANDIDATES = [
@@ -98,16 +128,60 @@ const WHEEL_SLOT_CANDIDATES = [
 ];
 
 /**
- * Wires independent steer knuckles (front wheels), spin hubs (tire + rim),
- * stationary brake calipers/rotors, clearcoat metallic paint, polycarbonate
- * light lenses, tinted windows, and brake glow materials for one template mesh.
+ * Adds ventilated slotted BrakeDisc + sculpted BrakeCaliper for models missing them (Ferrari 296 GT3).
+ */
+function ensureFallbackWheelBrakes(wheelIndex, spec, knucklePivot, spinPivot, discMat, caliperMat, isDetailLod) {
+  let hasDisc = false;
+  spinPivot.traverse((o) => {
+    if (!o.isMesh) return;
+    const ms = Array.isArray(o.material) ? o.material : [o.material];
+    if (ms.some((m) => isBrakeDiscMaterialName(m?.name))) hasDisc = true;
+  });
+
+  const isLeft = wheelIndex % 2 === 0;
+  const sideSign = isLeft ? 1 : -1;
+  const rWheel = wheelIndex < 2 ? (spec.frontWheelRadius || spec.wheelRadius) : (spec.rearWheelRadius || spec.wheelRadius);
+  const rotorR = Math.min(0.215, rWheel * 0.56);
+
+  if (spec.missingRotorFallback) {
+    // Replace flat oversized red ring plate inside Ferrari's BrakePad_* with crisp caliper block + true steel disc
+    for (const child of [...knucklePivot.children]) {
+      if (child === spinPivot) continue;
+      if ((child.name || '').toLowerCase().includes('brakepad')) {
+        child.visible = false;
+      }
+    }
+    if (isDetailLod) {
+      const calGeo = new THREE.BoxGeometry(0.056, 0.145, 0.088);
+      const calMesh = new THREE.Mesh(calGeo, caliperMat);
+      calMesh.position.set(sideSign * 0.022, 0.028, wheelIndex < 2 ? -rotorR * 0.72 : rotorR * 0.72);
+      calMesh.rotation.x = wheelIndex < 2 ? -0.22 : 0.22;
+      knucklePivot.add(calMesh);
+    }
+  }
+
+  if (!hasDisc) {
+    const discGeo = new THREE.CylinderGeometry(rotorR, rotorR, 0.024, isDetailLod ? 24 : 14);
+    discGeo.rotateZ(Math.PI * 0.5);
+    const discMesh = new THREE.Mesh(discGeo, discMat);
+    discMesh.position.set(sideSign * 0.02, 0, 0);
+    spinPivot.add(discMesh);
+  }
+}
+
+/**
+ * Wires independent steer knuckles (front wheels), spin hubs (tire + rotating rotor),
+ * stationary calipers, clearcoat paint & livery, PBR carbon/rim/tire materials,
+ * wing tilt pivot, exhaust pop flashes, reverse white indicators & reversible damage scuffs.
  */
 function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex = 0, allowShadows = true }) {
+  const chassisAnchor = new THREE.Group();
   const bodyPivot = new THREE.Group();
+  chassisAnchor.add(bodyPivot);
+
   const modelRoot = templateScene.clone(true);
   const scale = spec.modelScale || 1.0;
   modelRoot.scale.setScalar(scale);
-
   modelRoot.updateMatrixWorld(true);
   if (spec.modelFormat === 'glb-carconcept') {
     modelRoot.position.set(0, 0.015 * scale, 0);
@@ -117,10 +191,15 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
   const paintColor = new THREE.Color(color ?? spec.defaultColor);
   const sharedClonedMats = new Map();
   let primaryPaintMat = null;
+  const paintMats = [];
   const brakeLightMats = [];
-  let headlightMat = null;
+  const headlightMats = [];
+  const brakeDiscMats = [];
   const isDetailLod = lodIndex === 0;
   const castMainShadow = Boolean(allowShadows && lodIndex === 0);
+
+  const rotorTextures = isDetailLod ? createBrakeRotorTextures(256) : null;
+  const tireNormal = isDetailLod ? createTireSurfaceNormalMap(128) : null;
 
   modelRoot.traverse((obj) => {
     if (!obj.isMesh) return;
@@ -134,34 +213,123 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
 
       const mName = orig.name || '';
       if (isPaintMaterialName(mName)) {
+        const baseRough = spec.paintRoughness ?? 0.14;
         const cloned = isDetailLod
           ? new THREE.MeshPhysicalMaterial({
               color: paintColor.clone(),
               metalness: spec.paintMetalness ?? 0.42,
-              roughness: spec.paintRoughness ?? 0.15,
+              roughness: baseRough,
               clearcoat: spec.paintClearcoat ?? 1.0,
-              clearcoatRoughness: 0.04,
-              envMapIntensity: 1.45,
+              clearcoatRoughness: spec.paintClearcoatRoughness ?? 0.035,
+              envMapIntensity: 1.5,
               normalMap: flakeNormalMap || null,
-              normalScale: flakeNormalMap ? new THREE.Vector2(0.1, 0.1) : new THREE.Vector2(1, 1),
+              normalScale: flakeNormalMap ? new THREE.Vector2(0.09, 0.09) : new THREE.Vector2(1, 1),
             })
           : new THREE.MeshStandardMaterial({
               color: paintColor.clone(),
               metalness: spec.paintMetalness ?? 0.42,
-              roughness: Math.max(0.14, (spec.paintRoughness ?? 0.15) * 1.15),
+              roughness: Math.max(0.14, baseRough * 1.15),
               envMapIntensity: 1.35,
             });
         cloned.name = mName;
+        cloned.userData = { baseRoughness: baseRough, baseClearcoatRoughness: spec.paintClearcoatRoughness ?? 0.035 };
         primaryPaintMat = cloned;
+        paintMats.push(cloned);
+        sharedClonedMats.set(orig.uuid, cloned);
+        return cloned;
+      }
+
+      if (isLiveryMaterialName(mName)) {
+        const cloned = isDetailLod
+          ? new THREE.MeshPhysicalMaterial({
+              color: orig.color ? orig.color.clone() : new THREE.Color(0xffffff),
+              metalness: orig.metalness ?? 0.2,
+              roughness: Math.min(0.22, orig.roughness ?? 0.16),
+              clearcoat: 0.92,
+              clearcoatRoughness: 0.045,
+              envMapIntensity: 1.45,
+            })
+          : orig.clone();
+        cloned.name = mName;
+        sharedClonedMats.set(orig.uuid, cloned);
+        return cloned;
+      }
+
+      if (isCarbonMaterialName(mName)) {
+        const cloned = isDetailLod
+          ? new THREE.MeshPhysicalMaterial({
+              color: orig.color ? orig.color.clone() : new THREE.Color(0xffffff),
+              map: orig.map || null,
+              metalness: 0.14,
+              roughness: 0.28,
+              clearcoat: 0.62,
+              clearcoatRoughness: 0.16,
+              envMapIntensity: 1.35,
+            })
+          : orig.clone();
+        cloned.name = mName;
+        sharedClonedMats.set(orig.uuid, cloned);
+        return cloned;
+      }
+
+      if (isRimMaterialName(mName)) {
+        const cloned = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(spec.rimColor ?? 0x383f4a),
+          metalness: spec.rimMetalness ?? 0.90,
+          roughness: spec.rimRoughness ?? 0.22,
+          envMapIntensity: 1.55,
+        });
+        cloned.name = mName;
+        sharedClonedMats.set(orig.uuid, cloned);
+        return cloned;
+      }
+
+      if (isTireMaterialName(mName)) {
+        const cloned = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(0x14161a),
+          metalness: 0.04,
+          roughness: 0.78,
+          normalMap: tireNormal || null,
+          normalScale: tireNormal ? new THREE.Vector2(0.45, 0.45) : new THREE.Vector2(1, 1),
+          envMapIntensity: 0.85,
+        });
+        cloned.name = mName;
+        sharedClonedMats.set(orig.uuid, cloned);
+        return cloned;
+      }
+
+      if (isBrakeDiscMaterialName(mName)) {
+        const cloned = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(0x9aa2ad),
+          metalness: 0.94,
+          roughness: 0.24,
+          emissive: new THREE.Color(0xff4a10),
+          emissiveIntensity: 0.0,
+          envMapIntensity: 1.55,
+        });
+        cloned.name = mName;
+        brakeDiscMats.push(cloned);
+        sharedClonedMats.set(orig.uuid, cloned);
+        return cloned;
+      }
+
+      if (isBrakeCaliperMaterialName(mName)) {
+        const cloned = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(spec.caliperColor ?? 0xdc2626),
+          metalness: 0.54,
+          roughness: 0.24,
+          envMapIntensity: 1.35,
+        });
+        cloned.name = mName;
         sharedClonedMats.set(orig.uuid, cloned);
         return cloned;
       }
 
       if (isBrakeLightMaterialName(mName)) {
         const cloned = orig.clone();
-        cloned.color = new THREE.Color(0x991111);
-        cloned.emissive = new THREE.Color(0xff1e1e);
-        cloned.emissiveIntensity = 0.7;
+        cloned.color = new THREE.Color(0x8a0204);
+        cloned.emissive = new THREE.Color(0xe60004);
+        cloned.emissiveIntensity = 0.68;
         brakeLightMats.push(cloned);
         sharedClonedMats.set(orig.uuid, cloned);
         return cloned;
@@ -169,9 +337,9 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
 
       if (isHeadLightMaterialName(mName)) {
         const cloned = orig.clone();
-        cloned.emissive = new THREE.Color(0xf8fbff);
-        cloned.emissiveIntensity = 2.4;
-        headlightMat = cloned;
+        cloned.emissive = new THREE.Color(spec.headlightBeamColor || 0xf8fbff);
+        cloned.emissiveIntensity = 2.6;
+        headlightMats.push(cloned);
         sharedClonedMats.set(orig.uuid, cloned);
         return cloned;
       }
@@ -187,7 +355,7 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
               opacity: 0.14,
               clearcoat: 1.0,
               clearcoatRoughness: 0.03,
-              envMapIntensity: 1.8,
+              envMapIntensity: 1.85,
               depthWrite: false,
             })
           : new THREE.MeshStandardMaterial({
@@ -207,14 +375,14 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
         obj.castShadow = false;
         const cloned = isDetailLod
           ? new THREE.MeshPhysicalMaterial({
-              color: new THREE.Color(0x0b1522),
+              color: new THREE.Color(0x091320),
               metalness: 0.08,
-              roughness: 0.05,
+              roughness: 0.045,
               transparent: true,
-              opacity: 0.42,
+              opacity: 0.44,
               clearcoat: 1.0,
               clearcoatRoughness: 0.03,
-              envMapIntensity: 1.75,
+              envMapIntensity: 1.85,
               depthWrite: false,
               side: THREE.DoubleSide,
             })
@@ -229,13 +397,43 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
       }
 
       if (orig.isMeshStandardMaterial || orig.isMeshPhysicalMaterial) {
-        orig.envMapIntensity = Math.max(orig.envMapIntensity || 1.0, 1.35);
+        orig.envMapIntensity = Math.max(orig.envMapIntensity || 1.0, 1.38);
       }
       return orig;
     });
 
     obj.material = Array.isArray(obj.material) ? nextMats : nextMats[0];
   });
+
+  // Fallback BrakeDisc & BrakeCaliper materials if car lacked native rotors (e.g. Ferrari 296 GT3)
+  let fallbackDiscMat = null;
+  if (!brakeDiscMats.length || spec.missingRotorFallback) {
+    fallbackDiscMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0xffffff),
+      map: rotorTextures?.map || null,
+      normalMap: rotorTextures?.normalMap || null,
+      metalness: 0.90,
+      roughness: 0.28,
+      emissive: new THREE.Color(0xff4a10),
+      emissiveIntensity: 0.0,
+      envMapIntensity: 1.5,
+    });
+    brakeDiscMats.push(fallbackDiscMat);
+  }
+  const fallbackCaliperMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(spec.caliperColor ?? 0xdc2626),
+    metalness: 0.56,
+    roughness: 0.24,
+  });
+
+  // Unsprung Wheels Container moves onto chassisAnchor so sprung body roll/pitch NEVER tilts tires into ground
+  const wheelsRoot = modelRoot.getObjectByName('Wheels');
+  const unsprungGroup = new THREE.Group();
+  unsprungGroup.name = `${spec.id}_UnsprungWheels`;
+  if (wheelsRoot) {
+    unsprungGroup.add(wheelsRoot);
+    chassisAnchor.add(unsprungGroup);
+  }
 
   const isConcept = spec.modelFormat === 'glb-carconcept';
   const steerAxis = isConcept ? 'z' : 'y';
@@ -248,7 +446,7 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
     const candidates = WHEEL_SLOT_CANDIDATES[wheelIndex];
     let wheelNode = null;
     for (const candidate of candidates) {
-      wheelNode = modelRoot.getObjectByName(candidate);
+      wheelNode = unsprungGroup.getObjectByName(candidate) || modelRoot.getObjectByName(candidate);
       if (wheelNode && wheelNode.parent) break;
     }
     if (!wheelNode || !wheelNode.parent) continue;
@@ -270,14 +468,23 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
     const children = [...wheelNode.children];
     for (const child of children) {
       const cname = (child.name || '').toLowerCase();
-      if (cname.includes('brakepad') || cname.includes('brakedisc') || cname.includes('caliper')) {
+      if (cname.includes('brakepad') || cname.includes('caliper')) {
         knucklePivot.add(child);
       } else {
         spinPivot.add(child);
       }
     }
-
     wheelNode.parent.remove(wheelNode);
+
+    ensureFallbackWheelBrakes(
+      wheelIndex,
+      spec,
+      knucklePivot,
+      spinPivot,
+      fallbackDiscMat || brakeDiscMats[0],
+      fallbackCaliperMat,
+      isDetailLod
+    );
 
     if (wheelIndex < 2) {
       steerPivots.push(knucklePivot);
@@ -297,9 +504,129 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
     null;
   const baseSteeringZ = steeringWheel ? steeringWheel.rotation.z : 0;
 
-  mergeStaticBodyMeshes(bodyPivot, [...steerPivots, ...spinPivots], steeringWheel);
+  // Rear Wing AoA Pivot for functional setup adjustment on LOD0
+  let wingPivot = null;
+  if (isDetailLod) {
+    const wingNode = modelRoot.getObjectByName('RearWing');
+    if (wingNode && wingNode.parent) {
+      const box = new THREE.Box3().setFromObject(wingNode);
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      wingPivot = new THREE.Group();
+      wingPivot.name = 'RearWing_AoAPivot';
+      wingPivot.position.copy(center);
+      wingNode.parent.add(wingPivot);
+      wingNode.position.sub(center);
+      wingPivot.add(wingNode);
+    }
+  }
+
+  // Detail attachments (LOD0 only: Reverse white LEDs, Exhaust flames, Reversible Damage Scuffs)
+  const reverseMats = [];
+  const exhaustMeshes = [];
+  const damageScuffs = [];
+  let headlightBeamPool = null;
+
+  if (isDetailLod) {
+    const cz = spec.chassisCenterZ || 0;
+    const hz = spec.chassisHalfExtents?.[2] || 2.34;
+    const revMat = new THREE.MeshStandardMaterial({
+      color: 0xd8e0eb,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.0,
+      roughness: 0.15,
+    });
+    reverseMats.push(revMat);
+    const revGeo = new THREE.BoxGeometry(0.11, 0.036, 0.024);
+    for (const sx of [-0.14, 0.14]) {
+      const rLed = new THREE.Mesh(revGeo, revMat);
+      rLed.position.set(sx, 0.56, cz - hz + 0.12);
+      bodyPivot.add(rLed);
+    }
+
+    // Twin Exhaust Flame Cones anchored at each car's exact tailpipe/sidepipe coordinates
+    const flameTex = createExhaustFlameTexture(64);
+    if (flameTex && Array.isArray(spec.exhaustOutlets)) {
+      const flameMat = new THREE.MeshBasicMaterial({
+        map: flameTex,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const flameGeo = new THREE.PlaneGeometry(0.24, 0.42);
+      flameGeo.rotateX(Math.PI * 0.5);
+      for (const out of spec.exhaustOutlets) {
+        const exGrp = new THREE.Group();
+        exGrp.position.set(out.x, out.y, out.z);
+        exGrp.lookAt(out.x + (out.dirX || 0), out.y, out.z + (out.dirZ ?? -1));
+        const p1 = new THREE.Mesh(flameGeo, flameMat);
+        p1.position.z = 0.18;
+        const p2 = new THREE.Mesh(flameGeo, flameMat);
+        p2.rotation.z = Math.PI * 0.5;
+        p2.position.z = 0.18;
+        exGrp.add(p1, p2);
+        exGrp.visible = false;
+        bodyPivot.add(exGrp);
+        exhaustMeshes.push(exGrp);
+      }
+    }
+
+    // Reversible clearcoat scrape patches (hidden when undamaged)
+    const scratchTex = createScratchDecalTexture(128);
+    if (scratchTex) {
+      const scuffMat = new THREE.MeshBasicMaterial({
+        map: scratchTex,
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
+      const hx = spec.chassisHalfExtents?.[0] || 1.0;
+      const scuffSpecs = [
+        { x: hx * 0.98, y: 0.58, z: cz + hz * 0.45, ry: Math.PI * 0.5, w: 0.9, h: 0.34 },
+        { x: -hx * 0.98, y: 0.58, z: cz + hz * 0.45, ry: -Math.PI * 0.5, w: 0.9, h: 0.34 },
+        { x: 0, y: 0.46, z: cz + hz * 0.98, ry: 0, w: 1.1, h: 0.28 },
+      ];
+      for (const sc of scuffSpecs) {
+        const sMesh = new THREE.Mesh(new THREE.PlaneGeometry(sc.w, sc.h), scuffMat);
+        sMesh.position.set(sc.x, sc.y, sc.z);
+        sMesh.rotation.y = sc.ry;
+        sMesh.visible = false;
+        bodyPivot.add(sMesh);
+        damageScuffs.push({ mesh: sMesh, mat: scuffMat });
+      }
+    }
+
+    const beamTex = createHeadlightBeamTexture(128);
+    if (beamTex) {
+      const beamMat = new THREE.MeshBasicMaterial({
+        map: beamTex,
+        color: new THREE.Color(spec.headlightBeamColor || 0xf4f9ff),
+        transparent: true,
+        opacity: 0.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const beamGeo = new THREE.PlaneGeometry(2.8, 7.5);
+      beamGeo.rotateX(-Math.PI * 0.5);
+      headlightBeamPool = new THREE.Mesh(beamGeo, beamMat);
+      headlightBeamPool.position.set(0, 0.04, cz + hz + 3.4);
+      headlightBeamPool.visible = false;
+      chassisAnchor.add(headlightBeamPool);
+    }
+  }
+
+  const mergeExclusions = [...steerPivots, ...spinPivots, ...exhaustMeshes, ...damageScuffs.map((d) => d.mesh)];
+  if (steeringWheel) mergeExclusions.push(steeringWheel);
+  if (wingPivot) mergeExclusions.push(wingPivot);
+  if (headlightBeamPool) mergeExclusions.push(headlightBeamPool);
+  mergeStaticBodyMeshes(bodyPivot, mergeExclusions);
 
   return {
+    chassisAnchor,
     bodyPivot,
     modelRoot,
     steerAxis,
@@ -309,9 +636,16 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
     wheelRestPositions,
     steeringWheel,
     baseSteeringZ,
+    wingPivot,
     primaryPaintMat,
+    paintMats,
     brakeLightMats,
-    headlightMat,
+    headlightMats,
+    brakeDiscMats,
+    reverseMats,
+    exhaustMeshes,
+    damageScuffs,
+    headlightBeamPool,
   };
 }
 
@@ -324,9 +658,8 @@ function isUnderExcludedBranch(obj, excludedSet) {
   return false;
 }
 
-function mergeStaticBodyMeshes(bodyPivot, dynamicPivots, steeringWheel) {
+function mergeStaticBodyMeshes(bodyPivot, dynamicPivots) {
   const excluded = new Set(dynamicPivots || []);
-  if (steeringWheel) excluded.add(steeringWheel);
 
   bodyPivot.updateMatrixWorld(true);
   const invBody = new THREE.Matrix4().copy(bodyPivot.matrixWorld).invert();
@@ -382,8 +715,8 @@ function mergeStaticBodyMeshes(bodyPivot, dynamicPivots, steeringWheel) {
 }
 
 /**
- * Configures a complete vehicle instance (optionally backed by THREE.LOD for AI cars)
- * with soft ambient occlusion card and unified visual animation controls.
+ * Configures a complete vehicle instance (optionally backed by THREE.LOD for AI & remote cars)
+ * with contact shadow and decoupled sprung-body / wheel / lighting / damage animation controls.
  */
 function configureCarInstance(spec, templates, { color, flakeNormalMap, allowShadows = true, lodDistances = null }) {
   const carRoot = new THREE.Group();
@@ -395,13 +728,13 @@ function configureCarInstance(spec, templates, { color, flakeNormalMap, allowSha
     const distances = Array.isArray(lodDistances) && lodDistances.length ? lodDistances : [0, 9, 20];
     templates.forEach((tpl, idx) => {
       const rig = wireVehicleRig(spec, tpl, { color, flakeNormalMap, lodIndex: idx, allowShadows });
-      lod.addLevel(rig.bodyPivot, distances[idx] ?? idx * 12);
+      lod.addLevel(rig.chassisAnchor, distances[idx] ?? idx * 12);
       rigs.push(rig);
     });
     carRoot.add(lod);
   } else {
     const rig = wireVehicleRig(spec, templates[0], { color, flakeNormalMap, lodIndex: 0, allowShadows });
-    carRoot.add(rig.bodyPivot);
+    carRoot.add(rig.chassisAnchor);
     rigs.push(rig);
   }
 
@@ -413,8 +746,15 @@ function configureCarInstance(spec, templates, { color, flakeNormalMap, allowSha
   const steeringWheels = rigs
     .filter((r) => r.steeringWheel)
     .map((r) => ({ node: r.steeringWheel, baseZ: r.baseSteeringZ }));
-  const paintMats = rigs.map((r) => r.primaryPaintMat).filter(Boolean);
+  const wingPivots = rigs.map((r) => r.wingPivot).filter(Boolean);
+  const paintMats = rigs.flatMap((r) => r.paintMats);
   const brakeLightMats = rigs.flatMap((r) => r.brakeLightMats);
+  const headlightMats = rigs.flatMap((r) => r.headlightMats);
+  const brakeDiscMats = rigs.flatMap((r) => r.brakeDiscMats);
+  const reverseMats = rigs.flatMap((r) => r.reverseMats);
+  const exhaustMeshes = rigs.flatMap((r) => r.exhaustMeshes);
+  const damageScuffs = rigs.flatMap((r) => r.damageScuffs);
+  const headlightBeamPool = rigs[0].headlightBeamPool;
 
   const shadowTex = getContactShadowTexture();
   const shadowMat = new THREE.MeshBasicMaterial({
@@ -424,10 +764,10 @@ function configureCarInstance(spec, templates, { color, flakeNormalMap, allowSha
     depthWrite: false,
     color: 0xffffff,
   });
-  const shadowGeo = new THREE.PlaneGeometry(spec.width * 1.18, spec.length * 1.12);
+  const shadowGeo = new THREE.PlaneGeometry(spec.width * 1.15, spec.length * 1.12);
   shadowGeo.rotateX(-Math.PI / 2);
   const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
-  contactShadow.position.y = 0.025;
+  contactShadow.position.set(0, 0.025, spec.chassisCenterZ || 0);
   contactShadow.renderOrder = 1;
   carRoot.add(contactShadow);
 
@@ -445,16 +785,35 @@ function configureCarInstance(spec, templates, { color, flakeNormalMap, allowSha
     steeringWheel: steeringWheels[0]?.node || null,
     steeringWheels,
     baseSteeringZ: steeringWheels[0]?.baseZ || 0,
+    wingPivots,
     paintMat: paintMats[0] || null,
     paintMats,
     brakeLightMats,
-    headlightMat: rigs[0].headlightMat,
+    headlightMat: headlightMats[0] || null,
+    headlightMats,
+    brakeDiscMats,
+    reverseMats,
+    exhaustMeshes,
+    damageScuffs,
+    headlightBeamPool,
     roll: 0,
     pitch: 0,
     spinAngle: 0,
+    flickerClock: 0,
     setPaintColor(hexColor) {
       for (const mat of paintMats) {
         mat.color.setHex(hexColor);
+      }
+    },
+    applySetupVisual(setup) {
+      if (!setup) return;
+      const heightOff = (setup.rideHeight || 0) * 0.012;
+      for (const bp of bodyPivots) {
+        bp.position.y = heightOff;
+      }
+      const wingRad = (setup.downforce || 0) * 0.035;
+      for (const wp of wingPivots) {
+        wp.rotation.x = wingRad;
       }
     },
   };
@@ -476,7 +835,7 @@ function buildFallbackGroup(spec, color) {
     roughness: spec.paintRoughness ?? 0.18,
   });
   const body = new THREE.Mesh(new THREE.BoxGeometry(spec.width, 0.72, spec.length), paintMat);
-  body.position.y = 0.56;
+  body.position.set(0, 0.56, spec.chassisCenterZ || 0);
   bodyPivot.add(body);
   car.userData = {
     spec,
@@ -491,16 +850,25 @@ function buildFallbackGroup(spec, color) {
     steeringWheel: null,
     steeringWheels: [],
     baseSteeringZ: 0,
+    wingPivots: [],
     paintMat,
     paintMats: [paintMat],
     brakeLightMats: [],
     headlightMat: null,
+    headlightMats: [],
+    brakeDiscMats: [],
+    reverseMats: [],
+    exhaustMeshes: [],
+    damageScuffs: [],
+    headlightBeamPool: null,
     roll: 0,
     pitch: 0,
     spinAngle: 0,
+    flickerClock: 0,
     setPaintColor(hexColor) {
       paintMat.color.setHex(hexColor);
     },
+    applySetupVisual() {},
   };
   return car;
 }
@@ -521,15 +889,19 @@ export function createSportsCar(carId, options = {}) {
     if (lod1) templates.push(lod1);
     if (lod2) templates.push(lod2);
   }
-  return configureCarInstance(spec, templates, {
+  const inst = configureCarInstance(spec, templates, {
     ...options,
     allowShadows: options.allowShadows ?? !options.useLod,
   });
+  if (options.setup) {
+    inst.userData?.applySetupVisual?.(options.setup);
+  }
+  return inst;
 }
 
 /**
- * Updates wheel spin, front steering knuckle angles, optional suspension height,
- * body roll/pitch, interior steering wheel turn, and brake-light glow.
+ * Updates wheel spin, front steering knuckles, suspension vertical travel, decoupled sprung body
+ * roll/pitch, steering wheel rotation, brake rotor glow, reverse/brake/headlights, exhaust flash & damage scuffs.
  */
 export function updateCarVisual(
   car,
@@ -538,13 +910,21 @@ export function updateCarVisual(
     speed = 0,
     steerAngle = 0,
     accel = 0,
+    latAccel = 0,
     braking = false,
+    reversing = false,
+    headlightsOn = true,
+    sunsetMode = false,
+    brakeTemp = 0,
+    exhaustFlash = 0,
+    damage = 0,
     wheelRotations = null,
     wheelSuspensionOffsets = null,
   }
 ) {
   const d = car.userData;
   if (!d) return;
+  d.flickerClock = (d.flickerClock || 0) + dt;
 
   const entries = d.spinEntries;
   if (Array.isArray(wheelRotations) && entries?.length) {
@@ -581,17 +961,18 @@ export function updateCarVisual(
 
   if (d.steeringWheels?.length) {
     for (const sw of d.steeringWheels) {
-      sw.node.rotation.z = sw.baseZ - steerAngle * 2.1;
+      sw.node.rotation.z = sw.baseZ - steerAngle * 2.15;
     }
   } else if (d.steeringWheel) {
-    d.steeringWheel.rotation.z = d.baseSteeringZ - steerAngle * 2.1;
+    d.steeringWheel.rotation.z = d.baseSteeringZ - steerAngle * 2.15;
   }
 
-  // Subtle dynamic aerodynamic pitch & roll on top of rigid-body suspension tilt
+  // Sprung chassis weight-transfer pitch & corner roll (wheels stay flat on road underneath)
   const speedNorm = Math.min(1, Math.abs(speed) / 45);
-  const targetRoll = -steerAngle * speedNorm * 0.045;
-  const targetPitch = Math.max(-0.025, Math.min(0.025, -accel * 0.001));
-  const alpha = Math.min(1, dt * 11);
+  const latFactor = latAccel !== 0 ? Math.max(-0.042, Math.min(0.042, latAccel * 0.0021)) : -steerAngle * speedNorm * 0.04;
+  const targetRoll = latFactor;
+  const targetPitch = Math.max(-0.024, Math.min(0.024, -accel * 0.0012));
+  const alpha = Math.min(1, dt * 11.5);
 
   d.roll += (targetRoll - d.roll) * alpha;
   d.pitch += (targetPitch - d.pitch) * alpha;
@@ -602,7 +983,63 @@ export function updateCarVisual(
     bp.rotation.x = d.pitch;
   }
 
+  // Reversible damage feedback: damaged light flicker, clearcoat surface wear, & scuff patches
+  const dmg = Math.max(0, Math.min(1, damage));
+  const flickerDim = dmg > 0.45 && Math.sin(d.flickerClock * 23) * Math.cos(d.flickerClock * 7) > 0.52 ? 0.35 : 1.0;
+
   for (const bmat of d.brakeLightMats) {
-    bmat.emissiveIntensity = braking ? 4.2 : 0.75;
+    bmat.emissiveIntensity = (braking ? 2.15 : headlightsOn ? 0.68 : 0.20) * flickerDim;
+  }
+  for (const hmat of d.headlightMats || []) {
+    hmat.emissiveIntensity = (headlightsOn ? 2.8 : 0.14) * flickerDim;
+  }
+  if (d.headlightBeamPool) {
+    const showPool = Boolean(headlightsOn && dmg < 0.85);
+    d.headlightBeamPool.visible = showPool;
+    if (showPool) {
+      d.headlightBeamPool.material.opacity = (sunsetMode ? 0.38 : 0.14) * flickerDim;
+    }
+  }
+  for (const rmat of d.reverseMats || []) {
+    rmat.emissiveIntensity = reversing ? 3.8 : 0.0;
+  }
+
+  // Hot glowing rotors under repeated heavy braking
+  const heatGlow = brakeTemp > 0.35 ? Math.pow((brakeTemp - 0.35) / 0.65, 1.55) * 2.2 : 0.0;
+  for (const dmat of d.brakeDiscMats || []) {
+    dmat.emissiveIntensity = heatGlow;
+  }
+
+  // Exhaust overrun & upshift pop flash cones
+  const showFlame = exhaustFlash > 0.005;
+  if (d.exhaustMeshes?.length) {
+    const flameScale = showFlame ? 0.65 + (exhaustFlash * 6.5) * (0.8 + (Math.sin(d.flickerClock * 90) * 0.25)) : 0;
+    for (const ex of d.exhaustMeshes) {
+      ex.visible = showFlame;
+      if (showFlame) {
+        ex.scale.set(Math.min(1.4, flameScale), 1.0, Math.min(1.5, flameScale));
+      }
+    }
+  }
+
+  // Reversible cosmetic clearcoat dulling & scuff decal overlays
+  for (const pmat of d.paintMats || []) {
+    const baseR = pmat.userData?.baseRoughness ?? (d.spec.paintRoughness || 0.14);
+    const baseCcR = pmat.userData?.baseClearcoatRoughness ?? 0.035;
+    const nextR = baseR + dmg * 0.24;
+    if (Math.abs(pmat.roughness - nextR) > 0.008) {
+      pmat.roughness = nextR;
+      if ('clearcoatRoughness' in pmat) {
+        pmat.clearcoatRoughness = baseCcR + dmg * 0.26;
+      }
+    }
+  }
+  if (d.damageScuffs?.length) {
+    const showScuff = dmg >= 0.18;
+    const scuffOp = showScuff ? Math.min(0.78, (dmg - 0.16) * 0.92) : 0;
+    for (const sc of d.damageScuffs) {
+      sc.mesh.visible = showScuff;
+      sc.mat.opacity = scuffOp;
+    }
   }
 }

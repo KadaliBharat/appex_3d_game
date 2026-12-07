@@ -418,10 +418,10 @@ export class MultiplayerNetworkClient {
     });
   }
 
-  async createRoom({ nickname, carId, paintHex, totalLaps = 3 } = {}) {
+  async createRoom({ nickname, carId, paintHex, totalLaps = 3, setup = null } = {}) {
     await this.connect();
     const t0 = Date.now();
-    const res = await this._emitAck('room:create', { nickname, carId, paintHex, totalLaps });
+    const res = await this._emitAck('room:create', { nickname, carId, paintHex, totalLaps, setup });
     if (!res?.ok) {
       throw new Error(formatNetworkError(res?.code, res?.error));
     }
@@ -436,7 +436,7 @@ export class MultiplayerNetworkClient {
     return res;
   }
 
-  async joinRoom({ roomId, nickname, carId, paintHex, reconnectToken } = {}) {
+  async joinRoom({ roomId, nickname, carId, paintHex, reconnectToken, setup = null } = {}) {
     await this.connect();
     const t0 = Date.now();
     const normRoomId = String(roomId || '').trim().toUpperCase();
@@ -447,6 +447,7 @@ export class MultiplayerNetworkClient {
       nickname,
       carId,
       paintHex,
+      setup,
       reconnectToken: resumeToken,
     });
     if (!res?.ok) {
@@ -475,8 +476,10 @@ export class MultiplayerNetworkClient {
     }
   }
 
-  async selectCar({ carId, paintHex }) {
-    const res = await this._emitAck('player:select_car', { carId, paintHex });
+  async selectCar({ carId, paintHex, setup }) {
+    const payload = { carId, paintHex };
+    if (setup !== undefined) payload.setup = setup;
+    const res = await this._emitAck('player:select_car', payload);
     if (!res?.ok) {
       throw new Error(formatNetworkError(res?.code, res?.error));
     }

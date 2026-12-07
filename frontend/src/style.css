@@ -299,6 +299,68 @@ body,
 .stat-fill {
   height: 100%;
   background: linear-gradient(90deg, var(--accent-cyan), var(--accent-amber));
+  transition: width 0.2s ease;
+}
+
+.setup-garage-panel {
+  margin-top: 0.72rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setup-preset-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.setup-preset-row .pill-opt {
+  padding: 0.28rem 0.25rem;
+  font-size: 0.58rem;
+}
+
+.setup-tune-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+}
+
+.setup-slider-row {
+  display: grid;
+  grid-template-columns: 74px 1fr 44px;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #cbd5e1;
+}
+
+.setup-slider-row input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent-cyan);
+  cursor: pointer;
+}
+
+.setup-slider-row strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.compound-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.compound-row .pill-opt {
+  padding: 0.24rem 0.2rem;
+  font-size: 0.58rem;
 }
 
 .showroom-session-dock {
@@ -1572,6 +1634,10 @@ body,
   padding: 0.28rem 0.75rem;
   background: rgba(8, 13, 22, 0.88);
   pointer-events: none;
+}
+
+body:has(#menu-screen:not(.hidden)) #fps-chip {
+  bottom: 118px;
 }
 
 .mp-hud-pill {

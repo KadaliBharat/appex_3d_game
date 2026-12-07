@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { computeGearAndRpm } from './drivetrain.js';
+import { createDrivetrainState, computeGearAndRpm, stepDrivetrain } from './drivetrain.js';
+import { normalizeCarSetup, resolveCarPhysicsSpec } from '../vehicles/carSetup.js';
 
 export { computeGearAndRpm };
 
@@ -39,7 +40,6 @@ function appendClosedBarrierPrism(verts, indices, ringPts, closeLoop = false) {
     const outZ = pt.z + pt.outZ * halfThick;
     const y0 = pt.y0;
     const y1 = pt.y1;
-    // 0: inner bottom, 1: inner top, 2: outer top, 3: outer bottom
     verts.push(
       inX, y0, inZ,
       inX, y1, inZ,
@@ -49,19 +49,16 @@ function appendClosedBarrierPrism(verts, indices, ringPts, closeLoop = false) {
   }
 
   const segCount = closeLoop ? mCount : mCount - 1;
-  // Determine prism winding orientation from cross-product of tangent(m=0->1) and up
   const p0 = ringPts[0];
   const p1 = ringPts[1 % mCount];
   const tx = p1.x - p0.x;
   const tz = p1.z - p0.z;
-  // In XZ: (T x +Y) = (-tz, 0, tx). Compare dot with outward vector p0.out
   const flipWinding = (-tz * p0.outX + tx * p0.outZ) < 0;
 
   for (let m = 0; m < segCount; m += 1) {
     const mNext = closeLoop ? (m + 1) % mCount : m + 1;
     const v0 = baseVert + m * 4;
     const v1 = baseVert + mNext * 4;
-    // Faces: inner (0-1), top (1-2), outer (2-3), bottom (3-0)
     for (let f = 0; f < 4; f += 1) {
       const fNext = (f + 1) % 4;
       const a = v0 + f;
@@ -131,7 +128,6 @@ function buildBarrierWallTrimesh(samples, defaultHalfWidth, sideSign) {
     }
     appendClosedBarrierPrism(verts, indices, ringPts, true);
   } else {
-    // Partition closed loop cleanly starting at an inactive gap so wrap-around runs stay intact
     let startGap = 0;
     while (startGap < n && isActive(startGap)) startGap += 1;
     let run = [];
@@ -203,8 +199,8 @@ function buildPitOuterBarrierTrimesh(pitSamples, roadSamples) {
 
 /**
  * Fixed-60Hz Rapier3D physics world with Continuous Collision Detection (CCD),
- * beveled roundCuboid + cabin compound vehicle colliders, road/verge/green/gravel/terrain trimeshes,
- * watertight 3D Armco/pit barrier walls, 4-wheel raycast suspension, gear-ratio torque, and Traction Control.
+ * aligned compound chassis colliders, staggered-radius 4-wheel raycast suspension,
+ * ratio-linked sequential drivetrain, combined-slip load sensitivity, aero balance, and brake heat.
  */
 export async function createPhysicsWorld(circuit) {
   await RAPIER.init();
@@ -214,7 +210,6 @@ export async function createPhysicsWorld(circuit) {
   const remoteVehicles = [];
   let tractionControl = true;
 
-  // Fallback deep safety ground plane well below all terrain depressions & Turn 1 valley
   const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(40, -6.0, -300));
   world.createCollider(
     RAPIER.ColliderDesc.cuboid(1200, 1.0, 1200)
@@ -223,7 +218,6 @@ export async function createPhysicsWorld(circuit) {
     groundBody
   );
 
-  // Track tarmac, partitioned shoulder verge, beveled kerbs, green runoff, gravel traps, pit lane & terrain trimeshes
   const trackBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
   const surf = circuit.getTrackSurfaceGeometryData();
   if (surf?.terrainPos && surf?.terrainIdx && surf.terrainIdx.length >= 3) {
@@ -290,7 +284,6 @@ export async function createPhysicsWorld(circuit) {
     );
   }
 
-  // Watertight inner & outer variable safety barrier collision walls + outer south pit wall
   const wallBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
   for (const side of [-1, 1]) {
     const wallMesh = buildBarrierWallTrimesh(circuit.samples, circuit.barrierHalfWidth, side);
@@ -317,17 +310,16 @@ export async function createPhysicsWorld(circuit) {
     }
   }
 
-  // Pit dividing wall (strictly X = -66..+76 leaving Pit Entry/Exit open) + pit garage + grandstand structural safety colliders
   const staticStructures = [
-    [5, 1.4, 119.2, 71, 1.6, 0.45],     // Pit wall (-66..+76, clear of Pit Entry/Exit ramps)
-    [4, 3.0, 144.0, 74, 3.0, 8.0],      // Pit garage complex
-    [-84, 8.0, 146.0, 7, 8.0, 5.5],     // Race Control tower
+    [5, 1.4, 119.2, 71, 1.6, 0.45],
+    [4, 3.0, 144.0, 74, 3.0, 8.0],
+    [-84, 8.0, 146.0, 7, 8.0, 5.5],
   ];
   if (circuit.preset?.hasStadiumBowl) {
     staticStructures.push(
-      [-6, 4.0, 68.0, 61, 4.0, 11.0],   // Main straight grandstand base
-      [-100, 4.0, 36.0, 11, 4.0, 39.0], // East Foro Sol wing
-      [-236, 4.0, 42.0, 11, 4.0, 41.0]  // West Foro Sol wing
+      [-6, 4.0, 68.0, 61, 4.0, 11.0],
+      [-100, 4.0, 36.0, 11, 4.0, 39.0],
+      [-236, 4.0, 42.0, 11, 4.0, 41.0]
     );
   }
   for (const [sx, sy, sz, hx, hy, hz] of staticStructures) {
@@ -338,30 +330,31 @@ export async function createPhysicsWorld(circuit) {
     );
   }
 
-  function addVehicle(carSpec, spawnSlot) {
+  function addVehicle(carSpec, spawnSlot, setup = null) {
+    const effSpec = resolveCarPhysicsSpec(carSpec, setup);
     const startY = (spawnSlot.y ?? 0) + 0.06;
     const rbDesc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(spawnSlot.x, startY, spawnSlot.z)
       .setRotation(yawToQuat(spawnSlot.yaw))
-      .setLinearDamping(0.06)
-      .setAngularDamping(0.65)
+      .setLinearDamping(0.04)
+      .setAngularDamping(0.62)
       .setCcdEnabled(true)
       .setCanSleep(false);
 
     const chassisBody = world.createRigidBody(rbDesc);
 
-    // Beveled lower hull + upper greenhouse roof collider aligned to exact GLB body envelope
-    const [hx, hy, hz] = carSpec.chassisHalfExtents || [1.10, 0.25, 2.34];
+    const [hx, hy, hz] = effSpec.chassisHalfExtents || [1.02, 0.23, 2.34];
+    const centerZ = effSpec.chassisCenterZ || 0;
     const lowerDesc = RAPIER.ColliderDesc.roundCuboid(hx - 0.1, Math.min(0.22, hy), hz - 0.1, 0.1)
-      .setTranslation(0, 0.45, 0)
-      .setMass(carSpec.massKg)
+      .setTranslation(0, 0.45, centerZ)
+      .setMass(effSpec.massKg)
       .setFriction(0.08)
       .setRestitution(0.04)
       .setCollisionGroups(GROUP_VEHICLE);
     world.createCollider(lowerDesc, chassisBody);
 
     const cabinDesc = RAPIER.ColliderDesc.roundCuboid(hx * 0.68, 0.18, hz * 0.42, 0.08)
-      .setTranslation(0, 0.84, -0.06)
+      .setTranslation(0, 0.84, centerZ - 0.08)
       .setMass(2)
       .setFriction(0.08)
       .setRestitution(0.04)
@@ -376,40 +369,46 @@ export async function createPhysicsWorld(circuit) {
       vc.indexForwardAxis = 2;
     }
 
-    const r = carSpec.wheelRadius || 0.36;
-    const restLen = carSpec.suspensionRest || 0.28;
-    const eqSag = 9.81 / (4 * (carSpec.suspensionStiffness || 42));
-    const connY = r + restLen - eqSag;
-    const halfTrack = carSpec.trackHalfWidth || 0.85;
-    const halfWb = (carSpec.wheelBase || 2.68) * 0.5;
+    const rFront = effSpec.frontWheelRadius || effSpec.wheelRadius || 0.36;
+    const rRear = effSpec.rearWheelRadius || effSpec.wheelRadius || 0.36;
+    const restLen = effSpec.suspensionRest || 0.28;
+    const eqSag = 9.81 / (4 * (effSpec.suspensionStiffness || 43));
+    const connYFront = rFront + restLen - eqSag;
+    const connYRear = rRear + restLen - eqSag;
+    const halfTrackF = effSpec.frontTrackHalfWidth || effSpec.trackHalfWidth || 0.84;
+    const halfTrackR = effSpec.rearTrackHalfWidth || effSpec.trackHalfWidth || 0.84;
+    const halfWb = (effSpec.wheelBase || 2.68) * 0.5;
 
     const wheelPts = [
-      { x: halfTrack, y: connY, z: halfWb },   // Front Left
-      { x: -halfTrack, y: connY, z: halfWb },  // Front Right
-      { x: halfTrack, y: connY, z: -halfWb },  // Rear Left
-      { x: -halfTrack, y: connY, z: -halfWb }, // Rear Right
+      { x: halfTrackF, y: connYFront, z: halfWb, r: rFront },
+      { x: -halfTrackF, y: connYFront, z: halfWb, r: rFront },
+      { x: halfTrackR, y: connYRear, z: -halfWb, r: rRear },
+      { x: -halfTrackR, y: connYRear, z: -halfWb, r: rRear },
     ];
 
     const suspDir = { x: 0, y: -1, z: 0 };
     const axleCs = { x: -1, y: 0, z: 0 };
 
     wheelPts.forEach((pt, idx) => {
-      vc.addWheel(pt, suspDir, axleCs, restLen, r);
+      vc.addWheel(pt, suspDir, axleCs, restLen, pt.r);
       vc.setWheelMaxSuspensionTravel(idx, 0.22);
-      vc.setWheelSuspensionStiffness(idx, carSpec.suspensionStiffness || 42);
-      vc.setWheelSuspensionCompression(idx, carSpec.suspensionDamping || 4.4);
-      vc.setWheelSuspensionRelaxation(idx, (carSpec.suspensionDamping || 4.4) * 1.15);
-      vc.setWheelMaxSuspensionForce(idx, carSpec.massKg * 28);
-      vc.setWheelFrictionSlip(idx, idx < 2 ? 2.15 : 2.25);
+      vc.setWheelSuspensionStiffness(idx, effSpec.suspensionStiffness || 43);
+      vc.setWheelSuspensionCompression(idx, effSpec.suspensionDamping || 4.5);
+      vc.setWheelSuspensionRelaxation(idx, (effSpec.suspensionDamping || 4.5) * 1.16);
+      vc.setWheelMaxSuspensionForce(idx, effSpec.massKg * 28);
+      vc.setWheelFrictionSlip(idx, idx < 2 ? 2.15 : 2.35);
       vc.setWheelSideFrictionStiffness(idx, 1.0);
     });
 
     const entry = {
-      spec: carSpec,
+      baseSpec: carSpec,
+      spec: effSpec,
+      setup: effSpec.setup,
       chassisBody,
       vc,
       eqSag,
       restLen,
+      drivetrainState: createDrivetrainState(effSpec),
       wheelLocalPts: wheelPts,
       wheelSurfaces: ['asphalt', 'asphalt', 'asphalt', 'asphalt'],
       _chassisSurfOut: { nearest: {}, projection: {}, _pitTmp: {} },
@@ -426,10 +425,17 @@ export async function createPhysicsWorld(circuit) {
       boosting: false,
       offTrack: false,
       gear: 1,
-      rpm: 950,
+      rpm: effSpec.audioProfile?.idleRpm || 950,
       speedMs: 0,
       actualSpeedMs: 0,
       collisionImpact: 0,
+      damage: 0,
+      brakeTemp: 0,
+      exhaustFlash: 0,
+      headlightsOn: true,
+      reversing: false,
+      atLimiter: false,
+      absActive: false,
       lastSampleIdx: 0,
       prevSpeedMs: 0,
       prevForwardSpeed: 0,
@@ -440,6 +446,28 @@ export async function createPhysicsWorld(circuit) {
       pendingCollisionEvents: [],
       remoteImpactCooldowns: new Map(),
       controls: { throttle: 0, steer: 0, handbrake: false, nitro: false },
+      applySetup(nextSetup) {
+        const clean = normalizeCarSetup(nextSetup);
+        const resolved = resolveCarPhysicsSpec(this.baseSpec, clean);
+        this.spec = resolved;
+        this.setup = resolved.setup;
+        this.eqSag = 9.81 / (4 * (resolved.suspensionStiffness || 43));
+        this.restLen = resolved.suspensionRest || 0.28;
+        const rf = resolved.frontWheelRadius || resolved.wheelRadius || 0.36;
+        const rr = resolved.rearWheelRadius || resolved.wheelRadius || 0.36;
+        const cf = rf + this.restLen - this.eqSag;
+        const cr = rr + this.restLen - this.eqSag;
+        for (let i = 0; i < 4; i += 1) {
+          this.vc.setWheelSuspensionRestLength?.(i, this.restLen);
+          this.vc.setWheelSuspensionStiffness(i, resolved.suspensionStiffness || 43);
+          this.vc.setWheelSuspensionCompression(i, resolved.suspensionDamping || 4.5);
+          this.vc.setWheelSuspensionRelaxation(i, (resolved.suspensionDamping || 4.5) * 1.16);
+          if (this.wheelLocalPts[i]) {
+            this.wheelLocalPts[i].y = i < 2 ? cf : cr;
+            this.vc.setWheelChassisConnectionPointCs?.(i, this.wheelLocalPts[i]);
+          }
+        }
+      },
       setControls(next) {
         this.controls.throttle = next.throttle ?? 0;
         this.controls.steer = next.steer ?? 0;
@@ -457,6 +485,7 @@ export async function createPhysicsWorld(circuit) {
         this.controls.handbrake = false;
         this.controls.nitro = false;
         this.throttleInput = 0;
+        this.drivetrainState = createDrivetrainState(this.spec);
         for (let i = 0; i < 4; i += 1) {
           vc.setWheelSteering(i, 0);
           vc.setWheelEngineForce(i, 0);
@@ -467,6 +496,14 @@ export async function createPhysicsWorld(circuit) {
         this.prevForwardSpeed = 0;
         this.actualSpeedMs = 0;
         this.collisionImpact = 0;
+        this.damage = 0;
+        this.brakeTemp = 0;
+        this.exhaustFlash = 0;
+        this.reversing = false;
+        this.atLimiter = false;
+        this.absActive = false;
+        this.gear = 1;
+        this.rpm = this.spec.audioProfile?.idleRpm || 950;
         this.nitro = 100;
         this.prevPos.set(pose.x, y, pose.z);
         this.currPos.set(pose.x, y, pose.z);
@@ -491,7 +528,7 @@ export async function createPhysicsWorld(circuit) {
         for (let i = 0; i < 4; i += 1) {
           const len = vc.wheelSuspensionLength(i);
           if (len === null || len === undefined || !vc.wheelIsInContact(i)) {
-            res.push(-0.04);
+            res.push(-0.045);
           } else {
             res.push(Math.max(-0.09, Math.min(0.09, (this.restLen - this.eqSag) - len)));
           }
@@ -512,10 +549,11 @@ export async function createPhysicsWorld(circuit) {
       .setRotation({ x: initQ.x ?? 0, y: initQ.y ?? 0, z: initQ.z ?? 0, w: initQ.w ?? 1 });
 
     const chassisBody = world.createRigidBody(rbDesc);
-    const [hx, hy, hz] = carSpec.chassisHalfExtents || [1.10, 0.25, 2.34];
+    const [hx, hy, hz] = carSpec.chassisHalfExtents || [1.02, 0.23, 2.34];
+    const centerZ = carSpec.chassisCenterZ || 0;
     const lowerCol = world.createCollider(
       RAPIER.ColliderDesc.roundCuboid(hx - 0.1, Math.min(0.22, hy), hz - 0.1, 0.1)
-        .setTranslation(0, 0.45, 0)
+        .setTranslation(0, 0.45, centerZ)
         .setFriction(0.06)
         .setRestitution(0.08)
         .setCollisionGroups(GROUP_VEHICLE),
@@ -523,7 +561,7 @@ export async function createPhysicsWorld(circuit) {
     );
     const cabinCol = world.createCollider(
       RAPIER.ColliderDesc.roundCuboid(hx * 0.68, 0.18, hz * 0.42, 0.08)
-        .setTranslation(0, 0.84, -0.06)
+        .setTranslation(0, 0.84, centerZ - 0.08)
         .setFriction(0.06)
         .setRestitution(0.08)
         .setCollisionGroups(GROUP_VEHICLE),
@@ -595,6 +633,9 @@ export async function createPhysicsWorld(circuit) {
     entry.chassisBody.setAngvel({ x: av.x * 0.5, y: av.y + yawDelta, z: av.z * 0.5 }, true);
     const strength = Math.max(0, Math.min(45, Number(impact.strength) || Math.hypot(dvx, dvz)));
     entry.collisionImpact = Math.max(entry.collisionImpact || 0, strength);
+    if (strength > 5.0) {
+      entry.damage = Math.min(1.0, (entry.damage || 0) + (strength - 4.5) * 0.025);
+    }
     return strength;
   }
 
@@ -635,6 +676,7 @@ export async function createPhysicsWorld(circuit) {
 
     let wheelGravelCount = 0;
     let wheelOffTrackCount = 0;
+    let wheelKerbCount = 0;
     let wheelDragSum = 0;
     const wPts = entry.wheelLocalPts;
     for (let w = 0; w < 4; w += 1) {
@@ -654,15 +696,16 @@ export async function createPhysicsWorld(circuit) {
       if (wSurface === 'gravel') {
         wheelGravelCount += 1;
         wheelOffTrackCount += 1;
-        wheelDragSum += 3.5;
+        wheelDragSum += 3.6;
       } else if (wSurface === 'runoff_green') {
         wheelOffTrackCount += 1;
         wheelDragSum += 0.65;
       } else if (wSurface === 'grass') {
         wheelOffTrackCount += 1;
-        wheelDragSum += 1.6;
+        wheelDragSum += 1.65;
       } else {
-        wheelDragSum += 0.36;
+        if (wSurface === 'kerb') wheelKerbCount += 1;
+        wheelDragSum += 0.24;
       }
     }
     const avgWheelDragK = wheelDragSum * 0.25;
@@ -674,12 +717,14 @@ export async function createPhysicsWorld(circuit) {
     const absSlip = Math.abs(signedSlip);
     const counterSteering = controls.steer * signedSlip > 0.005 && absSlip > 0.14;
 
-    // Speed-sensitive steering limit with extra counter-steer lock during active drifts
-    const speedRatio = Math.min(1, Math.abs(forwardSpeed) / 60);
-    const driftSteerBonus = counterSteering ? Math.min(0.18, absSlip * 0.34) : (controls.handbrake ? 0.08 : 0);
-    const maxSteer = Math.min(0.68, 0.56 - speedRatio * 0.34 + driftSteerBonus);
+    // Speed-sensitive steering geometry + car agility & high-speed stability character
+    const speedRatio = Math.min(1, Math.abs(forwardSpeed) / 62);
+    const driftSteerBonus = counterSteering ? Math.min(0.20, absSlip * 0.36) : controls.handbrake ? 0.08 : 0;
+    const baseLock = 0.56 * (spec.steerGain || 1.0);
+    const speedAtten = 0.34 * (spec.steerSpeedStability || 1.0);
+    const maxSteer = Math.min(0.68, Math.max(0.18, baseLock - speedRatio * speedAtten + driftSteerBonus));
     const targetSteer = controls.steer * maxSteer;
-    const steerRate = 1 - Math.exp(-(counterSteering ? 12.0 : 9.5) * dt);
+    const steerRate = 1 - Math.exp(-(counterSteering ? 12.8 : 9.4) * dt);
     entry.steerAngle += (targetSteer - entry.steerAngle) * steerRate;
     vc.setWheelSteering(0, entry.steerAngle);
     vc.setWheelSteering(1, entry.steerAngle);
@@ -692,143 +737,205 @@ export async function createPhysicsWorld(circuit) {
       entry.nitro = Math.min(100, entry.nitro + 7.5 * dt);
     }
 
-    const gearInfo = computeGearAndRpm(forwardSpeed, spec, canBoost);
-    entry.gear = gearInfo.gear;
-    entry.rpm = gearInfo.rpm;
+    // Sequential ratio-coupled drivetrain + torque curve + shift cut/blip
+    const dtOut = stepDrivetrain(entry.drivetrainState, {
+      dt,
+      forwardSpeedMs: forwardSpeed,
+      throttle: controls.throttle,
+      boosting: canBoost,
+      wheelSlipRatio: entry.wheelSlip || 0,
+      spec,
+    });
+    entry.gear = dtOut.gear;
+    entry.rpm = dtOut.rpm;
+    entry.atLimiter = dtOut.atLimiter;
+    entry.reversing = dtOut.gear === 'R' || (forwardSpeed < -0.5 && controls.throttle < -0.1);
 
-    const gearIdx = typeof gearInfo.gear === 'number' ? gearInfo.gear : 1;
+    if (entry.exhaustFlash > 0) entry.exhaustFlash = Math.max(0, entry.exhaustFlash - dt);
+    if (dtOut.shiftEvent === 'up' || dtOut.shiftEvent === 'down') {
+      entry.exhaustFlash = 0.09;
+    } else if (canBoost && Math.abs(forwardSpeed) > 15) {
+      entry.exhaustFlash = Math.max(entry.exhaustFlash, 0.04);
+    }
+
+    const gearIdx = typeof dtOut.gear === 'number' ? dtOut.gear : 1;
     const gearRatio = (spec.gearRatios && spec.gearRatios[gearIdx]) || 1.5;
-    const ratioBoost = 0.72 + Math.min(0.42, gearRatio * 0.14);
+    const effFinalDrive = spec.finalDrive || 4.7;
+    const rearRad = spec.rearWheelRadius || spec.wheelRadius || 0.36;
+    // True gear multiplication: 1st gear launches strongly (~1.8x) tapering smoothly through 6th (~0.92x)
+    const overallRatio = (gearRatio * effFinalDrive) / Math.max(0.25, rearRad);
+    const mechLeverage = clamp(0.62 + overallRatio / 36.0, 0.78, 1.88);
 
     const boostMult = canBoost ? 1.24 : 1.0;
     const wheelSpeedCap =
       gravelPresence >= 0.5 ? 0.48 : wheelOffTrackCount >= 3 && !isRunoff ? 0.68 : isGravel ? 0.48 : isRunoff ? 0.88 : isOffTrack ? 0.68 : isKerb ? 0.98 : 1.0;
     const maxSpd = spec.maxSpeedMs * wheelSpeedCap * (canBoost ? 1.08 : 1.0);
-    const speedCapFactor = Math.max(0, 1 - Math.max(0, forwardSpeed - maxSpd * 0.74) / (maxSpd * 0.3));
+    const speedCapFactor = Math.max(0, 1 - Math.max(0, forwardSpeed - maxSpd * 0.80) / (maxSpd * 0.25));
 
-    // Traction Control reduces wheelspin torque when steering sharply at power (disabled during manual handbrake drift)
-    const lateralSlipDemand = Math.abs(entry.steerAngle) * Math.max(0, forwardSpeed / 30);
+    const throttleResp = clamp((spec.throttleResponseMult || 1.0) * (controls.throttle > 0 ? controls.throttle : 0), 0, 1.12);
+    const lateralSlipDemand = Math.abs(entry.steerAngle) * Math.max(0, forwardSpeed / 28);
     const tcTorqueCut = tractionControl && !controls.handbrake ? Math.max(0.76, 1 - lateralSlipDemand * 0.28) : 1.0;
 
     let driveForce = 0;
-    let brakeImpulse = 0;
+    let brakeEffort = 0;
 
-    // Progressive drift state ramps smoothly on manual handbrake or sustained TC-OFF full-lock power-oversteer
     const wantsDrift =
       (Boolean(controls.handbrake) && forwardSpeed > 5.5) ||
-      (!tractionControl && Math.abs(entry.steerAngle) > 0.18 && controls.throttle > 0.65 && forwardSpeed > 16);
-    const driftRampRate = wantsDrift ? 11.0 : 5.5;
+      (!tractionControl && Math.abs(entry.steerAngle) > 0.16 && controls.throttle > 0.62 && forwardSpeed > 15);
+    const driftRampRate = wantsDrift ? 11.2 : 5.5;
     entry.driftFactor = (entry.driftFactor || 0) + ((wantsDrift ? 1 : 0) - (entry.driftFactor || 0)) * (1 - Math.exp(-driftRampRate * dt));
     const driftFactor = entry.driftFactor;
     const activeThrottleDrift = Boolean(controls.handbrake) && controls.throttle > 0.15 && forwardSpeed > 5.5;
 
     if (controls.throttle > 0.05) {
-      const driftTorqueBoost = activeThrottleDrift ? 1 + 0.45 * driftFactor : !tractionControl && driftFactor > 0.2 ? 1 + 0.18 * driftFactor : 1.0;
-      driveForce = spec.engineForce * controls.throttle * boostMult * ratioBoost * tcTorqueCut * speedCapFactor * driftTorqueBoost;
+      const driftTorqueBoost = activeThrottleDrift ? 1 + 0.44 * driftFactor : !tractionControl && driftFactor > 0.2 ? 1 + 0.22 * driftFactor : 1.0;
+      driveForce =
+        spec.engineForce *
+        Math.min(1.0, throttleResp) *
+        mechLeverage *
+        (0.84 + 0.36 * dtOut.torqueFactor) *
+        dtOut.driveCut *
+        boostMult *
+        tcTorqueCut *
+        speedCapFactor *
+        driftTorqueBoost;
       entry.throttleInput = controls.throttle;
     } else if (controls.throttle < -0.05) {
-      if (forwardSpeed > 1.6) {
-        brakeImpulse = (spec.brakeForce || 90) * Math.abs(controls.throttle);
+      if (forwardSpeed > 1.4) {
+        brakeEffort = Math.abs(controls.throttle);
       } else {
         const revFactor = forwardSpeed > -16 ? 1 : 0;
-        driveForce = -spec.engineForce * 0.44 * Math.abs(controls.throttle) * revFactor;
+        driveForce = -spec.engineForce * 0.46 * Math.abs(controls.throttle) * revFactor;
       }
       entry.throttleInput = controls.throttle;
     } else {
       entry.throttleInput = 0;
     }
 
-    vc.setWheelEngineForce(0, driveForce * 0.35);
-    vc.setWheelEngineForce(1, driveForce * 0.35);
-    vc.setWheelEngineForce(2, driveForce * 0.65);
-    vc.setWheelEngineForce(3, driveForce * 0.65);
+    // Engine braking on lift-off in gear
+    const engineBrakeForce = dtOut.engineBrakeFactor * 2.1;
 
-    const frontBrake = brakeImpulse;
-    // Brief initiation brake nip under throttle until rear steps out; full rear brake only when off-throttle
+    // Authentic GT3 RWD drive balance (0% front drive, 100% rear drive split cleanly across rear axle)
+    vc.setWheelEngineForce(0, 0);
+    vc.setWheelEngineForce(1, 0);
+    vc.setWheelEngineForce(2, driveForce * 0.5);
+    vc.setWheelEngineForce(3, driveForce * 0.5);
+
+    // Braking force with adjustable Front/Rear Bias & ABS vs lockup simulation
+    const baseBrake = spec.brakeForce || 95;
+    const frontBias = clamp(spec.brakeBalanceFront || 0.56, 0.48, 0.66);
+    const rearBias = 1.0 - frontBias;
+    const absMod = tractionControl && brakeEffort > 0.72 && absSlip > 0.12 ? 0.88 : 1.0;
+    entry.absActive = tractionControl && brakeEffort > 0.72 && forwardSpeed > 15;
+    const tempFade = entry.brakeTemp > 0.88 ? 0.90 : 1.0;
+
+    const frontBrake = baseBrake * brakeEffort * (frontBias * 1.85) * absMod * tempFade;
     const handbrakeBrake = activeThrottleDrift
-      ? (absSlip < 0.16 ? (spec.brakeForce || 90) * 0.22 : 0)
-      : (spec.brakeForce || 90) * 1.1;
-    const rearBrake = controls.handbrake ? handbrakeBrake : brakeImpulse * 0.85;
+      ? (absSlip < 0.16 ? baseBrake * 0.24 : 0)
+      : baseBrake * 1.15;
+    const rearBrake = controls.handbrake
+      ? handbrakeBrake
+      : baseBrake * brakeEffort * (rearBias * 1.95) * absMod * tempFade + engineBrakeForce;
+
     vc.setWheelBrake(0, frontBrake);
     vc.setWheelBrake(1, frontBrake);
     vc.setWheelBrake(2, rearBrake);
     vc.setWheelBrake(3, rearBrake);
 
-    const baseSideNominal = (spec.sideGrip || 3.1) * 0.44;
-    const tcOffSlideCut = tractionControl ? 0 : Math.min(0.18, Math.abs(entry.steerAngle) * Math.max(0, controls.throttle) * 0.36);
-    const rearGripScale = tractionControl ? 1.06 : 0.88 - tcOffSlideCut;
-    const frontNominalStiff = baseSideNominal * (1.02 + 0.08 * driftFactor);
-    const rearDriftStiff = controls.handbrake ? baseSideNominal * 0.48 : baseSideNominal * (rearGripScale - 0.18 * driftFactor);
-    const rearNominalStiff = baseSideNominal * rearGripScale + (rearDriftStiff - baseSideNominal * rearGripScale) * driftFactor;
+    // Brake disc thermal accumulation (rises under hard high-speed braking, cools with speed airflow)
+    const heatIn = brakeEffort * Math.max(0, forwardSpeed) * 0.0085 * dt;
+    const coolOut = (0.09 + Math.abs(forwardSpeed) * 0.0085) * (entry.brakeTemp || 0) * dt;
+    entry.brakeTemp = clamp((entry.brakeTemp || 0) + heatIn - coolOut, 0, 1);
 
-    const weightTransfer = Math.max(-0.28, Math.min(0.28, longAccel * 0.018));
-    const nominalFrontSlip = 2.2 - weightTransfer + 0.08 * driftFactor;
-    const rearSlipBase = tractionControl ? 2.3 : 1.9 - tcOffSlideCut * 1.4;
-    const targetRearSlip = controls.handbrake ? 1.08 : rearSlipBase - 0.35 * driftFactor + weightTransfer;
-    const nominalRearSlip = (rearSlipBase + weightTransfer) + (targetRearSlip - (rearSlipBase + weightTransfer)) * driftFactor;
+    // Tire Physics: weight transfer, combined-slip friction ellipse, compound & surface grip
+    const cmp = spec.tireCompoundData || { dryGripMult: 1, wetOffGripMult: 1, slipWindowMult: 1, rollDragMult: 1 };
+    const weightBiasF = spec.weightBiasFront || 0.48;
+    const baseSideNominal = (spec.sideGrip || 3.2) * 0.44;
+    const tcOffSlideCut = tractionControl ? 0 : Math.min(0.20, Math.abs(entry.steerAngle) * Math.max(0, controls.throttle) * 0.38);
+    const rearGripScale = tractionControl ? 1.05 : 0.86 - tcOffSlideCut;
+
+    // Combined longitudinal + lateral friction ellipse + brake lockup penalty when TC OFF
+    const longUsage = clamp(Math.abs(driveForce) / (spec.massKg * 9.5) + brakeEffort * 0.88, 0, 1.0);
+    const ellipseScale = Math.sqrt(Math.max(0.58, 1.0 - 0.32 * longUsage * longUsage));
+    const frontLockCut = !tractionControl && brakeEffort > 0.78 && frontBias > 0.58 && forwardSpeed > 18 ? 0.84 : 1.0;
+    const rearTrailBiasCut = brakeEffort > 0.5 && rearBias > 0.43 ? 0.90 : 1.0;
+
+    // Aero downforce bonus adds grip linearly at high speeds balanced front vs rear (steps back cleanly during manual drift)
+    const speedSq = lv.x * lv.x + lv.z * lv.z;
+    const aeroGripBonus = Math.min(0.24, (spec.downforceCoeff || 2.55) * speedSq * 0.000016) * (1 - driftFactor * 0.85);
+
+    const frontNominalStiff = baseSideNominal * (1.02 + 0.08 * driftFactor + aeroGripBonus * (spec.aeroBalanceFront || 0.48) * 2) * ellipseScale * frontLockCut;
+    const rearDriftStiff = controls.handbrake ? baseSideNominal * 0.44 : baseSideNominal * (rearGripScale - 0.18 * driftFactor);
+    const rearNominalStiff = (baseSideNominal * rearGripScale + (rearDriftStiff - baseSideNominal * rearGripScale) * driftFactor + aeroGripBonus * (1 - (spec.aeroBalanceFront || 0.48)) * 2 * baseSideNominal) * ellipseScale * rearTrailBiasCut;
+
+    const weightTransfer = clamp(longAccel * 0.017, -0.28, 0.28);
+    const loadFrontFactor = clamp(1 - weightTransfer * (0.45 / Math.max(0.35, weightBiasF)), 0.76, 1.24);
+    const loadRearFactor = clamp(1 + weightTransfer * (0.45 / Math.max(0.35, 1 - weightBiasF)), 0.80, 1.24);
+
+    const nominalFrontSlip = (2.22 * (cmp.slipWindowMult || 1)) * loadFrontFactor + 0.08 * driftFactor;
+    const rearSlipBase = (tractionControl ? 2.55 : 2.15 - tcOffSlideCut * 1.45) * (cmp.slipWindowMult || 1);
+    const targetRearSlip = controls.handbrake ? 1.02 : rearSlipBase - 0.34 * driftFactor;
+    const nominalRearSlip = (rearSlipBase + (targetRearSlip - rearSlipBase) * driftFactor) * loadRearFactor;
 
     for (let w = 0; w < 4; w += 1) {
       const wSurf = entry.wheelSurfaces[w];
-      const gripMult =
-        wSurf === 'gravel'
-          ? 0.54
-          : wSurf === 'runoff_green'
-            ? 0.86
-            : wSurf === 'grass'
-              ? 0.66
-              : wSurf === 'kerb'
-                ? 0.94
-                : 1.0;
-      const slipMult =
-        wSurf === 'gravel'
-          ? 0.61
-          : wSurf === 'runoff_green'
-            ? 0.89
-            : wSurf === 'grass'
-              ? 0.705
-              : wSurf === 'kerb'
-                ? 0.945
-                : 1.0;
+      let gripMult = 1.0;
+      let slipMult = 1.0;
+      if (wSurf === 'gravel') {
+        gripMult = 0.54 * (cmp.wetOffGripMult > 1 ? 1.08 : 1.0);
+        slipMult = 0.61;
+      } else if (wSurf === 'runoff_green') {
+        gripMult = 0.86 * (cmp.wetOffGripMult || 1);
+        slipMult = 0.89;
+      } else if (wSurf === 'grass') {
+        gripMult = 0.66 * (cmp.wetOffGripMult || 1);
+        slipMult = 0.705;
+      } else if (wSurf === 'kerb') {
+        gripMult = 0.94;
+        slipMult = 0.945;
+      }
       const isFront = w < 2;
       vc.setWheelSideFrictionStiffness(w, (isFront ? frontNominalStiff : rearNominalStiff) * gripMult);
       vc.setWheelFrictionSlip(w, Math.max(isFront ? 1.15 : 0.95, (isFront ? nominalFrontSlip : nominalRearSlip) * slipMult));
     }
 
-    // Aerodynamic downforce + surface rolling drag (gravel sink resistance slows wide cars consistently across masses)
-    const speedSq = lv.x * lv.x + lv.z * lv.z;
-    const chassisDragK = isGravel ? 3.5 : isRunoff ? 0.65 : isOffTrack ? 1.6 : 0.36;
-    const massScale = (spec.massKg || 1260) / 1260;
-    const dragK = Math.max(chassisDragK, avgWheelDragK) * massScale;
-    const downforce = -(spec.downforceCoeff || 2.3) * speedSq;
-    // Sustain forward drive carry during active throttle drift so cornering scrub doesn't stall speed
+    // Physical aerodynamic drag (0.5 * rho * CdA * v^2) + downforce + surface rolling sink drag
+    const aeroDragK = 0.44 * (spec.dragAreaCdA || 0.89);
+    const massScale = (spec.massKg || 1280) / 1280;
+    const surfaceDragK = Math.max(isGravel ? 3.6 : isRunoff ? 0.65 : isOffTrack ? 1.65 : 0.12, avgWheelDragK) * massScale * (cmp.rollDragMult || 1);
+    const totalDragK = Math.max(aeroDragK, surfaceDragK);
+    const downforce = -(spec.downforceCoeff || 2.55) * speedSq;
+    const kerbBumpY = wheelKerbCount > 0 && Math.abs(forwardSpeed) > 14 ? (Math.sin((t.x + t.z) * 1.4) * 0.42 * spec.massKg * dt) : 0;
+
     const driftCarry =
-      activeThrottleDrift && absSlip > 0.18 && forwardSpeed < maxSpd * 0.62 && !isOffTrack
-        ? (spec.massKg || 1260) * 2.8 * driftFactor * controls.throttle * dt
+      activeThrottleDrift && absSlip > 0.14 && forwardSpeed < maxSpd * 0.66 && !isOffTrack
+        ? (spec.massKg || 1280) * 6.8 * driftFactor * controls.throttle * dt
         : 0;
     chassisBody.applyImpulse(
       {
-        x: (-lv.x * Math.sqrt(speedSq) * dragK * dt) + _tmpForward.x * driftCarry,
-        y: downforce * dt,
-        z: (-lv.z * Math.sqrt(speedSq) * dragK * dt) + _tmpForward.z * driftCarry,
+        x: (-lv.x * Math.sqrt(speedSq) * totalDragK * dt) + _tmpForward.x * driftCarry,
+        y: downforce * dt + kerbBumpY,
+        z: (-lv.z * Math.sqrt(speedSq) * totalDragK * dt) + _tmpForward.z * driftCarry,
       },
       true
     );
 
     vc.updateVehicle(dt, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC, WHEEL_RAY_MASK);
 
-    // Controlled drift yaw-rate limiter & self-aligning slip stabilizer (holds smooth 18-32deg slides, zero spin-outs)
+    // Controlled drift yaw-rate limiter & self-aligning slip stabilizer scaled by vehicle yawStability
     if (forwardSpeed > 4.5 && (driftFactor > 0.02 || absSlip > 0.16) && (vc.wheelIsInContact(2) || vc.wheelIsInContact(3))) {
       const av = chassisBody.angvel();
-      const maxDriftYaw = 1.28;
-      const clampedSteerYaw = Math.max(-maxDriftYaw, Math.min(maxDriftYaw, controls.steer * (0.88 + 0.26 * driftFactor)));
+      const yawStab = spec.yawStability || 1.0;
+      const maxDriftYaw = 1.32 / Math.sqrt(yawStab);
+      const clampedSteerYaw = clamp(controls.steer * (0.88 + 0.28 * driftFactor), -maxDriftYaw, maxDriftYaw);
       const driftTargetMaxSlip = controls.handbrake ? 0.42 : 0.36;
       const excessSlip = Math.max(0, absSlip - driftTargetMaxSlip);
-      const slipRestoreYaw = Math.sign(signedSlip) * Math.min(3.2, excessSlip * 6.4);
-      const selfAlignYaw = !controls.handbrake && Math.abs(controls.steer) < 0.25 ? signedSlip * 3.4 : 0;
+      const slipRestoreYaw = Math.sign(signedSlip) * Math.min(3.2, excessSlip * 6.4 * yawStab);
+      const selfAlignYaw = !controls.handbrake && Math.abs(controls.steer) < 0.25 ? signedSlip * 3.4 * yawStab : 0;
       const targetYaw = clampedSteerYaw + slipRestoreYaw + selfAlignYaw;
-      const yawDampRate = controls.handbrake ? 11.5 : absSlip > 0.26 ? 13.0 : 5.5;
+      const yawDampRate = (controls.handbrake ? 11.5 : absSlip > 0.26 ? 13.0 : 5.5) * yawStab;
       const blend = 1 - Math.exp(-yawDampRate * dt);
-      const newYaw = Math.max(-maxDriftYaw * 1.15, Math.min(maxDriftYaw * 1.15, av.y + (targetYaw - av.y) * blend));
+      const newYaw = clamp(av.y + (targetYaw - av.y) * blend, -maxDriftYaw * 1.15, maxDriftYaw * 1.15);
       chassisBody.setAngvel({ x: av.x, y: newYaw, z: av.z }, true);
     }
   }
@@ -876,22 +983,27 @@ export async function createPhysicsWorld(circuit) {
       const lv = v.chassisBody.linvel();
       const av = v.chassisBody.angvel();
 
-      // Update live post-step speed accurately from actual rigid body velocity
       const postSpeed = Math.hypot(lv.x, lv.y, lv.z);
       const speedDrop = v.prevSpeedMs - postSpeed;
       const impulseVecMag = Math.hypot(lv.x - v.prevWorldVel.x, lv.z - v.prevWorldVel.z);
       const measuredImpact = Math.max(speedDrop, impulseVecMag * 0.9);
-      v.collisionImpact = measuredImpact > 4.2 ? measuredImpact : Math.max(0, v.collisionImpact - 18 * dt);
+      if (measuredImpact > 4.2) {
+        v.collisionImpact = measuredImpact;
+        if (measuredImpact > 5.5) {
+          v.damage = Math.min(1.0, (v.damage || 0) + (measuredImpact - 5.0) * 0.018);
+        }
+      } else {
+        v.collisionImpact = Math.max(0, v.collisionImpact - 18 * dt);
+      }
       v.actualSpeedMs = postSpeed;
 
-      // Detect active vehicle-to-remote kinematic contact for bidirectional collision relay & feedback
       if (remoteVehicles.length > 0 && measuredImpact > 2.2) {
-        const [hx, , hz] = v.spec.chassisHalfExtents || [1.05, 0.24, 2.34];
+        const [hx, , hz] = v.spec.chassisHalfExtents || [1.02, 0.23, 2.34];
         for (const rv of remoteVehicles) {
           if (!rv.enabled || !rv.chassisBody) continue;
           const dx = rv.currPos.x - p.x;
           const dz = rv.currPos.z - p.z;
-          const [rhx, , rhz] = rv.spec.chassisHalfExtents || [1.05, 0.24, 2.34];
+          const [rhx, , rhz] = rv.spec.chassisHalfExtents || [1.02, 0.23, 2.34];
           const maxContactRange = hz + rhz + hx + rhx;
           const dist = Math.hypot(dx, dz);
           if (dist > 0.05 && dist < maxContactRange * 0.86) {
@@ -949,7 +1061,6 @@ export async function createPhysicsWorld(circuit) {
       v.worldVel.y = lv.y;
       v.worldVel.z = lv.z;
 
-      // Prevent collisions from launching cars skyward or inducing barrel-rolls
       const sInfo = circuit.getSurfaceInfoAt
         ? circuit.getSurfaceInfoAt(p.x, p.z, v.lastSampleIdx, v._stepSurfOut || (v._stepSurfOut = { nearest: {}, projection: {}, _pitTmp: {} }))
         : null;
@@ -962,7 +1073,6 @@ export async function createPhysicsWorld(circuit) {
         v.chassisBody.setAngvel({ x: av.x * 0.45, y: av.y, z: av.z * 0.45 }, true);
       }
 
-      // Guard airborne bottom-out so flipped/airborne chassis never passes beneath track surface
       if (!v.vc.wheelIsInContact(0) && !v.vc.wheelIsInContact(2)) {
         const minSurfaceY = circuit.getGroundHeightAt
           ? circuit.getGroundHeightAt(p.x, p.z, sampleIdx)
@@ -973,7 +1083,6 @@ export async function createPhysicsWorld(circuit) {
         }
       }
 
-      // Auto-recover if car inverted or vaulted past variable barrier boundary (preserving valid pit lane travel)
       const qTilt = q.x * q.x + q.z * q.z;
       const wallLim =
         sInfo?.barrierHW ??
@@ -1035,4 +1144,8 @@ export async function createPhysicsWorld(circuit) {
       world.free();
     },
   };
+}
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
 }

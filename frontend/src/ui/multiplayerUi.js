@@ -1,4 +1,13 @@
 import { PAINT_SWATCHES, SPORTS_CARS, getCarSpec } from '../vehicles/carSpecs.js';
+import { DEFAULT_CAR_SETUP, SETUP_PRESETS, TIRE_COMPOUNDS, normalizeCarSetup } from '../vehicles/carSetup.js';
+
+function getShortPresetLabel(presetId) {
+  if (presetId === 'high-speed') return 'LOW DRAG';
+  if (presetId === 'high-downforce') return 'HIGH DF';
+  if (presetId === 'wet') return 'WET';
+  if (presetId === 'balanced') return 'BALANCED';
+  return 'CUSTOM';
+}
 
 function escapeHtml(text) {
   return String(text || '')
@@ -148,6 +157,28 @@ export function renderMultiplayerScreensMarkup(selectedCarId, selectedColor, ser
               ).join('')}
             </div>
 
+            <div class="mp-field-label" style="margin-top:0.62rem">GT3 SETUP PRESET &amp; TIRE COMPOUND</div>
+            <div class="setup-preset-row" style="margin-bottom:5px">
+              ${Object.values(SETUP_PRESETS)
+                .map(
+                  (p) => `
+                <button type="button" class="pill-opt ${p.id === DEFAULT_CAR_SETUP.preset ? 'active' : ''}" data-mp-setup-preset="${p.id}">
+                  ${getShortPresetLabel(p.id)}
+                </button>`
+                )
+                .join('')}
+            </div>
+            <div class="compound-row">
+              ${Object.values(TIRE_COMPOUNDS)
+                .map(
+                  (c) => `
+                <button type="button" class="pill-opt ${c.id === DEFAULT_CAR_SETUP.tireCompound ? 'active' : ''}" data-mp-compound="${c.id}">
+                  ${c.label.toUpperCase()}
+                </button>`
+                )
+                .join('')}
+            </div>
+
             <div id="lobby-host-laps-wrap" class="mp-host-settings hidden">
               <div class="mp-field-label" style="margin-top:0.75rem">HOST RACE LAPS</div>
               <div class="pill-row">
@@ -231,6 +262,13 @@ export function updateLobbyDOM(room, myPlayerId, networkStatus = {}) {
     document.querySelectorAll('[data-mp-color]').forEach((btn) => {
       btn.classList.toggle('active', Number(btn.dataset.mpColor) === Number(me.paintHex));
     });
+    const mySetup = normalizeCarSetup(me.setup);
+    document.querySelectorAll('[data-mp-setup-preset]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mpSetupPreset === mySetup.preset);
+    });
+    document.querySelectorAll('[data-mp-compound]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mpCompound === mySetup.tireCompound);
+    });
   }
 
   const listEl = document.getElementById('lobby-player-list');
@@ -238,6 +276,8 @@ export function updateLobbyDOM(room, myPlayerId, networkStatus = {}) {
     listEl.innerHTML = room.players
       .map((p) => {
         const spec = getCarSpec(p.carId);
+        const pSetup = normalizeCarSetup(p.setup);
+        const setupShort = getShortPresetLabel(pSetup.preset);
         const swatchHex = `#${(Number(p.paintHex) || spec.defaultColor).toString(16).padStart(6, '0')}`;
         const isMe = p.playerId === myPlayerId;
         const connBadge = p.connected
@@ -254,7 +294,7 @@ export function updateLobbyDOM(room, myPlayerId, networkStatus = {}) {
               <span class="mp-car-dot" style="background:${swatchHex}"></span>
               <div>
                 <strong>${escapeHtml(p.nickname)}${isMe ? ' (YOU)' : ''}</strong>
-                <small>${escapeHtml(spec.name)} · GRID P${(p.gridIndex ?? 0) + 1}</small>
+                <small>${escapeHtml(spec.name)} · ${escapeHtml(setupShort)} · ${escapeHtml(pSetup.tireCompound.toUpperCase())} · GRID P${(p.gridIndex ?? 0) + 1}</small>
               </div>
             </div>
             <div class="mp-player-badges">
