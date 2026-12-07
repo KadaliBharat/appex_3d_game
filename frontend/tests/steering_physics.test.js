@@ -93,6 +93,11 @@ test('Steering Input Mapping: A/ArrowLeft steer left (+1), D/ArrowRight steer ri
     keyDown({ code: 'ArrowLeft', preventDefault() {}, target: { tagName: 'BODY' } });
     keyDown({ code: 'KeyD', preventDefault() {}, target: { tagName: 'BODY' } });
     assert.equal(input.getState().steer, 0, 'Opposing inputs must cancel cleanly');
+
+    keyDown({ code: 'KeyB', preventDefault() {}, target: { tagName: 'BODY' } });
+    assert.equal(input.getState().lookBack, true, 'Holding KeyB must enable back view');
+    keyUp({ code: 'KeyB' });
+    assert.equal(input.getState().lookBack, false, 'Releasing KeyB must disable back view');
     input.destroy();
   } finally {
     if (prevWindow === undefined) {

@@ -39,6 +39,9 @@ export class CameraRig {
     this.fovSpring = { value: 54.0, velocity: 0 };
     this.shakeAmplitude = 0;
     this.elapsed = 0;
+    this.isLookingBack = false;
+    this._wasLookingBack = false;
+    this._lastModeIndex = 0;
 
     // Reusable scratch vectors (zero per-frame allocations)
     this._fwd = new THREE.Vector3();
@@ -128,35 +131,55 @@ export class CameraRig {
     this.camera.updateProjectionMatrix();
   }
 
-  _computeMountedTargets(car, boosting) {
+  _computeMountedTargets(car, boosting, lookBack = false) {
     this._fwd.set(0, 0, 1).applyQuaternion(car.quaternion).normalize();
     this._right.set(1, 0, 0).applyQuaternion(car.quaternion).normalize();
     this._up.set(0, 1, 0).applyQuaternion(car.quaternion).normalize();
 
-    if (this.modeIndex === 1) {
-      // Hood camera
+    const mounts = car.userData?.spec?.cameraMounts || {};
+    if (lookBack) {
+      const rear = mounts.rear || { x: 0, y: 1.54, z: -0.35, lookY: 1.38 };
       this._clampedDesired
         .copy(car.position)
-        .addScaledVector(this._fwd, 0.85)
-        .addScaledVector(this._up, 1.05);
+        .addScaledVector(this._right, rear.x || 0)
+        .addScaledVector(this._fwd, rear.z)
+        .addScaledVector(this._up, rear.y);
       this._desiredLook
         .copy(car.position)
-        .addScaledVector(this._fwd, 24)
-        .addScaledVector(this._up, 0.9);
+        .addScaledVector(this._right, rear.x || 0)
+        .addScaledVector(this._fwd, -26)
+        .addScaledVector(this._up, rear.lookY);
       return boosting ? 66 : 62;
     }
 
-    // Cockpit camera
+    if (this.modeIndex === 1) {
+      // Hood camera (per-car calibrated clear height above front bonnet)
+      const hood = mounts.hood || { x: 0, y: 1.16, z: 1.05, lookY: 0.96 };
+      this._clampedDesired
+        .copy(car.position)
+        .addScaledVector(this._right, hood.x || 0)
+        .addScaledVector(this._fwd, hood.z)
+        .addScaledVector(this._up, hood.y);
+      this._desiredLook
+        .copy(car.position)
+        .addScaledVector(this._right, hood.x || 0)
+        .addScaledVector(this._fwd, 26)
+        .addScaledVector(this._up, hood.lookY);
+      return boosting ? 66 : 62;
+    }
+
+    // Cockpit camera (per-car driver-side / windshield cowl clear sightline)
+    const cockpit = mounts.cockpit || { x: 0.34, y: 1.02, z: 0.55, lookY: 0.92 };
     this._clampedDesired
       .copy(car.position)
-      .addScaledVector(this._fwd, 0.08)
-      .addScaledVector(this._up, 1.08)
-      .addScaledVector(this._right, -0.26);
+      .addScaledVector(this._right, cockpit.x)
+      .addScaledVector(this._fwd, cockpit.z)
+      .addScaledVector(this._up, cockpit.y);
     this._desiredLook
       .copy(car.position)
+      .addScaledVector(this._right, cockpit.x * 0.65)
       .addScaledVector(this._fwd, 28)
-      .addScaledVector(this._up, 1.02)
-      .addScaledVector(this._right, -0.15);
+      .addScaledVector(this._up, cockpit.lookY);
     return boosting ? 63 : 60;
   }
 
@@ -198,6 +221,7 @@ export class CameraRig {
       boosting = false,
       braking = false,
       inTunnel = false,
+      lookBack = false,
       surfaceType = 'asphalt',
       getGroundHeightAt = null,
       raycastEnvironment = null,
@@ -206,6 +230,13 @@ export class CameraRig {
     if (!car) return;
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     this.elapsed += safeDt;
+    const backActive = Boolean(lookBack);
+    const viewChanged = backActive !== this._wasLookingBack || this.modeIndex !== this._lastModeIndex;
+    this._wasLookingBack = backActive;
+    this._lastModeIndex = this.modeIndex;
+    this.isLookingBack = backActive;
+    car.userData?.setCockpitGlassMode?.(this.modeIndex === 2 && !backActive);
+
     if (this.shakeAmplitude > 0.001) {
       this.shakeAmplitude *= Math.exp(-safeDt * 12.5);
     } else {
@@ -215,13 +246,19 @@ export class CameraRig {
     const shakeY = this.shakeAmplitude > 0.001 ? Math.cos(this.elapsed * 73) * this.shakeAmplitude * 0.72 : 0;
 
     if (this.modeIndex !== 0) {
-      const mountedFov = this._computeMountedTargets(car, boosting);
-      const lerpAlpha = 1 - Math.exp(-26 * safeDt);
-      this.currentPos.lerp(this._clampedDesired, lerpAlpha);
-      this.currentLook.lerp(this._desiredLook, lerpAlpha);
+      // Bolt mounted Hood, Cockpit, & mounted Rear-View rigidly onto chassis frame so high speed causes ZERO trailing lag
+      const mountedFov = this._computeMountedTargets(car, boosting, backActive);
+      this.currentPos.copy(this._clampedDesired);
+      this.currentLook.copy(this._desiredLook);
+      this._prevCarPos.copy(car.position);
+      this._hasPrevCar = true;
       const fovNow = stepSpringDamperScalar(this.fovSpring, mountedFov, 70, 0.95, safeDt);
-      this.camera.up.set(0, 1, 0);
-      this.camera.position.set(this.currentPos.x + shakeX * 0.5, this.currentPos.y + shakeY * 0.5, this.currentPos.z);
+      this.camera.up.copy(this._up);
+      this.camera.position.set(
+        this.currentPos.x + this._right.x * shakeX * 0.45,
+        this.currentPos.y + shakeY * 0.45,
+        this.currentPos.z + this._right.z * shakeX * 0.45
+      );
       this.camera.lookAt(this.currentLook);
       if (Math.abs(this.camera.fov - fovNow) > 0.04) {
         this.camera.fov = fovNow;
@@ -261,6 +298,50 @@ export class CameraRig {
     // Pivot inside car roof/cabin envelope for collision raycast origin
     this._pivot.set(car.position.x, car.position.y + 1.32, car.position.z);
 
+    if (backActive) {
+      // Hold B in Chase Cam: orbit cleanly ahead of nose looking backward at chasing cars
+      const backDist = 5.35;
+      this._rawDesired.set(
+        car.position.x + this.followDir.x * backDist,
+        car.position.y + 1.94,
+        car.position.z + this.followDir.z * backDist
+      );
+      const tunnelCapY = inTunnel ? car.position.y + 5.65 : null;
+      resolveCameraObstruction({
+        pivotPos: this._pivot,
+        desiredPos: this._rawDesired,
+        resolvedOut: this._clampedDesired,
+        minDist: 2.15,
+        inTunnel,
+        tunnelMaxCeilingY: tunnelCapY,
+        getGroundHeightAt,
+        raycastEnvironment,
+      });
+      this._desiredLook.set(
+        car.position.x - this.followDir.x * 12.5,
+        car.position.y + 1.15,
+        car.position.z - this.followDir.z * 12.5
+      );
+      this.currentPos.copy(this._clampedDesired);
+      this.currentLook.copy(this._desiredLook);
+      this.posVel.x = this.posVel.y = this.posVel.z = 0;
+      this.lookVel.x = this.lookVel.y = this.lookVel.z = 0;
+      this._prevCarPos.copy(car.position);
+      this._hasPrevCar = true;
+      this.camera.up.set(0, 1, 0);
+      this.camera.position.set(
+        this.currentPos.x + rightX * shakeX * 0.6,
+        this.currentPos.y + shakeY * 0.6,
+        this.currentPos.z + rightZ * shakeX * 0.6
+      );
+      this.camera.lookAt(this.currentLook);
+      if (Math.abs(this.camera.fov - smoothFov) > 0.04) {
+        this.camera.fov = smoothFov;
+        this.camera.updateProjectionMatrix();
+      }
+      return;
+    }
+
     this._rawDesired.set(
       car.position.x - this.followDir.x * smoothDist + rightX * (smoothApex * 0.24),
       car.position.y + smoothHeight + kin.kerbMicroY,
@@ -279,8 +360,19 @@ export class CameraRig {
       raycastEnvironment,
     });
 
-    // Advance spring frame cleanly with car displacement so high-speed travel causes zero distance drift
-    if (this._hasPrevCar) {
+    if (viewChanged) {
+      // Snap cleanly back onto Chase target when releasing B or exiting mounted cam without sweeping through car body
+      this.currentPos.copy(this._clampedDesired);
+      this.posVel.x = this.posVel.y = this.posVel.z = 0;
+      this._desiredLook.set(
+        car.position.x + this.followDir.x * kin.lookAheadDist + rightX * smoothApex,
+        car.position.y + 1.16 + clampVerticalPitchOffset(this._fwd.y),
+        car.position.z + this.followDir.z * kin.lookAheadDist + rightZ * smoothApex
+      );
+      this.currentLook.copy(this._desiredLook);
+      this.lookVel.x = this.lookVel.y = this.lookVel.z = 0;
+    } else if (this._hasPrevCar) {
+      // Advance spring frame cleanly with car displacement so high-speed travel causes zero distance drift
       const dcx = car.position.x - this._prevCarPos.x;
       const dcy = car.position.y - this._prevCarPos.y;
       const dcz = car.position.z - this._prevCarPos.z;

@@ -1012,10 +1012,12 @@ async function bootstrap() {
           boosting: pv.boosting,
           braking: pv.braking,
           inTunnel,
+          lookBack: Boolean(pInput.lookBack && !mpPaused),
           surfaceType: pv.surfaceType,
           getGroundHeightAt: circuit.getGroundHeightAt,
           raycastEnvironment: physics.raycastEnvironment,
         });
+        hud.setCameraLabel(cameraRig.isLookingBack ? 'BACK VIEW' : cameraRig.getModeLabel());
         engine.updateShadowFocus(playerRacer.mesh.position.x, playerRacer.mesh.position.z);
 
         if (isMpRacing && pv.gear !== lastPlayerGear) {
@@ -1234,10 +1236,12 @@ async function bootstrap() {
         boosting: pv.boosting,
         braking: pv.braking,
         inTunnel,
+        lookBack: Boolean(pInput.lookBack),
         surfaceType: pv.surfaceType,
         getGroundHeightAt: circuit.getGroundHeightAt,
         raycastEnvironment: physics.raycastEnvironment,
       });
+      hud.setCameraLabel(cameraRig.isLookingBack ? 'BACK VIEW' : cameraRig.getModeLabel());
       engine.updateShadowFocus(playerRacer.mesh.position.x, playerRacer.mesh.position.z);
 
       if (isRacing && pv.gear !== lastPlayerGear) {

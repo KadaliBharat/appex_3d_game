@@ -300,6 +300,55 @@ test('Camera Rig: spring-damped dynamic chase framing, accel/brake shift, corner
     assert.equal(rig.cycleMode().id, 'hood');
     assert.equal(rig.cycleMode().id, 'cockpit');
     assert.equal(rig.setMode(0).id, 'chase');
+
+    // Per-car calibrated mounts & zero high-speed trailing lag in Hood / Cockpit / Hold-B Back View
+    for (const spec of SPORTS_CARS) {
+      assert.ok(spec.cameraMounts?.hood && spec.cameraMounts?.cockpit && spec.cameraMounts?.rear, `${spec.id} must define cameraMounts`);
+      assert.ok(spec.cameraMounts.hood.y >= 1.04 && spec.cameraMounts.hood.z >= 0.9, `${spec.id} hoodCam must sit cleanly above front hood`);
+      assert.ok(spec.cameraMounts.cockpit.x > 0, `${spec.id} cockpitCam must align with driver-left side`);
+      assert.ok(spec.cameraMounts.rear.y >= 1.35, `${spec.id} rearCam must sit cleanly above roof/wing`);
+    }
+
+    let glassState = false;
+    carMesh.userData = {
+      spec: SPORTS_CARS[0],
+      setCockpitGlassMode(v) {
+        glassState = Boolean(v);
+      },
+    };
+    carMesh.quaternion.set(0, 0, 0, 1);
+
+    // 1. Hood Cam bolted rigidly at car velocity (~270 km/h step = 1.25m/frame) with zero lag
+    rig.setMode(1);
+    carMesh.position.set(0, 0, 0);
+    rig.snap(carMesh);
+    carMesh.position.set(0, 0, 1.25);
+    rig.update(carMesh, 1 / 60, { speed: 75, lookBack: false });
+    assert.ok(Math.abs(cam.position.z - (1.25 + SPORTS_CARS[0].cameraMounts.hood.z)) < 0.02, 'Hood cam must never lag behind chassis');
+    assert.ok(Math.abs(cam.position.y - SPORTS_CARS[0].cameraMounts.hood.y) < 0.02);
+    assert.equal(glassState, false);
+
+    // 2. Cockpit Cam clears windshield glass tint and unlocks clear sightline
+    rig.setMode(2);
+    rig.update(carMesh, 1 / 60, { speed: 75, lookBack: false });
+    assert.ok(Math.abs(cam.position.z - (1.25 + SPORTS_CARS[0].cameraMounts.cockpit.z)) < 0.02, 'Cockpit cam must never lag inside seat/roof');
+    assert.equal(glassState, true, 'Cockpit view must reduce glass reflection opacity');
+
+    // 3. Hold B Back View in mounted mode looks backward from roof mount and clears glass mode
+    rig.update(carMesh, 1 / 60, { speed: 75, lookBack: true });
+    assert.equal(rig.isLookingBack, true);
+    assert.equal(glassState, false);
+    assert.ok(Math.abs(cam.position.y - SPORTS_CARS[0].cameraMounts.rear.y) < 0.02);
+    assert.ok(rig.currentLook.z < cam.position.z - 10, 'Mounted Back View must aim behind car');
+
+    // 4. Hold B in Chase Cam sits ahead of nose looking backward, and snaps back cleanly behind rear when released
+    rig.setMode(0);
+    rig.snap(carMesh);
+    rig.update(carMesh, 1 / 60, { speed: 40, lookBack: true });
+    assert.ok(cam.position.z > carMesh.position.z + 3.0, 'Chase Back View must look back from ahead of car');
+    assert.ok(rig.currentLook.z < carMesh.position.z - 5.0);
+    rig.update(carMesh, 1 / 60, { speed: 40, lookBack: false });
+    assert.ok(cam.position.z < carMesh.position.z - 4.0, 'Releasing B must restore Chase Cam behind car without interior sweep');
   } finally {
     physics.destroy();
   }

@@ -53,12 +53,14 @@ export class InputController {
     const right = this.keys.has('KeyD') || this.keys.has('ArrowRight');
     const handbrake = this.keys.has('Space');
     const nitro = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const lookBack = this.keys.has('KeyB');
 
     return {
       throttle: (accel ? 1 : 0) - (brakeReverse ? 1 : 0),
       steer: (left ? 1 : 0) - (right ? 1 : 0),
       handbrake,
       nitro,
+      lookBack,
     };
   }
 

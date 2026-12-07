@@ -364,6 +364,7 @@ export class GameHUD {
           <span><kbd>SPACE</kbd> DRIFT</span>
           <span><kbd>SHIFT</kbd> BOOST</span>
           <span><kbd>C</kbd> CAM</span>
+          <span><kbd>B</kbd> BACK</span>
           <span><kbd>T</kbd> TC</span>
           <span><kbd>L</kbd> LIGHTS</span>
           <span><kbd>TAB</kbd> MAP</span>

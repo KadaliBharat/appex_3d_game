@@ -68,6 +68,11 @@ export const SPORTS_CARS = Object.freeze([
       { x: 0.17, y: 0.25, z: -2.43, dirZ: -1 },
     ],
     headlightBeamColor: 0xf4f8ff,
+    cameraMounts: {
+      hood: { x: 0, y: 1.24, z: 1.05, lookY: 1.04 },
+      cockpit: { x: 0.34, y: 1.09, z: 0.70, lookY: 0.96 },
+      rear: { x: 0, y: 1.64, z: -0.35, lookY: 1.48 },
+    },
     audioProfile: {
       family: 'Inline-6 Motorsport (M4 Comp / GTS / GTR)',
       eqPreset: { lowDb: 0.6, midHz: 680, midDb: 1.4, midQ: 0.90, airHz: 3200, airDb: 0.7 },
@@ -141,6 +146,11 @@ export const SPORTS_CARS = Object.freeze([
       { x: 0.14, y: 0.36, z: -2.14, dirZ: -1 },
     ],
     headlightBeamColor: 0xfefefe,
+    cameraMounts: {
+      hood: { x: 0, y: 1.11, z: 1.05, lookY: 0.92 },
+      cockpit: { x: 0.35, y: 1.24, z: 0.50, lookY: 1.06 },
+      rear: { x: 0, y: 1.50, z: -0.45, lookY: 1.32 },
+    },
     audioProfile: {
       family: 'Ferrari Twin-Turbo (296 / SF90 / Roma / F8)',
       eqPreset: { lowDb: -0.2, midHz: 1220, midDb: 1.6, midQ: 0.95, airHz: 3900, airDb: 1.2 },
@@ -213,6 +223,11 @@ export const SPORTS_CARS = Object.freeze([
       { x: 0.16, y: 0.44, z: -2.23, dirZ: -1 },
     ],
     headlightBeamColor: 0xf7fbff,
+    cameraMounts: {
+      hood: { x: 0, y: 1.05, z: 1.05, lookY: 0.86 },
+      cockpit: { x: 0.37, y: 1.19, z: 0.52, lookY: 1.01 },
+      rear: { x: 0, y: 1.38, z: -0.35, lookY: 1.22 },
+    },
     audioProfile: {
       family: 'Naturally Aspirated V10 (Performante Substitute)',
       eqPreset: { lowDb: -0.8, midHz: 1850, midDb: 2.0, midQ: 0.88, airHz: 4300, airDb: 1.5 },
@@ -285,6 +300,11 @@ export const SPORTS_CARS = Object.freeze([
       { x: 1.01, y: 0.20, z: -0.76, dirX: 0.7, dirZ: -0.7 },
     ],
     headlightBeamColor: 0xf2f7ff,
+    cameraMounts: {
+      hood: { x: 0, y: 1.13, z: 1.05, lookY: 0.94 },
+      cockpit: { x: 0.34, y: 1.01, z: 0.48, lookY: 0.91 },
+      rear: { x: 0, y: 1.54, z: -0.35, lookY: 1.38 },
+    },
     audioProfile: {
       family: 'AMG Motorsport V8 (AMG GT/C63 Substitute)',
       eqPreset: { lowDb: 1.6, midHz: 520, midDb: 1.5, midQ: 0.85, airHz: 2900, airDb: 0.5 },
@@ -357,6 +377,11 @@ export const SPORTS_CARS = Object.freeze([
       { x: 0.60, y: 0.28, z: -2.28, dirZ: -1 },
     ],
     headlightBeamColor: 0xfff9ea,
+    cameraMounts: {
+      hood: { x: 0, y: 1.27, z: 1.05, lookY: 1.07 },
+      cockpit: { x: 0.40, y: 1.13, z: 0.46, lookY: 1.01 },
+      rear: { x: 0, y: 1.56, z: -0.35, lookY: 1.40 },
+    },
     audioProfile: {
       family: 'Twin-Turbo Endurance 4.0L V8 (Continental GT / Sibling TT V8)',
       eqPreset: { lowDb: 1.8, midHz: 420, midDb: 1.3, midQ: 0.82, airHz: 2500, airDb: 0.2 },
@@ -429,6 +454,11 @@ export const SPORTS_CARS = Object.freeze([
       { x: 0.92, y: 0.15, z: -0.74, dirX: 0.75, dirZ: -0.65 },
     ],
     headlightBeamColor: 0xf8fbff,
+    cameraMounts: {
+      hood: { x: 0, y: 1.18, z: 1.05, lookY: 1.04 },
+      cockpit: { x: 0.30, y: 1.20, z: 0.98, lookY: 1.16 },
+      rear: { x: 0, y: 1.48, z: -0.45, lookY: 1.30 },
+    },
     audioProfile: {
       family: 'American V8 (Coyote S550 Substitute)',
       eqPreset: { lowDb: 1.4, midHz: 780, midDb: 1.7, midQ: 0.88, airHz: 3200, airDb: 0.9 },

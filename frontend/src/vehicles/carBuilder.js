@@ -283,6 +283,7 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
   const brakeLightMats = [];
   const headlightMats = [];
   const brakeDiscMats = [];
+  const glassMats = [];
   const isDetailLod = lodIndex === 0;
   const castMainShadow = Boolean(allowShadows && lodIndex === 0);
 
@@ -480,6 +481,7 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
               roughness: 0.12,
             });
         cloned.name = mName;
+        if (isDetailLod) glassMats.push(cloned);
         sharedClonedMats.set(orig.uuid, cloned);
         return cloned;
       }
@@ -730,6 +732,7 @@ function wireVehicleRig(spec, templateScene, { color, flakeNormalMap, lodIndex =
     brakeLightMats,
     headlightMats,
     brakeDiscMats,
+    glassMats,
     reverseMats,
     exhaustMeshes,
     damageScuffs,
@@ -839,6 +842,7 @@ function configureCarInstance(spec, templates, { color, flakeNormalMap, allowSha
   const brakeLightMats = rigs.flatMap((r) => r.brakeLightMats);
   const headlightMats = rigs.flatMap((r) => r.headlightMats);
   const brakeDiscMats = rigs.flatMap((r) => r.brakeDiscMats);
+  const glassMats = rigs.flatMap((r) => r.glassMats || []);
   const reverseMats = rigs.flatMap((r) => r.reverseMats);
   const exhaustMeshes = rigs.flatMap((r) => r.exhaustMeshes);
   const damageScuffs = rigs.flatMap((r) => r.damageScuffs);
@@ -896,6 +900,7 @@ function configureCarInstance(spec, templates, { color, flakeNormalMap, allowSha
     headlightMat: headlightMats[0] || null,
     headlightMats,
     brakeDiscMats,
+    glassMats,
     reverseMats,
     exhaustMeshes,
     damageScuffs,
@@ -904,6 +909,16 @@ function configureCarInstance(spec, templates, { color, flakeNormalMap, allowSha
     pitch: 0,
     spinAngle: 0,
     flickerClock: 0,
+    _cockpitGlassMode: false,
+    setCockpitGlassMode(enabled) {
+      const next = Boolean(enabled);
+      if (this._cockpitGlassMode === next) return;
+      this._cockpitGlassMode = next;
+      for (const mat of glassMats) {
+        mat.opacity = next ? 0.06 : 0.44;
+        if ('envMapIntensity' in mat) mat.envMapIntensity = next ? 0.18 : 1.85;
+      }
+    },
     setPaintColor(hexColor) {
       for (const mat of paintMats) {
         mat.color.setHex(hexColor);
@@ -1001,6 +1016,7 @@ function buildFallbackGroup(spec, color) {
     setPaintColor(hexColor) {
       paintMat.color.setHex(hexColor);
     },
+    setCockpitGlassMode() {},
     applySetupVisual() {},
   };
   return car;
