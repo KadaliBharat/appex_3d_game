@@ -75,11 +75,13 @@ export function createTireSmokeSystem(scene) {
   }));
   let cursor = 0;
   let spawnCooldown = 0;
+  let hasActive = false;
 
   function spawnAt(x, y, z, vx, vy, vz, kind = 'smoke') {
     const p = puffs[cursor];
     cursor = (cursor + 1) % MAX_PUFFS;
     p.active = true;
+    hasActive = true;
     p.x = x;
     p.y = y;
     p.z = z;
@@ -178,6 +180,7 @@ export function createTireSmokeSystem(scene) {
     },
 
     update(dt, camera) {
+      if (!hasActive && mesh.count === 0) return;
       _tmpQuat.copy(camera.quaternion);
       let activeIdx = 0;
       for (let i = 0; i < MAX_PUFFS; i += 1) {
@@ -214,9 +217,10 @@ export function createTireSmokeSystem(scene) {
         mesh.setColorAt(activeIdx, _tmpCol);
         activeIdx += 1;
       }
+      hasActive = activeIdx > 0;
       mesh.count = activeIdx;
-      mesh.visible = activeIdx > 0;
-      if (activeIdx > 0) {
+      mesh.visible = hasActive;
+      if (hasActive) {
         mesh.instanceMatrix.needsUpdate = true;
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       }

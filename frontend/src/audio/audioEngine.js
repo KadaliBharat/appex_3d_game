@@ -291,11 +291,13 @@ export class RaceAudioEngine {
       await this._loadManifest();
       await Promise.all([this.preloadSfxBank(), this.preloadCarBank(priorityCarId || this.activePlayerCarId)]);
       this._ensurePlayerLoopNodes();
-      // Decode idle + low + mid + high OGGs for opponent cars (AI & multiplayer) for rich 4-band spatial sweeps
+      // Decode idle + low + mid + high OGGs for opponent cars staggered smoothly to avoid main-thread frame spikes
       for (const car of SPORTS_CARS) {
         if (car.id !== this.activePlayerCarId) {
-          await this.preloadCarBank(car.id, ['idle', 'low', 'mid', 'high']);
-          await new Promise((r) => setTimeout(r, 12));
+          await this.preloadCarBank(car.id, ['idle', 'low']);
+          await new Promise((r) => setTimeout(r, 24));
+          await this.preloadCarBank(car.id, ['mid', 'high']);
+          await new Promise((r) => setTimeout(r, 24));
         }
       }
       this._aiBuffersDirty = true;

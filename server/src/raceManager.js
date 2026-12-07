@@ -1,4 +1,4 @@
-import { resetPlayerRaceState, toPublicRacePlayer } from './playerManager.js';
+import { resetPlayerRaceState, toCompactRacePlayer, toPublicRacePlayer } from './playerManager.js';
 import { sanitizeCollisionReport, sanitizeTelemetry } from './validation.js';
 
 /**
@@ -263,9 +263,29 @@ export class MultiplayerRaceManager {
     };
   }
 
-  buildRaceSnapshot(room, now = Date.now()) {
+  buildRaceSnapshot(room, now = Date.now(), { compact = false } = {}) {
     const sorted = this.recomputeRanks(room);
     room.snapshotSeq = (room.snapshotSeq || 0) + 1;
+    let activeCount = 0;
+    for (let i = 0; i < room.players.length; i += 1) {
+      const p = room.players[i];
+      if (p.connected && !p.permanentlyDisconnected) activeCount += 1;
+    }
+    const mapper = compact ? toCompactRacePlayer : toPublicRacePlayer;
+    if (compact) {
+      const snap = {
+        seq: room.snapshotSeq,
+        roomState: room.state,
+        serverNow: now,
+        activeCount,
+        players: sorted.map(mapper),
+      };
+      if (room.state === 'countdown' && room.raceStartTimestamp) {
+        snap.raceStartTimestamp = room.raceStartTimestamp;
+        snap.countdownRemainingMs = Math.max(0, room.raceStartTimestamp - now);
+      }
+      return snap;
+    }
     return {
       seq: room.snapshotSeq,
       roomId: room.roomId,
@@ -276,8 +296,8 @@ export class MultiplayerRaceManager {
       countdownRemainingMs:
         room.state === 'countdown' && room.raceStartTimestamp ? Math.max(0, room.raceStartTimestamp - now) : 0,
       serverNow: now,
-      activeCount: room.players.filter((p) => p.connected && !p.permanentlyDisconnected).length,
-      players: sorted.map(toPublicRacePlayer),
+      activeCount,
+      players: sorted.map(mapper),
     };
   }
 }

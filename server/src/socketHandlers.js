@@ -30,7 +30,9 @@ export function registerSocketHandlers(io, { config, roomManager, raceManager })
         return;
       }
       if (room.state === 'countdown' || room.state === 'racing') {
-        io.to(room.roomId).emit('race:state', raceManager.buildRaceSnapshot(room, Date.now()));
+        if (room.players.some((p) => p.connected && !p.permanentlyDisconnected)) {
+          io.to(room.roomId).emit('race:state', raceManager.buildRaceSnapshot(room, Date.now(), { compact: true }));
+        }
       } else {
         clearInterval(room.broadcastTimer);
         room.broadcastTimer = null;

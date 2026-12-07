@@ -56,10 +56,14 @@ function configureTex(tex, { isColor = false, repeatX = 1, repeatY = 1, anisotro
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.anisotropy = anisotropy;
+  tex.userData = { ...(tex.userData || {}), sharedTexture: true };
   return tex;
 }
 
-export async function loadCircuitPBRTextures() {
+let _cachedPBRTexturesPromise = null;
+
+export function loadCircuitPBRTextures() {
+  if (_cachedPBRTexturesPromise) return _cachedPBRTexturesPromise;
   const loader = new THREE.TextureLoader();
 
   const safeLoad = async (url, opts) => {
@@ -71,18 +75,7 @@ export async function loadCircuitPBRTextures() {
     }
   };
 
-  const [
-    asphaltDiff,
-    asphaltNorm,
-    asphaltRough,
-    grassDiff,
-    grassNorm,
-    grassRough,
-    rockGrassDiff,
-    rockGrassNorm,
-    concreteDiff,
-    concreteNorm,
-  ] = await Promise.all([
+  _cachedPBRTexturesPromise = Promise.all([
     safeLoad('./textures/pbr/asphalt_track_diff_1k.jpg', { isColor: true, repeatX: 4.5, repeatY: 880 }),
     safeLoad('./textures/pbr/asphalt_track_nor_gl_1k.jpg', { isColor: false, repeatX: 4.5, repeatY: 880 }),
     safeLoad('./textures/pbr/asphalt_track_rough_1k.jpg', { isColor: false, repeatX: 4.5, repeatY: 880 }),
@@ -93,14 +86,32 @@ export async function loadCircuitPBRTextures() {
     safeLoad('./textures/pbr/aerial_grass_rock_nor_gl_1k.jpg', { isColor: false, repeatX: 1.6, repeatY: 520 }),
     safeLoad('./textures/pbr/concrete_barrier_diff_1k.jpg', { isColor: true, repeatX: 6, repeatY: 1 }),
     safeLoad('./textures/pbr/concrete_barrier_nor_gl_1k.jpg', { isColor: false, repeatX: 6, repeatY: 1 }),
-  ]);
+  ])
+    .then(
+      ([
+        asphaltDiff,
+        asphaltNorm,
+        asphaltRough,
+        grassDiff,
+        grassNorm,
+        grassRough,
+        rockGrassDiff,
+        rockGrassNorm,
+        concreteDiff,
+        concreteNorm,
+      ]) => ({
+        asphalt: { map: asphaltDiff, normalMap: asphaltNorm, roughnessMap: asphaltRough },
+        grass: { map: grassDiff, normalMap: grassNorm, roughnessMap: grassRough },
+        hillside: { map: rockGrassDiff, normalMap: rockGrassNorm },
+        concrete: { map: concreteDiff, normalMap: concreteNorm },
+      })
+    )
+    .catch((err) => {
+      _cachedPBRTexturesPromise = null;
+      throw err;
+    });
 
-  return {
-    asphalt: { map: asphaltDiff, normalMap: asphaltNorm, roughnessMap: asphaltRough },
-    grass: { map: grassDiff, normalMap: grassNorm, roughnessMap: grassRough },
-    hillside: { map: rockGrassDiff, normalMap: rockGrassNorm },
-    concrete: { map: concreteDiff, normalMap: concreteNorm },
-  };
+  return _cachedPBRTexturesPromise;
 }
 
 /**
@@ -413,16 +424,20 @@ export function createTimingBoardTexture(width = 512, height = 256) {
   return tex;
 }
 
+let _cachedFlakeNormal = null;
 /**
  * Fine metallic flake normal map for sports-car clearcoat paint reflections.
  */
 export function createCarPaintFlakeNormalMap(size = 128) {
-  if (typeof document === 'undefined') return null;
+  if (_cachedFlakeNormal || typeof document === 'undefined') return _cachedFlakeNormal;
   const heightBuf = new Float32Array(size * size);
   for (let i = 0; i < size * size; i += 1) {
     heightBuf[i] = hash2d(i % size, Math.floor(i / size), 991);
   }
-  return heightBufferToNormalTexture(heightBuf, size, 0.32, 8, 8);
+  const tex = heightBufferToNormalTexture(heightBuf, size, 0.32, 8, 8);
+  if (tex) tex.userData = { ...(tex.userData || {}), sharedTexture: true };
+  _cachedFlakeNormal = tex;
+  return _cachedFlakeNormal;
 }
 
 /**
@@ -945,6 +960,8 @@ export function createBrakeRotorTextures(size = 256) {
 
   const normalMap = heightBufferToNormalTexture(heightBuf, size, 1.4, 1, 1);
   _cachedRotorTextures = { map, normalMap };
+  if (map) map.userData = { ...(map.userData || {}), sharedTexture: true };
+  if (normalMap) normalMap.userData = { ...(normalMap.userData || {}), sharedTexture: true };
   return _cachedRotorTextures;
 }
 
@@ -963,6 +980,7 @@ export function createTireSurfaceNormalMap(size = 128) {
     }
   }
   _cachedTireNormal = heightBufferToNormalTexture(heightBuf, size, 0.55, 4, 4);
+  if (_cachedTireNormal) _cachedTireNormal.userData = { ...(_cachedTireNormal.userData || {}), sharedTexture: true };
   return _cachedTireNormal;
 }
 

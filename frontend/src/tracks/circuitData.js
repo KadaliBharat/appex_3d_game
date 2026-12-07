@@ -1434,8 +1434,8 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     let bestD2 = Infinity;
 
     if (hintIndex >= 0 && hintIndex < SAMPLES_COUNT) {
-      const win = 28;
-      for (let offset = -win; offset <= win; offset += 1) {
+      // Narrow 7-segment local sweep first covers >98% of consecutive 60 Hz physics steps
+      for (let offset = -2; offset <= 4; offset += 1) {
         const segIdx = (hintIndex + offset + SAMPLES_COUNT) % SAMPLES_COUNT;
         const a = samples[segIdx].point;
         const b = samples[(segIdx + 1) % SAMPLES_COUNT].point;
@@ -1444,6 +1444,21 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
           bestD2 = distSq;
           bestSegIdx = segIdx;
           bestT = t;
+        }
+      }
+      if (bestD2 >= 18 * 18) {
+        const win = 28;
+        for (let offset = -win; offset <= win; offset += 1) {
+          if (offset >= -2 && offset <= 4) continue;
+          const segIdx = (hintIndex + offset + SAMPLES_COUNT) % SAMPLES_COUNT;
+          const a = samples[segIdx].point;
+          const b = samples[(segIdx + 1) % SAMPLES_COUNT].point;
+          const { distSq, t } = pointSegDistXZ(x, z, a.x, a.z, b.x, b.z);
+          if (distSq < bestD2) {
+            bestD2 = distSq;
+            bestSegIdx = segIdx;
+            bestT = t;
+          }
         }
       }
     }

@@ -302,7 +302,7 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     if (!mats.length) return null;
     const cellBuckets = new Map();
     for (const m of mats) {
-      const key = `${Math.round(m.elements[12] / 260)},${Math.round(m.elements[14] / 260)}`;
+      const key = `${Math.round(m.elements[12] / 420)},${Math.round(m.elements[14] / 420)}`;
       let arr = cellBuckets.get(key);
       if (!arr) {
         arr = [];
@@ -637,54 +637,54 @@ function pushArchedCluster(
   _clQuat.setFromEuler(_clEuler);
   _tmpColA.setHex(tintHex);
 
+  // 5-vertex center-cupped fan (4 tris per side instead of 16, -50% foliage tris preserving arched silhouette)
+  const corners = [
+    [-0.5, -0.5, 0, 0, -0.4],
+    [0.5, -0.5, 1, 0, -0.4],
+    [0.5, 0.5, 1, 1, -0.4],
+    [-0.5, 0.5, 0, 1, -0.4],
+    [0.0, 0.0, 0.5, 0.5, 0.28],
+  ];
   const verts = [];
-  for (let iy = 0; iy < 3; iy += 1) {
-    const vf = iy * 0.5; // 0..1
-    const lv = vf - 0.5; // -0.5..+0.5
-    for (let ix = 0; ix < 3; ix += 1) {
-      const uf = ix * 0.5;
-      const lu = uf - 0.5;
-      // Softly cupped parabolic dome instead of flat card
-      const cupZ = (0.28 - (lu * lu + lv * lv) * 1.35) * arch;
-      _clVec.set(lu * w, lv * h, cupZ).applyQuaternion(_clQuat);
+  for (let vi = 0; vi < corners.length; vi += 1) {
+    const [lu, lv, uf, vf, cupScale] = corners[vi];
+    _clVec.set(lu * w, lv * h, cupScale * arch).applyQuaternion(_clQuat);
 
-      const wx = cx + _clVec.x;
-      const wy = cy + _clVec.y;
-      const wz = cz + _clVec.z;
+    const wx = cx + _clVec.x;
+    const wy = cy + _clVec.y;
+    const wz = cz + _clVec.z;
 
-      // Smoothed proxy-crown normal pointing outward + skyward around canopy volume
-      const dx = wx;
-      const dy = wy - crownCenterY;
-      const dz = wz;
-      let nx = dx * 0.86;
-      let ny = dy * 1.12 + crownRadius * 0.42;
-      let nz = dz * 0.86;
-      const nLen = Math.hypot(nx, ny, nz) || 1;
-      nx /= nLen;
-      ny /= nLen;
-      nz /= nLen;
+    const dx = wx;
+    const dy = wy - crownCenterY;
+    const dz = wz;
+    let nx = dx * 0.86;
+    let ny = dy * 1.12 + crownRadius * 0.42;
+    let nz = dz * 0.86;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    nx /= nLen;
+    ny /= nLen;
+    nz /= nLen;
 
-      const radial = Math.min(1, Math.hypot(dx, dy * 0.82, dz) / Math.max(0.5, crownRadius));
-      const skyBias = Math.max(0, Math.min(1, (dy / Math.max(0.5, crownRadius)) * 0.48 + 0.56));
-      const ao = aoInner + (aoOuter - aoInner) * Math.max(0, Math.min(1, radial * 0.56 + skyBias * 0.44));
+    const radial = Math.min(1, Math.hypot(dx, dy * 0.82, dz) / Math.max(0.5, crownRadius));
+    const skyBias = Math.max(0, Math.min(1, (dy / Math.max(0.5, crownRadius)) * 0.48 + 0.56));
+    const ao = aoInner + (aoOuter - aoInner) * Math.max(0, Math.min(1, radial * 0.56 + skyBias * 0.44));
 
-      verts.push({
-        wx,
-        wy,
-        wz,
-        nx,
-        ny,
-        nz,
-        u: uf,
-        v: vf,
-        r: _tmpColA.r * ao,
-        g: _tmpColA.g * ao,
-        b: _tmpColA.b * ao,
-      });
-    }
+    verts.push({
+      wx,
+      wy,
+      wz,
+      nx,
+      ny,
+      nz,
+      u: uf,
+      v: vf,
+      r: _tmpColA.r * ao,
+      g: _tmpColA.g * ao,
+      b: _tmpColA.b * ao,
+    });
   }
 
-  // Front face copy (9 verts)
+  // Front face copy (5 verts, 4 tris)
   const frontBase = buf.pos.length / 3;
   for (const v of verts) {
     buf.pos.push(v.wx, v.wy, v.wz);
@@ -692,17 +692,14 @@ function pushArchedCluster(
     buf.uv.push(v.u, v.v);
     buf.col.push(v.r, v.g, v.b);
   }
-  for (let iy = 0; iy < 2; iy += 1) {
-    for (let ix = 0; ix < 2; ix += 1) {
-      const a = frontBase + iy * 3 + ix;
-      const b = a + 1;
-      const c = a + 3;
-      const d = c + 1;
-      buf.idx.push(a, b, c, b, d, c);
-    }
-  }
+  buf.idx.push(
+    frontBase + 0, frontBase + 1, frontBase + 4,
+    frontBase + 1, frontBase + 2, frontBase + 4,
+    frontBase + 2, frontBase + 3, frontBase + 4,
+    frontBase + 3, frontBase + 0, frontBase + 4
+  );
 
-  // Back face copy with IDENTICAL outward normal (gentle underside bounce, prevents black crush)
+  // Back face copy with identical outward normal (gentle underside bounce, prevents black crush)
   const backBase = buf.pos.length / 3;
   for (const v of verts) {
     buf.pos.push(v.wx, v.wy, v.wz);
@@ -710,15 +707,12 @@ function pushArchedCluster(
     buf.uv.push(v.u, v.v);
     buf.col.push(v.r * 0.95, v.g * 0.96, v.b * 0.96);
   }
-  for (let iy = 0; iy < 2; iy += 1) {
-    for (let ix = 0; ix < 2; ix += 1) {
-      const a = backBase + iy * 3 + ix;
-      const b = a + 1;
-      const c = a + 3;
-      const d = c + 1;
-      buf.idx.push(a, c, b, b, c, d);
-    }
-  }
+  buf.idx.push(
+    backBase + 0, backBase + 4, backBase + 1,
+    backBase + 1, backBase + 4, backBase + 2,
+    backBase + 2, backBase + 4, backBase + 3,
+    backBase + 3, backBase + 4, backBase + 0
+  );
 }
 
 /**
@@ -764,13 +758,13 @@ function buildPineAssetGeometries() {
 
   const crownBuf = createEmptyGeoBuf();
   const tiers = [
-    { y: 1.85, radius: 1.62, count: 6, sizeW: 2.75, sizeH: 2.05, pitch: 0.42, aoInner: 0.64 },
-    { y: 2.85, radius: 1.48, count: 5, sizeW: 2.55, sizeH: 1.92, pitch: 0.40, aoInner: 0.67 },
-    { y: 3.90, radius: 1.28, count: 5, sizeW: 2.30, sizeH: 1.78, pitch: 0.36, aoInner: 0.70 },
-    { y: 4.95, radius: 1.06, count: 4, sizeW: 2.02, sizeH: 1.62, pitch: 0.32, aoInner: 0.74 },
-    { y: 5.95, radius: 0.84, count: 4, sizeW: 1.72, sizeH: 1.45, pitch: 0.28, aoInner: 0.78 },
-    { y: 6.95, radius: 0.60, count: 3, sizeW: 1.42, sizeH: 1.28, pitch: 0.24, aoInner: 0.82 },
-    { y: 7.80, radius: 0.38, count: 3, sizeW: 1.12, sizeH: 1.08, pitch: 0.18, aoInner: 0.86 },
+    { y: 1.85, radius: 1.62, count: 5, sizeW: 2.95, sizeH: 2.15, pitch: 0.42, aoInner: 0.64 },
+    { y: 2.85, radius: 1.48, count: 4, sizeW: 2.75, sizeH: 2.02, pitch: 0.40, aoInner: 0.67 },
+    { y: 3.90, radius: 1.28, count: 4, sizeW: 2.48, sizeH: 1.88, pitch: 0.36, aoInner: 0.70 },
+    { y: 4.95, radius: 1.06, count: 3, sizeW: 2.18, sizeH: 1.70, pitch: 0.32, aoInner: 0.74 },
+    { y: 5.95, radius: 0.84, count: 3, sizeW: 1.86, sizeH: 1.54, pitch: 0.28, aoInner: 0.78 },
+    { y: 6.95, radius: 0.60, count: 3, sizeW: 1.52, sizeH: 1.35, pitch: 0.24, aoInner: 0.82 },
+    { y: 7.80, radius: 0.38, count: 2, sizeW: 1.22, sizeH: 1.14, pitch: 0.18, aoInner: 0.86 },
   ];
   tiers.forEach((tier, tIdx) => {
     for (let b = 0; b < tier.count; b += 1) {
@@ -879,11 +873,11 @@ function buildOakAssetGeometries() {
 
   const crownBuf = createEmptyGeoBuf();
   const lobes = [
-    { cx: 0, cy: 4.85, cz: 0, w: 3.15, h: 2.75, n: 6, r: 0.78 },
-    { cx: 1.22, cy: 4.10, cz: 0.80, w: 2.72, h: 2.35, n: 5, r: 0.72 },
-    { cx: -1.25, cy: 4.15, cz: 0.50, w: 2.68, h: 2.30, n: 5, r: 0.72 },
-    { cx: 0.42, cy: 4.28, cz: -1.20, w: 2.72, h: 2.32, n: 5, r: 0.72 },
-    { cx: -0.42, cy: 5.60, cz: -0.32, w: 2.55, h: 2.20, n: 4, r: 0.65 },
+    { cx: 0, cy: 4.85, cz: 0, w: 3.35, h: 2.90, n: 5, r: 0.78 },
+    { cx: 1.22, cy: 4.10, cz: 0.80, w: 2.88, h: 2.50, n: 4, r: 0.72 },
+    { cx: -1.25, cy: 4.15, cz: 0.50, w: 2.84, h: 2.45, n: 4, r: 0.72 },
+    { cx: 0.42, cy: 4.28, cz: -1.20, w: 2.88, h: 2.46, n: 4, r: 0.72 },
+    { cx: -0.42, cy: 5.60, cz: -0.32, w: 2.72, h: 2.34, n: 3, r: 0.65 },
   ];
   let seedIdx = 0;
   for (const lobe of lobes) {
@@ -1008,7 +1002,7 @@ function buildBushAssetGeometry() {
  * Stratified angular granite/limestone hillside rock outcrop (replaces faceted soccer-ball dodecahedron).
  */
 function buildRockAssetGeometry() {
-  const base = new THREE.IcosahedronGeometry(1.0, 2);
+  const base = new THREE.IcosahedronGeometry(1.0, 1);
   const pos = base.attributes.position;
   const colArr = new Float32Array(pos.count * 3);
   const v = new THREE.Vector3();
@@ -1213,7 +1207,7 @@ export function buildLandscapeScenery(group, samples, preset) {
 
   const treeBucketMap = new Map();
   for (const t of validTrees) {
-    const key = `${Math.round(t.x / 380)},${Math.round(t.z / 380)}`;
+    const key = `${Math.round(t.x / 580)},${Math.round(t.z / 580)}`;
     let list = treeBucketMap.get(key);
     if (!list) {
       list = [];
@@ -1310,7 +1304,7 @@ export function buildLandscapeScenery(group, samples, preset) {
     const rockTints = [new THREE.Color(0x9a9488), new THREE.Color(0xaba496), new THREE.Color(0x888378)];
     const rockMap = new Map();
     for (const r of validRocks) {
-      const key = `${Math.round(r.x / 380)},${Math.round(r.z / 380)}`;
+      const key = `${Math.round(r.x / 580)},${Math.round(r.z / 580)}`;
       let list = rockMap.get(key);
       if (!list) {
         list = [];
@@ -1428,7 +1422,7 @@ export function buildLandscapeScenery(group, samples, preset) {
 
   return {
     setQuality(level) {
-      const ratio = level === 'low' ? 0.55 : level === 'medium' ? 0.90 : 1.0;
+      const ratio = level === 'low' ? 0.50 : level === 'medium' || level === 'auto' ? 0.80 : 1.0;
       for (const entry of sceneryInsts) {
         const groupCount = Math.max(1, Math.round(entry.maxCount / entry.mult));
         const keptGroups = Math.max(1, Math.min(groupCount, Math.round(groupCount * ratio)));

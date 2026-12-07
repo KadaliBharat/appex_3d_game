@@ -2,6 +2,9 @@ import { evaluateCheckpointStep, RACE_STATES } from '../race/raceManager.js';
 import { getCarSpec } from '../vehicles/carSpecs.js';
 
 const TELEMETRY_INTERVAL_MS = 50; // Fixed 20 Hz outbound network sync independent of FPS
+const r2 = (v) => Math.round((v || 0) * 100) / 100;
+const r3 = (v) => Math.round((v || 0) * 1000) / 1000;
+const r4 = (v) => Math.round((v || 0) * 10000) / 10000;
 
 /**
  * Coordinates the local player's Rapier simulation, server-synchronized countdown,
@@ -21,6 +24,7 @@ export class MultiplayerRaceController {
     this.lastSendMs = -1;
     this.telemetrySeq = 0;
     this.serverPlayers = [];
+    this._playerMetaById = new Map();
     this.localFinishedReported = false;
 
     this.local = {
@@ -71,19 +75,62 @@ export class MultiplayerRaceController {
       rank: gridIdx + 1,
     };
     this.serverPlayers = baseList;
+    this._cachePlayerMeta(baseList);
+  }
+
+  _cachePlayerMeta(list) {
+    if (!Array.isArray(list)) return;
+    for (const p of list) {
+      if (!p?.playerId) continue;
+      const prev = this._playerMetaById.get(p.playerId);
+      if (p.nickname || p.carId || p.paintHex !== undefined || p.setup) {
+        this._playerMetaById.set(p.playerId, {
+          nickname: p.nickname ?? prev?.nickname,
+          carId: p.carId ?? prev?.carId,
+          paintHex: p.paintHex ?? prev?.paintHex,
+          setup: p.setup ?? prev?.setup,
+          isHost: p.isHost ?? prev?.isHost ?? false,
+        });
+      }
+    }
+  }
+
+  _hydrateCompactPlayers(list) {
+    if (!Array.isArray(list)) return [];
+    for (let i = 0; i < list.length; i += 1) {
+      const p = list[i];
+      if (!p?.playerId) continue;
+      const meta = this._playerMetaById.get(p.playerId);
+      if (meta) {
+        if (!p.nickname && meta.nickname) p.nickname = meta.nickname;
+        if (!p.carId && meta.carId) p.carId = meta.carId;
+        if (p.paintHex === undefined && meta.paintHex !== undefined) p.paintHex = meta.paintHex;
+        if (!p.setup && meta.setup) p.setup = meta.setup;
+        if (p.isHost === undefined) p.isHost = meta.isHost;
+      }
+    }
+    this._cachePlayerMeta(list);
+    return list;
   }
 
   onServerCountdown({ room, raceStartTimestamp, raceSnapshot }) {
     if (raceStartTimestamp) this.raceStartTimestamp = raceStartTimestamp;
-    if (raceSnapshot?.players) this.serverPlayers = raceSnapshot.players;
+    if (raceSnapshot?.players) {
+      this._hydrateCompactPlayers(raceSnapshot.players);
+      this.serverPlayers = raceSnapshot.players;
+    }
     if (room?.totalLaps) this.totalLaps = room.totalLaps;
+    if (room?.players) this._cachePlayerMeta(room.players);
   }
 
   onServerStarted({ raceSnapshot }) {
     this.state = RACE_STATES.RACING;
     this.lightsLit = 0;
     this.circuit.setStartLights?.(0);
-    if (raceSnapshot?.players) this.serverPlayers = raceSnapshot.players;
+    if (raceSnapshot?.players) {
+      this._hydrateCompactPlayers(raceSnapshot.players);
+      this.serverPlayers = raceSnapshot.players;
+    }
   }
 
   onServerRaceState(raceSnapshot, gridSlots) {
@@ -99,6 +146,7 @@ export class MultiplayerRaceController {
       this.state = RACE_STATES.FINISHED;
     }
     if (Array.isArray(raceSnapshot.players)) {
+      this._hydrateCompactPlayers(raceSnapshot.players);
       this.serverPlayers = raceSnapshot.players;
       this.remoteRegistry.upsertFromSnapshot(
         raceSnapshot.players,
@@ -113,6 +161,7 @@ export class MultiplayerRaceController {
   onServerResults(raceSnapshot, gridSlots) {
     this.state = RACE_STATES.FINISHED;
     if (Array.isArray(raceSnapshot?.players)) {
+      this._hydrateCompactPlayers(raceSnapshot.players);
       this.serverPlayers = raceSnapshot.players;
       this.remoteRegistry.upsertFromSnapshot(
         raceSnapshot.players,
@@ -251,22 +300,22 @@ export class MultiplayerRaceController {
       this.networkClient.sendTelemetry({
         seq: this.telemetrySeq,
         sentAt: Math.round(serverNow),
-        x: p.x,
-        y: p.y,
-        z: p.z,
-        qx: q.x,
-        qy: q.y,
-        qz: q.z,
-        qw: q.w,
-        vx: lv.x,
-        vy: lv.y,
-        vz: lv.z,
-        speedMs: v.actualSpeedMs ?? Math.abs(v.speedMs),
-        forwardSpeed: v.speedMs ?? 0,
-        rpm: v.rpm ?? 950,
+        x: r3(p.x),
+        y: r3(p.y),
+        z: r3(p.z),
+        qx: r4(q.x),
+        qy: r4(q.y),
+        qz: r4(q.z),
+        qw: r4(q.w),
+        vx: r2(lv.x),
+        vy: r2(lv.y),
+        vz: r2(lv.z),
+        speedMs: r2(v.actualSpeedMs ?? Math.abs(v.speedMs)),
+        forwardSpeed: r2(v.speedMs ?? 0),
+        rpm: Math.round(v.rpm ?? 950),
         gear: v.gear ?? 1,
-        steerAngle: v.steerAngle ?? 0,
-        latAccel: v.latAccel ?? 0,
+        steerAngle: r3(v.steerAngle ?? 0),
+        latAccel: r2(v.latAccel ?? 0),
         braking: Boolean(v.braking),
         reversing: Boolean(v.reversing),
         headlightsOn: v.headlightsOn !== false,
@@ -274,13 +323,13 @@ export class MultiplayerRaceController {
         offTrack: Boolean(v.offTrack),
         boosting: Boolean(v.boosting),
         wrongWay: Boolean(this.local.wrongWay),
-        brakeTemp: v.brakeTemp ?? 0,
-        exhaustFlash: v.exhaustFlash ?? 0,
-        damage: v.damage ?? 0,
+        brakeTemp: r2(v.brakeTemp ?? 0),
+        exhaustFlash: r2(v.exhaustFlash ?? 0),
+        damage: r3(v.damage ?? 0),
         lap: this.local.lap,
         checkpoint: Math.max(0, this.local.nextCheckpoint - 1),
-        trackProgress: this.local.trackProgress,
-        totalProgress: this.local.totalProgress,
+        trackProgress: r4(this.local.trackProgress),
+        totalProgress: r4(this.local.totalProgress),
         lastLapMs: this.local.lastLapMs,
         bestLapMs: this.local.bestLapMs,
       });

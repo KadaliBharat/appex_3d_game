@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 export const QUALITY_PRESETS = Object.freeze({
+  auto: { label: 'AUTO', maxDpr: 1.05, shadowSize: 1024, shadows: true, envIntensity: 1.15, fogDensity: 0.00072, cameraFar: 980, shadowInterval: 3 },
   low: { label: 'LOW', maxDpr: 0.85, shadowSize: 512, shadows: false, envIntensity: 0.72, fogDensity: 0.00095, cameraFar: 750, shadowInterval: 0 },
   medium: { label: 'MEDIUM', maxDpr: 1.0, shadowSize: 1024, shadows: true, envIntensity: 1.15, fogDensity: 0.00072, cameraFar: 980, shadowInterval: 3 },
   high: { label: 'HIGH', maxDpr: 1.25, shadowSize: 2048, shadows: true, envIntensity: 1.28, fogDensity: 0.00062, cameraFar: 1180, shadowInterval: 2 },
@@ -85,10 +86,15 @@ function createFallbackSkyDome() {
  * Core WebGL2 rendering engine with equirectangular .hdr sky IBL reflections,
  * ACES Filmic tone mapping, player-centered PCFSoftShadowMap, and runtime quality presets.
  */
-export function createRenderEngine(canvas, initialQuality = 'medium') {
-  let currentQuality = QUALITY_PRESETS[initialQuality] ? initialQuality : 'medium';
+export function createRenderEngine(canvas, initialQuality = 'auto') {
+  let currentQuality = QUALITY_PRESETS[initialQuality] ? initialQuality : 'auto';
   let preset = QUALITY_PRESETS[currentQuality];
   const useAntialias = currentQuality !== 'low';
+  let contextLost = false;
+  let hdrTextureRef = null;
+  let adaptiveTier = 0;
+  let adaptiveSmoothedMs = 16.7;
+  let adaptiveLastStepMs = 0;
 
   let gl2 = null;
   try {
@@ -104,7 +110,15 @@ export function createRenderEngine(canvas, initialQuality = 'medium') {
     antialias: useAntialias,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.maxDpr));
+  const resolveTargetDpr = () => {
+    const rawDpr = window.devicePixelRatio || 1;
+    if (currentQuality === 'auto') {
+      const cap = adaptiveTier >= 3 ? 0.68 : adaptiveTier === 2 ? 0.75 : adaptiveTier === 1 ? 0.86 : preset.maxDpr;
+      return Math.min(rawDpr, cap);
+    }
+    return Math.min(rawDpr, preset.maxDpr);
+  };
+  renderer.setPixelRatio(resolveTargetDpr());
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -216,6 +230,8 @@ export function createRenderEngine(canvas, initialQuality = 'medium') {
       const hdrRT = pmrem.fromEquirectangular(hdrTexture);
       if (activeEnvRT) activeEnvRT.dispose();
       activeEnvRT = hdrRT;
+      if (hdrTextureRef && hdrTextureRef !== hdrTexture) hdrTextureRef.dispose();
+      hdrTextureRef = hdrTexture;
 
       scene.environment = hdrRT.texture;
       scene.background = hdrTexture;
@@ -231,21 +247,21 @@ export function createRenderEngine(canvas, initialQuality = 'medium') {
     }
   };
 
-  const setQuality = (level) => {
-    if (!QUALITY_PRESETS[level]) return;
-    currentQuality = level;
-    preset = QUALITY_PRESETS[level];
-
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.maxDpr));
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
-    scene.environmentIntensity = preset.envIntensity;
+  const applyEffectiveQuality = () => {
+    const targetDpr = resolveTargetDpr();
+    renderer.setPixelRatio(targetDpr);
+    const w = canvas.clientWidth || window.innerWidth;
+    const h = Math.max(1, canvas.clientHeight || window.innerHeight);
+    renderer.setSize(w, h, false);
+    const shadowsEnabled = Boolean(preset.shadows);
+    scene.environmentIntensity = preset.envIntensity * (currentLighting === 'sunset' ? 0.68 : 1.0);
     scene.fog.density = preset.fogDensity;
     if (camera.far !== preset.cameraFar) {
       camera.far = preset.cameraFar;
       camera.updateProjectionMatrix();
     }
-    sunLight.castShadow = Boolean(preset.shadows);
-    renderer.shadowMap.enabled = Boolean(preset.shadows);
+    sunLight.castShadow = shadowsEnabled;
+    renderer.shadowMap.enabled = shadowsEnabled;
 
     if (sunLight.shadow.mapSize.width !== preset.shadowSize) {
       sunLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
@@ -254,24 +270,86 @@ export function createRenderEngine(canvas, initialQuality = 'medium') {
         sunLight.shadow.map = null;
       }
     }
-    shadowDirty = Boolean(preset.shadows);
+    shadowDirty = shadowsEnabled;
+  };
+
+  const setQuality = (level) => {
+    if (!QUALITY_PRESETS[level]) return;
+    currentQuality = level;
+    preset = QUALITY_PRESETS[level];
+    adaptiveTier = 0;
+    adaptiveSmoothedMs = 16.7;
+    adaptiveLastStepMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    applyEffectiveQuality();
+  };
+
+  const adaptQuality = (frameMs, isInteractive = true) => {
+    if (currentQuality !== 'auto' || !isInteractive || contextLost) return false;
+    if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 250) return false;
+    adaptiveSmoothedMs = adaptiveSmoothedMs * 0.92 + frameMs * 0.08;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (adaptiveLastStepMs === 0) {
+      adaptiveLastStepMs = now;
+      return false;
+    }
+    if (adaptiveSmoothedMs > 23.5 && adaptiveTier < 3 && now - adaptiveLastStepMs >= 2200) {
+      adaptiveTier += 1;
+      adaptiveLastStepMs = now;
+      applyEffectiveQuality();
+      return true;
+    }
+    if (adaptiveSmoothedMs < 15.2 && adaptiveTier > 0 && now - adaptiveLastStepMs >= 4500) {
+      adaptiveTier -= 1;
+      adaptiveLastStepMs = now;
+      applyEffectiveQuality();
+      return true;
+    }
+    return false;
   };
 
   const handleResize = () => {
     const w = canvas.clientWidth || window.innerWidth;
     const h = Math.max(1, canvas.clientHeight || window.innerHeight);
-    if (Math.abs(camera.aspect - w / h) > 0.001 || canvas.width !== Math.round(w * renderer.getPixelRatio())) {
+    const targetDpr = resolveTargetDpr();
+    if (
+      Math.abs(camera.aspect - w / h) > 0.001 ||
+      canvas.width !== Math.round(w * targetDpr) ||
+      Math.abs(renderer.getPixelRatio() - targetDpr) > 0.01
+    ) {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.maxDpr));
+      renderer.setPixelRatio(targetDpr);
       renderer.setSize(w, h, false);
     }
   };
 
-  if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(handleResize);
-    ro.observe(canvas);
-  }
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+  ro?.observe(canvas);
+
+  const onContextLost = (e) => {
+    e.preventDefault();
+    contextLost = true;
+  };
+  const onContextRestored = () => {
+    contextLost = false;
+    shadowDirty = Boolean(preset.shadows);
+  };
+  canvas.addEventListener('webglcontextlost', onContextLost);
+  canvas.addEventListener('webglcontextrestored', onContextRestored);
+
+  const compileScene = async (targetScene = scene, targetCamera = camera) => {
+    if (contextLost) return false;
+    try {
+      if (typeof renderer.compileAsync === 'function') {
+        await renderer.compileAsync(targetScene, targetCamera);
+      } else {
+        renderer.compile(targetScene, targetCamera);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   return {
     renderer,
@@ -287,6 +365,8 @@ export function createRenderEngine(canvas, initialQuality = 'medium') {
     getQuality() {
       return currentQuality;
     },
+    adaptQuality,
+    compileScene,
     updateSky(time) {
       sky.uniforms.uTime.value = time;
     },
@@ -294,9 +374,15 @@ export function createRenderEngine(canvas, initialQuality = 'medium') {
       updateSunTarget(x, z);
     },
     render(periodicShadow = true) {
+      if (contextLost) return;
       shadowFrame += 1;
-      const interval = preset.shadowInterval;
-      if (preset.shadows && (shadowDirty || (periodicShadow && interval > 0 && shadowFrame % interval === 0))) {
+      const baseInterval = preset.shadowInterval;
+      const interval =
+        currentQuality === 'auto' && baseInterval > 0
+          ? baseInterval + (adaptiveTier >= 3 ? 6 : adaptiveTier >= 2 ? 3 : adaptiveTier === 1 ? 1 : 0)
+          : baseInterval;
+      const shadowsOn = Boolean(preset.shadows);
+      if (shadowsOn && (shadowDirty || (periodicShadow && interval > 0 && shadowFrame % interval === 0))) {
         renderer.shadowMap.needsUpdate = true;
         shadowDirty = false;
       }
@@ -305,6 +391,31 @@ export function createRenderEngine(canvas, initialQuality = 'medium') {
     invalidateShadows() {
       shadowDirty = true;
     },
+    getRenderStats() {
+      const info = renderer.info;
+      return {
+        calls: info.render?.calls || 0,
+        triangles: info.render?.triangles || 0,
+        geometries: info.memory?.geometries || 0,
+        textures: info.memory?.textures || 0,
+        programs: info.programs?.length || 0,
+        dpr: renderer.getPixelRatio(),
+        quality: currentQuality,
+        adaptiveTier,
+      };
+    },
     handleResize,
+    dispose() {
+      ro?.disconnect();
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      activeEnvRT?.dispose();
+      hdrTextureRef?.dispose();
+      pmrem.dispose();
+      sky.mesh.geometry.dispose();
+      sky.material.dispose();
+      sunLight.shadow.map?.dispose();
+      renderer.dispose();
+    },
   };
 }

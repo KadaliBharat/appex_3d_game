@@ -855,6 +855,94 @@ def render_studio_sheet(car_id: str, target_center: mathutils.Vector, out_path: 
 # ---------------------------------------------------------------------------
 
 
+def _strip_unused_attributes(obj: bpy.types.Object) -> None:
+    if obj.type != "MESH" or not obj.data:
+        return
+    mesh = obj.data
+    while len(mesh.uv_layers) > 1:
+        mesh.uv_layers.remove(mesh.uv_layers[-1])
+    used_attrs = set()
+    for mat in mesh.materials:
+        if mat and mat.use_nodes and mat.node_tree:
+            for node in mat.node_tree.nodes:
+                if node.type in {"VERTEX_COLOR", "ATTRIBUTE"}:
+                    name = getattr(node, "layer_name", None) or getattr(node, "attribute_name", None)
+                    if name:
+                        used_attrs.add(name)
+    for attr in list(mesh.color_attributes):
+        if attr.name not in used_attrs:
+            mesh.color_attributes.remove(attr)
+
+
+def _weld_split_vertices(obj: bpy.types.Object, merge_dist: float = 0.00012, sharp_deg: float = 44.0) -> None:
+    if obj.type != "MESH" or not obj.data or len(obj.data.vertices) < 32:
+        return
+    mesh = obj.data
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    before_v = len(bm.verts)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=merge_dist)
+    if len(bm.verts) < before_v:
+        sharp_rad = math.radians(sharp_deg)
+        for f in bm.faces:
+            f.smooth = True
+        for e in bm.edges:
+            if len(e.link_faces) == 2:
+                ang = e.link_faces[0].normal.angle(e.link_faces[1].normal, 0.0)
+                mats = {f.material_index for f in e.link_faces}
+                if ang > sharp_rad or len(mats) > 1:
+                    e.smooth = False
+        bm.normal_update()
+        bm.to_mesh(mesh)
+        mesh.update()
+    bm.free()
+
+
+def _pin_material_seams(obj: bpy.types.Object, include_open_bounds: bool = False) -> str | None:
+    if obj.type != "MESH" or not obj.data or len(obj.data.materials) <= 1:
+        return None
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    pin_verts = set()
+    for edge in bm.edges:
+        if include_open_bounds and len(edge.link_faces) == 1:
+            pin_verts.add(edge.verts[0].index)
+            pin_verts.add(edge.verts[1].index)
+        elif len(edge.link_faces) >= 2 and len({f.material_index for f in edge.link_faces}) > 1:
+            pin_verts.add(edge.verts[0].index)
+            pin_verts.add(edge.verts[1].index)
+    bm.free()
+    if not pin_verts:
+        return None
+    vg_name = "_gt3_seam_pin"
+    if vg_name in obj.vertex_groups:
+        obj.vertex_groups.remove(obj.vertex_groups[vg_name])
+    vg = obj.vertex_groups.new(name=vg_name)
+    vg.add(sorted(pin_verts), 1.0, "REPLACE")
+    return vg_name
+
+
+def _decimate_with_seams(obj: bpy.types.Object, ratio: float, pin_seams: bool = False) -> None:
+    if obj.type != "MESH" or not obj.data or len(obj.data.polygons) < 40:
+        return
+    vg_name = _pin_material_seams(obj) if pin_seams else None
+    bpy.context.view_layer.objects.active = obj
+    mod = obj.modifiers.new(name="_GT3_LODDecimate", type="DECIMATE")
+    mod.decimate_type = "COLLAPSE"
+    mod.ratio = max(0.08, min(1.0, ratio))
+    mod.use_collapse_triangulate = True
+    if vg_name:
+        mod.vertex_group = vg_name
+        mod.invert_vertex_group = True
+    try:
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    except Exception:
+        if mod.name in obj.modifiers:
+            obj.modifiers.remove(mod)
+    if vg_name and vg_name in obj.vertex_groups:
+        obj.vertex_groups.remove(obj.vertex_groups[vg_name])
+
+
 def export_car_glbs(
     car_id: str,
     car_root: bpy.types.Object,
@@ -869,6 +957,12 @@ def export_car_glbs(
             stack.extend(list(o.children))
         bpy.context.view_layer.objects.active = root
 
+    for o in bpy.data.objects:
+        if o.type == "MESH":
+            _strip_unused_attributes(o)
+            if len(o.data.vertices) > len(o.data.polygons) * 1.35:
+                _weld_split_vertices(o)
+
     common_kwargs = dict(
         export_format="GLB",
         export_yup=True,
@@ -876,10 +970,10 @@ def export_car_glbs(
         export_apply=True,
         export_materials="EXPORT",
         export_draco_mesh_compression_enable=True,
-        export_draco_mesh_compression_level=6,
-        export_draco_position_quantization=14,
-        export_draco_normal_quantization=10,
-        export_draco_texcoord_quantization=12,
+        export_draco_mesh_compression_level=7,
+        export_draco_position_quantization=13,
+        export_draco_normal_quantization=9,
+        export_draco_texcoord_quantization=11,
     )
 
     # LOD0
@@ -887,16 +981,30 @@ def export_car_glbs(
     lod0_path = OUT_MODELS / f"{car_id}.glb"
     bpy.ops.export_scene.gltf(filepath=str(lod0_path), **common_kwargs)
 
-    # LOD1 (~48% detail)
+    # LOD1 (~42-45% silhouette + wheels)
     for o in decimate_targets:
-        decimate_object(o, 0.48)
+        if o.type != "MESH":
+            continue
+        if o.name in {"Interior", "Chassis"} or "SteeringWheel" in o.name:
+            _decimate_with_seams(o, 0.34, pin_seams=True)
+        elif o.name.startswith("Wheel_"):
+            _decimate_with_seams(o, 0.42, pin_seams=False)
+        else:
+            _decimate_with_seams(o, 0.44, pin_seams=True)
     select_subtree(car_root)
     lod1_path = OUT_MODELS / f"{car_id}_lod1.glb"
     bpy.ops.export_scene.gltf(filepath=str(lod1_path), **common_kwargs)
 
-    # LOD2 (~40% of LOD1 -> ~19% original)
+    # LOD2 (~34% of LOD1 -> ~10-15k total triangles for distant vehicles)
     for o in decimate_targets:
-        decimate_object(o, 0.42)
+        if o.type != "MESH":
+            continue
+        if o.name in {"Interior", "Chassis"} or "SteeringWheel" in o.name:
+            _decimate_with_seams(o, 0.28, pin_seams=False)
+        elif o.name.startswith("Wheel_"):
+            _decimate_with_seams(o, 0.36, pin_seams=False)
+        else:
+            _decimate_with_seams(o, 0.34, pin_seams=True)
     select_subtree(car_root)
     lod2_path = OUT_MODELS / f"{car_id}_lod2.glb"
     bpy.ops.export_scene.gltf(filepath=str(lod2_path), **common_kwargs)
@@ -1587,10 +1695,13 @@ def finalize_export_and_render(
     bpy.ops.wm.save_as_mainfile(filepath=str(OUT_BLENDS / f"{car_id}.blend"))
     render_studio_sheet(car_id, mathutils.Vector((0.0, 0.0, 0.56)), OUT_RENDERS / f"{car_id}-sheet.png")
 
-    # Never collapse vertices across Body material seams on LOD1/LOD2; simplify wheels, chassis, interior, wing
+    # Seam-pinned LOD1/LOD2 simplification across body & mechanical sub-meshes
     decimate_targets = [
         o for o in bpy.data.objects
-        if o.type == "MESH" and (o.name in {"Chassis", "Interior", "RearWing"} or o.name.startswith("Wheel_"))
+        if o.type == "MESH" and (
+            o.name in {"Body", "Chassis", "Interior", "InteriorSteeringWheel", "RearWing", "Glass", "Headlights", "Taillights"}
+            or o.name.startswith("Wheel_")
+        )
     ]
     export_car_glbs(car_id, car_root, decimate_targets)
     return metrics

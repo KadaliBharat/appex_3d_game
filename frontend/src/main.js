@@ -7,7 +7,15 @@ import { RaceAudioEngine } from './audio/audioEngine.js';
 import { CameraRig } from './cameras/cameraRig.js';
 import { createCircuit, getTrackPreset } from './tracks/circuit.js';
 import { createCarPaintFlakeNormalMap, loadCircuitPBRTextures } from './tracks/pbrTextures.js';
-import { createSportsCar, preloadVehicleModels, updateCarVisual } from './vehicles/carBuilder.js';
+import {
+  createSportsCar,
+  disposeCarInstance,
+  ensureVehicleLoaded,
+  preloadEssentialVehicleModels,
+  preloadRemainingVehicleModels,
+  preloadVehicleModels,
+  updateCarVisual,
+} from './vehicles/carBuilder.js';
 import { createTireSmokeSystem } from './vehicles/smokeSystem.js';
 import { AI_DRIVER_NAMES, SPORTS_CARS, getCarSpec } from './vehicles/carSpecs.js';
 import { createPhysicsWorld } from './physics/physicsWorld.js';
@@ -46,10 +54,14 @@ async function bootstrap() {
   let flakeNormalMap = null;
   let activeTrackId = getTrackPreset(params.get('track')).id;
   let trackSwapToken = 0;
+  let carSwapToken = 0;
 
   hud = new GameHUD(uiRoot, {
-    onCarChange(carId, color) {
+    async onCarChange(carId, color) {
       audio.setPlayerCar(carId);
+      const token = ++carSwapToken;
+      await ensureVehicleLoaded(carId, { includeLods: false });
+      if (token !== carSwapToken) return;
       rebuildGridWithSelection(carId, color, hud.selectedSetup);
     },
     onSetupChange(setup) {
@@ -103,6 +115,7 @@ async function bootstrap() {
     },
     async onStartRace({ carId, color, totalLaps, trackId, setup }) {
       audio.unlock(carId);
+      await ensureVehicleLoaded(carId, { includeLods: false });
       if (trackId && trackId !== activeTrackId) {
         await switchTrack(trackId);
       }
@@ -149,7 +162,10 @@ async function bootstrap() {
     async onMpCreateRoom({ nickname, carId, paintHex, totalLaps, setup }) {
       audio.unlock(carId);
       try {
-        await mpClient.createRoom({ nickname, carId, paintHex, totalLaps, setup });
+        await Promise.all([
+          ensureVehicleLoaded(carId, { includeLods: false }),
+          mpClient.createRoom({ nickname, carId, paintHex, totalLaps, setup }),
+        ]);
         sessionMode = 'multiplayer';
         rebuildGridWithSelection(carId, paintHex, setup);
         hud.updateLobby(mpClient.room, mpClient.playerId, {
@@ -164,7 +180,10 @@ async function bootstrap() {
     async onMpJoinRoom({ roomId, nickname, carId, paintHex, setup }) {
       audio.unlock(carId);
       try {
-        const res = await mpClient.joinRoom({ roomId, nickname, carId, paintHex, setup });
+        const [, res] = await Promise.all([
+          ensureVehicleLoaded(carId, { includeLods: false }),
+          mpClient.joinRoom({ roomId, nickname, carId, paintHex, setup }),
+        ]);
         sessionMode = 'multiplayer';
         rebuildGridWithSelection(carId, paintHex, setup);
         hud.updateLobby(res.room, res.playerId, {
@@ -189,7 +208,11 @@ async function bootstrap() {
     },
     async onMpSelectCar({ carId, paintHex, setup }) {
       try {
-        rebuildGridWithSelection(carId, paintHex, setup);
+        const token = ++carSwapToken;
+        await ensureVehicleLoaded(carId, { includeLods: false });
+        if (token === carSwapToken) {
+          rebuildGridWithSelection(carId, paintHex, setup);
+        }
         const room = await mpClient.selectCar({ carId, paintHex, setup });
         hud.updateLobby(room, mpClient.playerId, {
           status: mpClient.status,
@@ -257,7 +280,11 @@ async function bootstrap() {
     return;
   }
 
-  const nextFrame = () => new Promise((r) => window.requestAnimationFrame(r));
+  const nextFrame = () =>
+    Promise.race([
+      new Promise((r) => window.requestAnimationFrame(r)),
+      new Promise((r) => setTimeout(r, 32)),
+    ]);
 
   hud.setLoadingProgress(0.18, 'Loading PBR Circuit Textures...');
   await nextFrame();
@@ -271,9 +298,18 @@ async function bootstrap() {
   flakeNormalMap = createCarPaintFlakeNormalMap(128);
 
   hud.setLoadingProgress(0.55, 'Loading Sports Car GLB Models...');
-  await preloadVehicleModels((frac) => {
-    hud.setLoadingProgress(0.55 + frac * 0.25, 'Loading Sports Car GLB Models...');
-  });
+  if (isShowcase) {
+    await preloadVehicleModels((frac) => {
+      hud.setLoadingProgress(0.55 + frac * 0.25, 'Loading Sports Car GLB Models...');
+    });
+  } else {
+    await preloadEssentialVehicleModels(SPORTS_CARS[0].id, (frac) => {
+      hud.setLoadingProgress(0.55 + frac * 0.25, 'Loading Sports Car GLB Models...');
+    });
+    window.setTimeout(() => {
+      preloadRemainingVehicleModels().catch(() => {});
+    }, 120);
+  }
 
   hud.setLoadingProgress(0.84, 'Initializing Rapier3D Physics World...');
   await nextFrame();
@@ -305,6 +341,8 @@ async function bootstrap() {
   let sessionMode = 'mode'; // 'mode' | 'single' | 'multiplayer'
   let mpPaused = false;
   let lastMpState = RACE_STATES.MENU;
+  let obscuredMenuAcc = 0;
+  let pausedRenderAcc = 0;
   const remoteRegistry = new RemoteCarRegistry(engine.scene, flakeNormalMap, physics);
   remoteRegistry.setSunsetMode(initialLighting === 'sunset');
   const mpRaceCtrl = new MultiplayerRaceController({
@@ -388,6 +426,7 @@ async function bootstrap() {
       engine.updateShadowFocus(playerRacer.slot.x, playerRacer.slot.z);
     }
     engine.invalidateShadows();
+    engine.compileScene?.();
     hud.updateRaceTelemetry(mpRaceCtrl.getSnapshot(playerRacer), circuit, 0);
     hud.showScreen('race');
   }
@@ -515,6 +554,7 @@ async function bootstrap() {
   function clearGrid() {
     for (const r of racers) {
       engine.scene.remove(r.mesh);
+      disposeCarInstance(r.mesh);
       if (r.vehicle && physics) {
         physics.removeVehicle(r.vehicle);
       }
@@ -581,7 +621,7 @@ async function bootstrap() {
       const mesh = createSportsCar(entry.spec.id, {
         color: entry.color,
         flakeNormalMap,
-        useLod: !entry.isPlayer && !isShowcase,
+        useLod: !entry.isPlayer && camShowcase !== 'grid',
         setup: entry.setup,
       });
       mesh.position.set(slot.x, slot.y, slot.z);
@@ -617,6 +657,7 @@ async function bootstrap() {
       engine.updateShadowFocus(playerRacer.slot.x, playerRacer.slot.z);
     }
     engine.invalidateShadows();
+    engine.compileScene?.();
     hud.updateRaceTelemetry(raceManager.getSnapshot(), circuit, 0);
   }
 
@@ -832,6 +873,10 @@ async function bootstrap() {
       const mpActive = isMultiplayerActive();
       const mpMetrics = mpClient.getNetworkMetrics?.() || {};
       const remoteCount = mpActive ? remoteRegistry.getRemoteRacers().length : 0;
+      const heapMB =
+        typeof performance !== 'undefined' && performance.memory?.usedJSHeapSize
+          ? performance.memory.usedJSHeapSize / 1048576
+          : null;
       hud.updateFps((fpsFrames * 1000) / fpsWallMs, {
         frameMs: smoothedFrameMs,
         physicsMs: smoothedPhysicsMs,
@@ -845,9 +890,20 @@ async function bootstrap() {
         rxHz: mpMetrics.rxHz,
         txHz: mpMetrics.txHz,
         interpDelayMs: remoteRegistry.currentInterpDelayMs,
+        renderStats: hud.fpsVisible ? engine.getRenderStats?.() : null,
+        heapMB,
       });
       fpsFrames = 0;
       fpsWallMs = 0;
+    }
+
+    const activeState = isMultiplayerActive() ? mpRaceCtrl.state : raceManager?.state;
+    const isMenuObscured =
+      !isShowcase &&
+      activeState === RACE_STATES.MENU &&
+      (hud.screenMode === 'mode' || hud.screenMode === 'mp-portal' || hud.screenMode === 'mp-lobby');
+    if (engine && activeState !== RACE_STATES.PAUSED && !isMenuObscured) {
+      engine.adaptQuality?.(rawFrameMs, true);
     }
 
     if (!raceManager || !circuit || !physics) {
@@ -1032,6 +1088,13 @@ async function bootstrap() {
     const rState = raceManager.state;
 
     if (rState === RACE_STATES.MENU && playerRacer) {
+      if (isMenuObscured) {
+        obscuredMenuAcc += realDt;
+        if (obscuredMenuAcc < 0.1) return;
+        obscuredMenuAcc = 0;
+      } else {
+        obscuredMenuAcc = 0;
+      }
       engine.updateSky(elapsed);
       circuit.updateEnvironment?.(elapsed, 0.8);
       if (isShowcase) {
@@ -1067,6 +1130,9 @@ async function bootstrap() {
     }
 
     if (rState === RACE_STATES.PAUSED) {
+      pausedRenderAcc += realDt;
+      if (pausedRenderAcc < 0.08) return;
+      pausedRenderAcc = 0;
       engine.renderer.render(engine.scene, engine.camera);
       return;
     }

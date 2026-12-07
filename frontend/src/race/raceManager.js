@@ -221,10 +221,13 @@ export class RaceManager {
     }
 
     // Rank racers descending by totalProgress (tie-break by earlier finish time)
-    const sorted = [...this.racers].sort((a, b) => b.totalProgress - a.totalProgress);
-    sorted.forEach((r, idx) => {
-      r.rank = idx + 1;
-    });
+    const sorted = this._sortedBuf || (this._sortedBuf = []);
+    sorted.length = this.racers.length;
+    for (let i = 0; i < this.racers.length; i += 1) sorted[i] = this.racers[i];
+    sorted.sort((a, b) => b.totalProgress - a.totalProgress);
+    for (let idx = 0; idx < sorted.length; idx += 1) {
+      sorted[idx].rank = idx + 1;
+    }
 
     const player = this.racers.find((r) => r.isPlayer);
     if (player && player.finished && this.state === RACE_STATES.RACING) {
@@ -243,7 +246,10 @@ export class RaceManager {
   }
 
   getStandings() {
-    return [...this.racers].sort((a, b) => (a.rank || 99) - (b.rank || 99));
+    const buf = this._standingsBuf || (this._standingsBuf = []);
+    buf.length = this.racers.length;
+    for (let i = 0; i < this.racers.length; i += 1) buf[i] = this.racers[i];
+    return buf.sort((a, b) => (a.rank || 99) - (b.rank || 99));
   }
 
   /**

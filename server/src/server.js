@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { Server as SocketIOServer } from 'socket.io';
 import { loadConfig } from './config.js';
@@ -11,10 +12,13 @@ export function createMultiplayerServer(overrides = {}) {
   const startedAt = Date.now();
   const roomManager = new RoomManager(config);
   const raceManager = new MultiplayerRaceManager(config, roomManager);
+  const elDelay = monitorEventLoopDelay({ resolution: 20 });
+  elDelay.enable();
 
   const httpServer = http.createServer((req, res) => {
     const corsOrigin = config.corsOrigins.includes('*') ? '*' : (config.corsOrigins[0] || '*');
     if (req.url === '/health' || req.url === '/') {
+      const mem = process.memoryUsage();
       res.writeHead(200, {
         'Content-Type': 'application/json',
         'Access-Control-Allow-Origin': corsOrigin,
@@ -24,8 +28,12 @@ export function createMultiplayerServer(overrides = {}) {
           ok: true,
           service: 'apex-racing-3d-multiplayer',
           rooms: roomManager.rooms.size,
+          connectedSockets: io.engine?.clientsCount || 0,
           maxPlayersPerRoom: config.maxPlayersPerRoom,
           uptimeMs: Date.now() - startedAt,
+          rssMB: Number((mem.rss / 1048576).toFixed(1)),
+          heapUsedMB: Number((mem.heapUsed / 1048576).toFixed(1)),
+          eventLoopP95Ms: Number((elDelay.percentile(95) / 1e6).toFixed(2)),
         })
       );
       return;
@@ -68,6 +76,7 @@ export function createMultiplayerServer(overrides = {}) {
       });
     },
     async close() {
+      elDelay.disable();
       for (const room of [...roomManager.rooms.values()]) {
         roomManager._destroyRoom(room);
       }

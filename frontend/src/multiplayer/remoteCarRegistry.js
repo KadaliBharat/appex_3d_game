@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import { createSportsCar, updateCarVisual } from '../vehicles/carBuilder.js';
+import {
+  createSportsCar,
+  disposeCarInstance,
+  ensureVehicleLoaded,
+  isVehicleLoaded,
+  updateCarVisual,
+} from '../vehicles/carBuilder.js';
 import { getCarSpec } from '../vehicles/carSpecs.js';
 
 const MIN_INTERP_DELAY_MS = 55;
@@ -136,6 +142,23 @@ export class RemoteCarRegistry {
     return { mesh, labelSprite };
   }
 
+  _upgradeRemoteMeshWhenReady(entry) {
+    if (!entry || isVehicleLoaded(entry.carId, true)) return;
+    const expectedCarId = entry.carId;
+    ensureVehicleLoaded(expectedCarId, { includeLods: true })
+      .then(() => {
+        const current = this.entries.get(entry.playerId);
+        if (!current || current !== entry || current.carId !== expectedCarId) return;
+        this._disposeEntryMesh(entry);
+        const rebuilt = this._buildCarMesh(entry.carId, entry.paintHex, entry.name, entry.connected, entry.setup);
+        entry.mesh = rebuilt.mesh;
+        entry.labelSprite = rebuilt.labelSprite;
+        entry.mesh.position.copy(entry.vehicle.currPos);
+        entry.mesh.quaternion.copy(entry.vehicle.currQuat);
+      })
+      .catch(() => {});
+  }
+
   _attachRemoteCollider(entry) {
     if (!this.physics?.addRemoteVehicle || !entry) return null;
     const v = entry.vehicle;
@@ -163,6 +186,7 @@ export class RemoteCarRegistry {
     }
     if (entry.mesh) {
       this.scene.remove(entry.mesh);
+      disposeCarInstance(entry.mesh);
       entry.mesh = null;
     }
   }
@@ -198,8 +222,13 @@ export class RemoteCarRegistry {
       if (p.playerId === localPlayerId) continue;
       activeRemoteIds.add(p.playerId);
 
+      const existing = this.entries.get(p.playerId);
+      const resolvedCarId = p.carId || existing?.carId;
+      const resolvedNick = p.nickname || existing?.name || 'Racer';
+      const resolvedPaint = p.paintHex ?? existing?.paintHex;
+      const resolvedSetup = p.setup ?? existing?.setup ?? null;
       const slot = gridSlots[p.gridIndex % gridSlots.length] || gridSlots[0];
-      const spec = getCarSpec(p.carId);
+      const spec = getCarSpec(resolvedCarId);
       const pos = p.pos || { x: slot.x, y: slot.y, z: slot.z };
       const q = p.rot || {
         x: 0,
@@ -209,9 +238,9 @@ export class RemoteCarRegistry {
       };
       const vel = p.vel || { x: 0, y: 0, z: 0 };
 
-      let entry = this.entries.get(p.playerId);
+      let entry = existing;
       if (!entry) {
-        const { mesh, labelSprite } = this._buildCarMesh(p.carId, p.paintHex, p.nickname, p.connected, p.setup);
+        const { mesh, labelSprite } = this._buildCarMesh(resolvedCarId, resolvedPaint, resolvedNick, p.connected, resolvedSetup);
         mesh.position.set(pos.x, pos.y, pos.z);
         mesh.quaternion.set(q.x, q.y, q.z, q.w);
 
@@ -222,12 +251,12 @@ export class RemoteCarRegistry {
         entry = {
           id: p.playerId,
           playerId: p.playerId,
-          name: p.nickname,
+          name: resolvedNick,
           isPlayer: false,
           isRemote: true,
-          carId: p.carId,
-          paintHex: p.paintHex,
-          setup: p.setup || null,
+          carId: spec.id,
+          paintHex: resolvedPaint ?? spec.defaultColor,
+          setup: resolvedSetup,
           carSpec: spec,
           slot,
           mesh,
@@ -272,36 +301,38 @@ export class RemoteCarRegistry {
         entry.remotePhysics?.setEnabled?.(Boolean(p.connected));
         this.entries.set(p.playerId, entry);
         this._listDirty = true;
+        this._upgradeRemoteMeshWhenReady(entry);
       } else {
-        if (entry.carId !== p.carId) {
+        if (resolvedCarId && entry.carId !== resolvedCarId) {
           this._disposeEntryMesh(entry);
           this._detachRemoteCollider(entry);
-          const rebuilt = this._buildCarMesh(p.carId, p.paintHex, p.nickname, p.connected, p.setup);
+          const rebuilt = this._buildCarMesh(resolvedCarId, resolvedPaint, resolvedNick, p.connected, resolvedSetup);
           entry.mesh = rebuilt.mesh;
           entry.labelSprite = rebuilt.labelSprite;
-          entry.carId = p.carId;
+          entry.carId = resolvedCarId;
           entry.carSpec = spec;
           entry.vehicle.spec = spec;
-          entry.setup = p.setup || null;
+          entry.setup = resolvedSetup;
           entry.mesh.position.copy(entry.vehicle.currPos);
           entry.mesh.quaternion.copy(entry.vehicle.currQuat);
           entry.remotePhysics = this._attachRemoteCollider(entry);
+          this._upgradeRemoteMeshWhenReady(entry);
         } else {
-          if (entry.paintHex !== p.paintHex) {
-            entry.mesh.userData?.setPaintColor?.(p.paintHex);
+          if (resolvedPaint !== undefined && entry.paintHex !== resolvedPaint) {
+            entry.mesh.userData?.setPaintColor?.(resolvedPaint);
           }
-          if (p.setup) {
-            entry.setup = p.setup;
-            entry.mesh.userData?.applySetupVisual?.(p.setup);
+          if (resolvedSetup) {
+            entry.setup = resolvedSetup;
+            entry.mesh.userData?.applySetupVisual?.(resolvedSetup);
           }
         }
-        entry.paintHex = p.paintHex;
-        entry.name = p.nickname;
+        if (resolvedPaint !== undefined) entry.paintHex = resolvedPaint;
+        entry.name = resolvedNick;
         entry.connected = Boolean(p.connected);
         entry.finished = Boolean(p.finished);
         entry.rank = p.rank || entry.rank;
         entry.lap = p.lap || entry.lap;
-        entry.labelSprite?.userData?.updateLabel?.(p.nickname, p.connected);
+        entry.labelSprite?.userData?.updateLabel?.(resolvedNick, p.connected);
         entry.remotePhysics?.setEnabled?.(Boolean(p.connected));
       }
 

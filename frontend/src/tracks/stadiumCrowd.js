@@ -1034,7 +1034,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       crowdUniforms.uCrowdTime.value = elapsedSeconds * (0.95 + Math.min(0.65, crowdExcitement * 0.35));
     },
     setQuality(level) {
-      const ratio = level === 'low' ? 0.35 : level === 'medium' ? 0.65 : 1.0;
+      const ratio = level === 'low' ? 0.35 : level === 'medium' || level === 'auto' ? 0.58 : 1.0;
       for (const entry of instancedCrowdMeshes) {
         entry.mesh.count = Math.max(1, Math.floor(entry.maxCount * ratio));
       }

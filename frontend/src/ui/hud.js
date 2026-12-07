@@ -36,7 +36,7 @@ export class GameHUD {
     this.tuningExpanded = false;
     this.selectedTrackId = TRACK_PRESETS[0].id;
     this.selectedLaps = 3;
-    this.selectedQuality = 'medium';
+    this.selectedQuality = 'auto';
     this.selectedLighting = 'daylight';
     this.menuCameraMode = 'showroom';
     this.fpsVisible = false;
@@ -101,7 +101,7 @@ export class GameHUD {
           <button id="btn-tc" class="chip-btn" type="button">TC ON</button>
           <button id="btn-lights" class="chip-btn active" type="button" title="Toggle Headlights (L)">LIGHTS ON</button>
           <button id="btn-mute" class="chip-btn" type="button">AUDIO ON</button>
-          <span id="quality-chip" class="status-chip">MEDIUM</span>
+          <span id="quality-chip" class="status-chip">AUTO</span>
           <span id="cam-chip" class="status-chip">CHASE CAM</span>
           <button id="btn-perf" class="chip-btn" type="button" title="Toggle Performance Diagnostics (F)">PERF</button>
           <span id="fps-chip" class="status-chip hidden">60 FPS</span>
@@ -222,8 +222,9 @@ export class GameHUD {
             <div class="pill-row session-subrow">
               <button type="button" class="pill-opt active" data-laps="3">3 LAPS</button>
               <button type="button" class="pill-opt" data-laps="5">5 LAPS</button>
+              <button type="button" class="pill-opt active" data-qual="auto">AUTO</button>
               <button type="button" class="pill-opt" data-qual="low">LOW</button>
-              <button type="button" class="pill-opt active" data-qual="medium">MED</button>
+              <button type="button" class="pill-opt" data-qual="medium">MED</button>
               <button type="button" class="pill-opt" data-qual="high">HIGH</button>
             </div>
           </div>
@@ -375,8 +376,9 @@ export class GameHUD {
         <div class="modal-card">
           <h2>RACE PAUSED</h2>
           <div class="pill-row" style="margin-bottom:0.85rem">
+            <button type="button" class="pill-opt active" data-pause-qual="auto">QUALITY: AUTO</button>
             <button type="button" class="pill-opt" data-pause-qual="low">QUALITY: LOW</button>
-            <button type="button" class="pill-opt active" data-pause-qual="medium">QUALITY: MED</button>
+            <button type="button" class="pill-opt" data-pause-qual="medium">QUALITY: MED</button>
             <button type="button" class="pill-opt" data-pause-qual="high">QUALITY: HIGH</button>
           </div>
           <div class="audio-mixer-card">
@@ -891,7 +893,17 @@ export class GameHUD {
       mpStats = ` · RTT ${pingTxt} · JIT ${jitTxt} · AGE ${ageTxt} · ${txTxt}/${rxTxt}HZ`;
     }
     const aud = perf.audioLabel ? ` · ${perf.audioLabel}` : '';
-    el.textContent = `${Math.round(fps)} FPS · FRM ${frameMs}ms${phyMs}${renMs}${mpStats}${cars}${aud}`;
+    let glTxt = '';
+    if (perf.renderStats) {
+      const s = perf.renderStats;
+      glTxt = ` · ${s.calls}DC ${(s.triangles / 1000).toFixed(0)}kT G${s.geometries}/X${s.textures} ${s.dpr.toFixed(2)}x`;
+    }
+    const heapTxt = Number.isFinite(perf.heapMB) ? ` · ${perf.heapMB.toFixed(0)}MB` : '';
+    if (this.selectedQuality === 'auto' && perf.renderStats) {
+      const chip = document.getElementById('quality-chip');
+      if (chip) chip.textContent = perf.renderStats.adaptiveTier > 0 ? `AUTO (${Math.round(perf.renderStats.dpr * 100)}%)` : 'AUTO';
+    }
+    el.textContent = `${Math.round(fps)} FPS · FRM ${frameMs}ms${phyMs}${renMs}${mpStats}${cars}${glTxt}${heapTxt}${aud}`;
   }
 
   showScreen(mode) {

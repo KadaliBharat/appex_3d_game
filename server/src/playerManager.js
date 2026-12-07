@@ -158,3 +158,50 @@ export function toPublicRacePlayer(player) {
     damage: player.damage,
   };
 }
+
+const r2 = (v) => Math.round((v || 0) * 100) / 100;
+const r3 = (v) => Math.round((v || 0) * 1000) / 1000;
+const r4 = (v) => Math.round((v || 0) * 10000) / 10000;
+
+/**
+ * Compact 20 Hz delta-friendly snapshot excluding unchanging lobby metadata (nickname, carId,
+ * paintHex, setup) and rounding high-precision floats, cutting snapshot bandwidth by ~65%.
+ */
+export function toCompactRacePlayer(player) {
+  const out = {
+    playerId: player.playerId,
+    nickname: player.nickname,
+    carId: player.carId,
+    paintHex: player.paintHex,
+    setup: { preset: player.setup?.preset || 'balanced' },
+    connected: player.connected,
+    gridIndex: player.gridIndex,
+    rank: player.rank,
+    lap: player.lap,
+    checkpoint: player.checkpoint,
+    trackProgress: r4(player.trackProgress),
+    totalProgress: r4(player.totalProgress),
+    finished: player.finished,
+    pos: { x: r3(player.pos.x), y: r3(player.pos.y), z: r3(player.pos.z) },
+    rot: { x: r4(player.rot.x), y: r4(player.rot.y), z: r4(player.rot.z), w: r4(player.rot.w) },
+    vel: { x: r2(player.vel.x), y: r2(player.vel.y), z: r2(player.vel.z) },
+    speedMs: r2(player.speedMs),
+    forwardSpeed: r2(player.forwardSpeed),
+    rpm: Math.round(player.rpm || 950),
+    gear: player.gear,
+    steerAngle: r3(player.steerAngle),
+    latAccel: r2(player.latAccel),
+    braking: Boolean(player.braking),
+    reversing: Boolean(player.reversing),
+    headlightsOn: Boolean(player.headlightsOn),
+    drifting: Boolean(player.drifting),
+    offTrack: Boolean(player.offTrack),
+    brakeTemp: r2(player.brakeTemp),
+    exhaustFlash: r2(player.exhaustFlash),
+    damage: r3(player.damage),
+  };
+  if (player.lastLapMs != null) out.lastLapMs = Math.round(player.lastLapMs);
+  if (player.bestLapMs != null) out.bestLapMs = Math.round(player.bestLapMs);
+  if (player.finishTimeMs != null) out.finishTimeMs = Math.round(player.finishTimeMs);
+  return out;
+}

@@ -679,33 +679,49 @@ export async function createPhysicsWorld(circuit) {
     let wheelKerbCount = 0;
     let wheelDragSum = 0;
     const wPts = entry.wheelLocalPts;
-    for (let w = 0; w < 4; w += 1) {
-      let wSurface = surfInfo.surface;
-      if (circuit.getSurfaceInfoAt && wPts) {
-        const lp = wPts[w];
-        _tmpWheelWorld.set(lp.x, 0, lp.z).applyQuaternion(_tmpQuat);
-        const wInfo = circuit.getSurfaceInfoAt(
-          t.x + _tmpWheelWorld.x,
-          t.z + _tmpWheelWorld.z,
-          entry.lastSampleIdx,
-          entry._wheelSurfOut[w]
-        );
-        wSurface = wInfo.surface;
+    const roadHW = circuit.roadHalfWidth || 7.5;
+    const outsidePitBounds = t.x < -145 || t.x > 155 || t.z < 95 || t.z > 145;
+    const allWheelsGuaranteedAsphalt =
+      surfInfo.surface === 'asphalt' &&
+      !isOffTrack &&
+      outsidePitBounds &&
+      surfInfo.projection &&
+      surfInfo.projection.absLat <= roadHW - 2.3;
+
+    if (allWheelsGuaranteedAsphalt) {
+      for (let w = 0; w < 4; w += 1) {
+        entry.wheelSurfaces[w] = 'asphalt';
       }
-      entry.wheelSurfaces[w] = wSurface;
-      if (wSurface === 'gravel') {
-        wheelGravelCount += 1;
-        wheelOffTrackCount += 1;
-        wheelDragSum += 3.6;
-      } else if (wSurface === 'runoff_green') {
-        wheelOffTrackCount += 1;
-        wheelDragSum += 0.65;
-      } else if (wSurface === 'grass') {
-        wheelOffTrackCount += 1;
-        wheelDragSum += 1.65;
-      } else {
-        if (wSurface === 'kerb') wheelKerbCount += 1;
-        wheelDragSum += 0.24;
+      wheelDragSum = 0.24 * 4;
+    } else {
+      for (let w = 0; w < 4; w += 1) {
+        let wSurface = surfInfo.surface;
+        if (circuit.getSurfaceInfoAt && wPts) {
+          const lp = wPts[w];
+          _tmpWheelWorld.set(lp.x, 0, lp.z).applyQuaternion(_tmpQuat);
+          const wInfo = circuit.getSurfaceInfoAt(
+            t.x + _tmpWheelWorld.x,
+            t.z + _tmpWheelWorld.z,
+            entry.lastSampleIdx,
+            entry._wheelSurfOut[w]
+          );
+          wSurface = wInfo.surface;
+        }
+        entry.wheelSurfaces[w] = wSurface;
+        if (wSurface === 'gravel') {
+          wheelGravelCount += 1;
+          wheelOffTrackCount += 1;
+          wheelDragSum += 3.6;
+        } else if (wSurface === 'runoff_green') {
+          wheelOffTrackCount += 1;
+          wheelDragSum += 0.65;
+        } else if (wSurface === 'grass') {
+          wheelOffTrackCount += 1;
+          wheelDragSum += 1.65;
+        } else {
+          if (wSurface === 'kerb') wheelKerbCount += 1;
+          wheelDragSum += 0.24;
+        }
       }
     }
     const avgWheelDragK = wheelDragSum * 0.25;
@@ -1061,8 +1077,11 @@ export async function createPhysicsWorld(circuit) {
       v.worldVel.y = lv.y;
       v.worldVel.z = lv.z;
 
+      const movedDist = Math.abs(p.x - v.currPos.x) + Math.abs(p.z - v.currPos.z);
       const sInfo = circuit.getSurfaceInfoAt
-        ? circuit.getSurfaceInfoAt(p.x, p.z, v.lastSampleIdx, v._stepSurfOut || (v._stepSurfOut = { nearest: {}, projection: {}, _pitTmp: {} }))
+        ? movedDist < 0.04 && v._stepSurfOut?.nearest?.sample
+          ? v._stepSurfOut
+          : circuit.getSurfaceInfoAt(p.x, p.z, v.lastSampleIdx, v._stepSurfOut || (v._stepSurfOut = { nearest: {}, projection: {}, _pitTmp: {} }))
         : null;
       const nearest = sInfo?.nearest || circuit.getNearestSample(p.x, p.z, v.lastSampleIdx);
       const trackY = sInfo?.trackY ?? nearest.sample.point.y;
