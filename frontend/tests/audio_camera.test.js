@@ -101,12 +101,32 @@ test('Audio Bank: all 6 GT3 vehicles have unique profiles and all 89 OGG stems e
   engineInstance.setVolumes({ master: 0.7, engine: 0.85, sfx: 0.65 });
   assert.equal(engineInstance.getVolumes().master, 0.7);
 
-  // Attribution checklist and long multi-second loop stems (>= 1.5s loop bodies) must exist
+  // Attribution checklist, clean headroom/seam metrics & long multi-second loop stems (>= 1.5s loop bodies)
   const attribPath = path.join(PUBLIC_AUDIO_DIR, 'ATTRIBUTION.md');
   assert.ok(fs.existsSync(attribPath), 'ATTRIBUTION.md must document verified open licenses and substitutions');
   for (const car of SPORTS_CARS) {
-    const midMeta = manifest.engines[car.id].mid;
+    const entry = manifest.engines[car.id];
+    const midMeta = entry.mid;
     assert.ok(midMeta.loopEnd - midMeta.loopStart >= 1.5, `${car.id}/mid must be >=1.5s non-repetitive loop`);
+
+    let prevHz = 0;
+    for (const band of ['idle', 'low', 'mid', 'high', 'redline']) {
+      const m = entry[band];
+      assert.ok(m.targetHz > prevHz, `${car.id}/${band} targetHz (${m.targetHz}) must climb monotonically above ${prevHz}`);
+      prevHz = m.targetHz;
+      if (typeof m.resampleFactor === 'number') {
+        assert.ok(m.resampleFactor >= 0.84 && m.resampleFactor <= 1.18, `${car.id}/${band} pitch factor out of natural bounds (${m.resampleFactor})`);
+      }
+      if (typeof m.postOggSeamStep === 'number') {
+        assert.ok(m.postOggSeamStep <= 0.008, `${car.id}/${band} Vorbis seam discontinuity too high (${m.postOggSeamStep})`);
+      }
+      if (typeof m.postOggEnvMod === 'number') {
+        assert.ok(m.postOggEnvMod <= 0.31, `${car.id}/${band} loop envelope pumping too high (${m.postOggEnvMod})`);
+      }
+      if (typeof m.postOggPeak === 'number') {
+        assert.ok(m.postOggPeak <= 0.66, `${car.id}/${band} headroom peak too high (${m.postOggPeak})`);
+      }
+    }
   }
   const missingOk = await engineInstance.preloadCarBank('nonexistent-car-id');
   assert.equal(typeof missingOk, 'boolean', 'Missing bank preload must fail gracefully without throwing');

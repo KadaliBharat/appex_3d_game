@@ -4,14 +4,20 @@ All vehicle engine stems are built exclusively from Creative Commons Attribution
 
 ## GT3 Vehicle Engine Family Mapping
 
-### BMW M4 GT3 (Inline-6 P58 Family) (`bmw-m4-gt3`)
+### BMW M4 GT3 (Inline-6 / Motorsport Family) (`bmw-m4-gt3`)
+- BMW M4 Competition - engine and exhaust sound — YouTube cURoZmhp53c — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
 - BMW M4 GTS with Fi Exhaust (S55 3.0L Inline-6) — YouTube bigVKnaP69Q — Artist: FiExhaust — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
-- BMW M3 (G80) Competition with Fi Exhaust (S58 3.0L Inline-6, direct GT3 sibling block) — YouTube qv_a5bJeFPg — Artist: FiExhaust — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
-- **Substitution Note**: Production F82 M4 GTS (S55) & G80 M3 (S58) twin-turbo inline-6 exhaust/engine recordings substituted for private P58 GT3 track telemetry stems.
+- BMW M3 (G80) Competition with Fi Exhaust (S58 3.0L Inline-6) — YouTube qv_a5bJeFPg — Artist: FiExhaust — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
+- BMW M3 GTR - engine and exhaust sound — YouTube r4qL2wTGcFM — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
+- **Substitution Note**: Production M4 Comp/GTS (S55), G80 M3 (S58), & M3 GTR motorsport exhaust/onboard recordings substituted for private P58 GT3 track telemetry stems.
 
-### Ferrari 296 GT3 (120-deg Twin-Turbo V6) (`ferrari-296-gt3`)
+### Ferrari 296 GT3 (Exotic Twin-Turbo V6/V8 Family) (`ferrari-296-gt3`)
 - Ferrari 296 - engine and exhaust sound — YouTube b9Qx9rpCsA0 — Artist: Supercars and beyond — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
-- **Substitution Note**: Road-spec Ferrari 296 (same F163 120-deg twin-turbo V6 architecture) substituted for sealed GT3 competition stems.
+- Ferrari F8 Tributo with Fi Exhaust system — YouTube Qlx_Eay0xeM — Artist: FiExhaust — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
+- Ferrari SF90 - engine and exhaust sound — YouTube hxXRbb6VFZw — Artist: Hungarian Supercar Spotters — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
+- Ferrari Roma - engine and exhaust sound — YouTube Rs9bRm4e3YE — Artist: Hungarian Supercar Spotters — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
+- Ferrari Portofino - engine and exhaust sound — YouTube jNiYO5AYVlQ — Artist: Hungarian Supercar Spotters — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
+- **Substitution Note**: Road-spec Ferrari 296 paired with steady-RPM Ferrari twin-turbo exhaust stems (SF90/Roma/Portofino/F8) to eliminate rev-sweep pumping while preserving Ferrari twin-turbo firing character.
 
 ### Lamborghini Huracan GT3 (5.2L NA V10) (`lamborghini-huracan-gt3`)
 - Lamborghini Huracan Performante - engine and exhaust sound — YouTube mgrAYKhz5gM — Artist: FiExhaust — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
@@ -21,11 +27,12 @@ All vehicle engine stems are built exclusively from Creative Commons Attribution
 ### Mercedes-AMG GT3 (AMG V8 Family) (`mercedes-amg-gt3`)
 - Mercedes-Benz AMG GT with Fi Exhaust — YouTube 7gjJqa_xtV0 — Artist: FiExhaust — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
 - Mercedes-Benz C 63 AMG (W205) — YouTube vF6zks1NLtI — Artist: cabal_89 — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
-- **Substitution Note**: AMG GT / C63 twin-turbo V8 exhaust recordings substituted (GT3 race chassis uses naturally aspirated 6.2L M159 V8; requires paid/private M159 dyno stems for exact displacement timbre).
+- **Substitution Note**: AMG GT / C63 V8 exhaust recordings substituted (GT3 race chassis uses naturally aspirated 6.2L M159 V8; requires paid/private M159 dyno stems for exact displacement timbre).
 
-### Bentley Continental GT3 (Endurance Twin-Turbo V8 Family) (`bentley-continental-gt3`)
+### Bentley Continental GT3 (Endurance Twin-Turbo 4.0L V8 Family) (`bentley-continental-gt3`)
 - Bentley Continental GT - engine and exhaust sound — YouTube -bw4NjaboM4 — Artist: GLITTER — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
-- **Substitution Note**: Continental GT production exhaust substituted for stripped-interior Continental GT3 endurance V8 telemetry stems.
+- Aston Martin Vantage (4.0L Twin-Turbo V8) - engine and exhaust sound — YouTube xA18lwtmT54 — Artist: L'argus — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
+- **Substitution Note**: Continental GT steady low-RPM stems paired with sibling 4.0L twin-turbo V8 sustained mid/high/redline holds (L'argus) because the raw Continental GT source lacked sustained upper-RPM plateaus.
 
 ### Ford Mustang GT3 (Coyote American V8 Family) (`ford-mustang-gt3`)
 - Ford Mustang GT (S550) - engine and exhaust sound — YouTube 2ceiDjGgpI8 — Artist: Cestni dirkac — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons

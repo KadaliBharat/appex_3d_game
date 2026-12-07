@@ -17,11 +17,11 @@ export const LAYER_CENTERS = Object.freeze({
 });
 
 export const LAYER_WIDTHS = Object.freeze({
-  idle: 0.19,
-  low: 0.22,
-  mid: 0.23,
-  high: 0.22,
-  redline: 0.22,
+  idle: 0.16,
+  low: 0.19,
+  mid: 0.20,
+  high: 0.19,
+  redline: 0.19,
 });
 
 export function clamp(val, min, max) {
@@ -38,12 +38,12 @@ function hannWeight(normRpm, center, halfWidth) {
 export function computeCharacterEqParams(eqPreset = {}) {
   return {
     lowFreq: clamp(Number(eqPreset.lowFreq ?? 145), 75, 280),
-    lowDb: clamp(Number(eqPreset.lowDb ?? 1.5), -6, 8),
+    lowDb: clamp(Number(eqPreset.lowDb ?? 0.6), -3, 3),
     midFreq: clamp(Number(eqPreset.midHz ?? 1150), 380, 3200),
-    midDb: clamp(Number(eqPreset.midDb ?? 1.8), -4, 7),
-    midQ: clamp(Number(eqPreset.midQ ?? 1.05), 0.5, 2.5),
+    midDb: clamp(Number(eqPreset.midDb ?? 1.2), -2.5, 2.8),
+    midQ: clamp(Number(eqPreset.midQ ?? 0.95), 0.5, 2.0),
     airFreq: clamp(Number(eqPreset.airHz ?? 3400), 2200, 6500),
-    airDb: clamp(Number(eqPreset.airDb ?? 1.0), -5, 6),
+    airDb: clamp(Number(eqPreset.airDb ?? 0.6), -3, 2.2),
   };
 }
 
@@ -74,7 +74,7 @@ export function computeEngineLayerState({
   const posThrottle = clamp(throttle, 0, 1);
 
   const idleRaw = clamp(1 - clampedNorm / 0.22, 0, 1);
-  const stationaryBoost = absSpeed < 1.5 && posThrottle < 0.08 ? 0.95 : 0.85;
+  const stationaryBoost = absSpeed < 1.5 && posThrottle < 0.08 ? 0.88 : 0.82;
   const idleRawGain = Math.sqrt(idleRaw) * stationaryBoost;
 
   const lowRaw = hannWeight(clampedNorm, LAYER_CENTERS.low, LAYER_WIDTHS.low);
@@ -102,9 +102,9 @@ export function computeEngineLayerState({
     0.92
   );
 
-  // Clean headroom: base body ducks smoothly on coasting so decel/overrun never stacks excessively
-  const driveMult = 0.58 + 0.36 * posThrottle + (boosting ? 0.06 : 0) - decelFactor * 0.42;
-  const masterPresence = clamp(driveMult, 0.26, 0.98);
+  // Clean headroom: smooth drive curve (no off-idle dip) and strongly crossfade out throttle body during engine braking
+  const driveMult = 0.72 + 0.24 * posThrottle + (boosting ? 0.06 : 0) - decelFactor * 0.86;
+  const masterPresence = clamp(driveMult, 0.04, 0.98);
 
   const refs = layerRefRpms || {
     idle: safeIdle + 150,
@@ -116,28 +116,29 @@ export function computeEngineLayerState({
     decel: safeIdle + (safeMax - safeIdle) * 0.48,
   };
 
-  const rate = (ref, minR = 0.78, maxR = 1.26) => clamp(rpm / Math.max(500, ref), minR, maxR);
+  const rate = (ref, minR = 0.80, maxR = 1.24) => clamp(rpm / Math.max(500, ref), minR, maxR);
   // Throttle-reactive induction aperture + sequential ignition-cut / soft rev-limiter pulse
-  const limiterDuck = atLimiter ? 0.72 + 0.28 * clamp(limiterPulse, 0, 1) : 1;
+  const limiterDuck = atLimiter ? 0.74 + 0.26 * clamp(limiterPulse, 0, 1) : 1;
   const shiftCutDuck = isShifting ? 0.68 : 1;
   const loadEnvelope = limiterDuck * shiftCutDuck;
 
   const eq = computeCharacterEqParams(eqPreset || {});
   const inductionCutoffHz = Math.round(
     clamp(
-      1650 + posThrottle * 7400 + clampedNorm * 1450 + (boosting ? 1200 : 0) + (atLimiter ? 450 : 0),
-      1400,
-      10800
+      2600 + posThrottle * 6800 + clampedNorm * 1800 + (boosting ? 900 : 0) + (atLimiter ? 350 : 0),
+      2200,
+      11200
     )
   );
   const exhaustBarkDb = Number(
-    (
-      eq.midDb * 0.45 +
-      posThrottle * 3.6 +
-      clampedNorm * 1.4 +
-      (boosting ? 1.2 : 0) +
-      (atLimiter ? 0.8 : 0) -
-      decelFactor * 1.6
+    clamp(
+      eq.midDb * 0.50 +
+        posThrottle * 1.65 +
+        clampedNorm * 0.65 +
+        (boosting ? 0.55 : 0) -
+        decelFactor * 1.1,
+      -2.0,
+      3.6
     ).toFixed(2)
   );
 
@@ -147,22 +148,23 @@ export function computeEngineLayerState({
     exhaustBarkDb,
     eq,
     gains: {
-      idle: clamp(idleRawGain * normScale * (1 - decelFactor * 0.55), 0, 0.95),
+      idle: clamp(idleRawGain * normScale * (1 - decelFactor * 0.72), 0, 0.95),
       low: clamp(lowRaw * normScale * masterPresence * loadEnvelope, 0, 0.95),
       mid: clamp(midRaw * normScale * masterPresence * loadEnvelope, 0, 0.95),
-      high: clamp(highRaw * normScale * (0.64 + 0.32 * posThrottle + (boosting ? 0.08 : 0)) * (1 - decelFactor * 0.35) * loadEnvelope, 0, 0.95),
-      redline: clamp(redRaw * normScale * (0.70 + 0.28 * posThrottle + (boosting ? 0.10 : 0)) * (1 - decelFactor * 0.35) * limiterDuck, 0, 0.98),
-      accel_load: clamp(accelLoadFactor * hannWeight(Math.max(0.28, clampedNorm), 0.62, 0.56) * 0.44 * loadEnvelope, 0, 0.46),
-      decel: clamp(decelFactor * 0.56, 0, 0.58),
+      high: clamp(highRaw * normScale * (0.68 + 0.28 * posThrottle + (boosting ? 0.08 : 0)) * (1 - decelFactor * 0.92) * loadEnvelope, 0, 0.95),
+      redline: clamp(redRaw * normScale * (0.72 + 0.26 * posThrottle + (boosting ? 0.08 : 0)) * (1 - decelFactor * 0.92) * limiterDuck, 0, 0.98),
+      accel_load: clamp(accelLoadFactor * hannWeight(Math.max(0.28, clampedNorm), 0.62, 0.56) * 0.42 * loadEnvelope, 0, 0.46),
+      decel: clamp(decelFactor * 0.54 * clamp((clampedNorm - 0.30) / 0.22, 0, 1), 0, 0.58),
     },
     rates: {
-      idle: rate(refs.idle, 0.84, 1.26),
-      low: rate(refs.low, 0.78, 1.25),
-      mid: rate(refs.mid, 0.78, 1.24),
-      high: rate(refs.high, 0.80, 1.22),
-      redline: rate(refs.redline, 0.82, 1.20),
-      accel_load: rate(refs.accel_load, 0.76, 1.26),
-      decel: rate(refs.decel, 0.76, 1.24),
+      idle: rate(refs.idle, 0.85, 1.24),
+      low: rate(refs.low, 0.80, 1.23),
+      mid: rate(refs.mid, 0.80, 1.22),
+      high: rate(refs.high, 0.82, 1.20),
+      redline: rate(refs.redline, 0.84, 1.18),
+      accel_load: rate(refs.accel_load, 0.80, 1.24),
+      decel: rate(refs.decel, 0.80, 1.22),
+      overrun: rate(refs.overrun || (refs.decel * 0.78), 0.78, 1.22),
     },
   };
 }

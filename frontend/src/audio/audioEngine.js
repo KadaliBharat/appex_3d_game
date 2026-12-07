@@ -114,13 +114,13 @@ export class RaceAudioEngine {
 
     this.ctx = new AudioCtx();
 
-    // Gentle transparent safety limiter preserves transients & punch without pumping
+    // Gentle transparent safety limiter preserves headroom without pumping
     this.masterLimiter = this.ctx.createDynamicsCompressor();
-    this.masterLimiter.threshold.value = -2.0;
-    this.masterLimiter.knee.value = 8;
-    this.masterLimiter.ratio.value = 2.5;
-    this.masterLimiter.attack.value = 0.006;
-    this.masterLimiter.release.value = 0.14;
+    this.masterLimiter.threshold.value = -1.5;
+    this.masterLimiter.knee.value = 10;
+    this.masterLimiter.ratio.value = 2.0;
+    this.masterLimiter.attack.value = 0.008;
+    this.masterLimiter.release.value = 0.16;
 
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.value = this.muted ? 0 : this.volumes.master;
@@ -148,8 +148,8 @@ export class RaceAudioEngine {
 
     this.playerInductionFilter = this.ctx.createBiquadFilter();
     this.playerInductionFilter.type = 'lowpass';
-    this.playerInductionFilter.frequency.value = 3400;
-    this.playerInductionFilter.Q.value = 0.72;
+    this.playerInductionFilter.frequency.value = 4200;
+    this.playerInductionFilter.Q.value = 0.58;
 
     this.playerLowShelfFilter.connect(this.playerBarkFilter);
     this.playerBarkFilter.connect(this.playerAirFilter);
@@ -740,8 +740,11 @@ export class RaceAudioEngine {
     }
     this.prevThrottle = throttle;
 
-    const overrunGain = Math.abs(speedMs) > 6 && throttle < 0.09 && layerState.normRpm > 0.28
-      ? clamp((layerState.normRpm - 0.25) * 0.58, 0, 0.46)
+    const overrunBell = layerState.normRpm > 0.14 && layerState.normRpm < 0.44
+      ? Math.sin(((layerState.normRpm - 0.14) / 0.30) * Math.PI)
+      : 0;
+    const overrunGain = Math.abs(speedMs) > 6 && throttle < 0.08
+      ? clamp(overrunBell * 0.34, 0, 0.36)
       : 0;
 
     // Pace continuous Web Audio parameter scheduling at ~30 Hz without dropping responsiveness
@@ -772,8 +775,8 @@ export class RaceAudioEngine {
       const node = this.playerLayers.get(key);
       if (!node) continue;
       const gainVal = key === 'overrun' ? overrunGain : (layerState.gains[key] || 0);
-      const rateVal = key === 'overrun' ? layerState.rates.decel : (layerState.rates[key] || 1);
-      node.gain.gain.setTargetAtTime(gainVal * 0.38 * carGainMult, now, 0.04);
+      const rateVal = key === 'overrun' ? (layerState.rates.overrun || layerState.rates.decel) : (layerState.rates[key] || 1);
+      node.gain.gain.setTargetAtTime(gainVal * 0.35 * carGainMult, now, 0.04);
       node.src.playbackRate.setTargetAtTime(rateVal, now, 0.045);
     }
 

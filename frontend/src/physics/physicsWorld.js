@@ -337,7 +337,7 @@ export async function createPhysicsWorld(circuit) {
       .setTranslation(spawnSlot.x, startY, spawnSlot.z)
       .setRotation(yawToQuat(spawnSlot.yaw))
       .setLinearDamping(0.04)
-      .setAngularDamping(0.62)
+      .setAngularDamping(0.46)
       .setCcdEnabled(true)
       .setCanSleep(false);
 
@@ -734,14 +734,23 @@ export async function createPhysicsWorld(circuit) {
     const counterSteering = controls.steer * signedSlip > 0.005 && absSlip > 0.14;
 
     // Speed-sensitive steering geometry + car agility & high-speed stability character
-    const speedRatio = Math.min(1, Math.abs(forwardSpeed) / 62);
-    const driftSteerBonus = counterSteering ? Math.min(0.20, absSlip * 0.36) : controls.handbrake ? 0.08 : 0;
-    const baseLock = 0.56 * (spec.steerGain || 1.0);
-    const speedAtten = 0.34 * (spec.steerSpeedStability || 1.0);
-    const maxSteer = Math.min(0.68, Math.max(0.18, baseLock - speedRatio * speedAtten + driftSteerBonus));
-    const targetSteer = controls.steer * maxSteer;
-    const steerRate = 1 - Math.exp(-(counterSteering ? 12.8 : 9.4) * dt);
+    const absSpd = Math.abs(forwardSpeed);
+    const speedRatio = Math.min(1, absSpd / 64);
+    const speedCurve = Math.pow(speedRatio, 0.72);
+    const driftSteerBonus = counterSteering ? Math.min(0.22, absSlip * 0.40) : controls.handbrake ? 0.08 : 0;
+    const baseLock = 0.62 * (spec.steerGain || 1.0);
+    const speedAtten = 0.43 * (spec.steerSpeedStability || 1.0);
+    const maxSteer = Math.min(0.70, Math.max(0.16, baseLock - speedCurve * speedAtten + driftSteerBonus));
+    const targetSteer = clamp(controls.steer * maxSteer, -maxSteer, maxSteer);
+    const returningToCenter =
+      Math.abs(targetSteer) < Math.abs(entry.steerAngle) ||
+      targetSteer * entry.steerAngle < -1e-4;
+    const steerSpeedHz = counterSteering ? 22.0 : returningToCenter ? 24.0 : 17.5;
+    const steerRate = 1 - Math.exp(-steerSpeedHz * dt);
     entry.steerAngle += (targetSteer - entry.steerAngle) * steerRate;
+    if (Math.abs(controls.steer) < 1e-4 && Math.abs(entry.steerAngle) < 0.002) {
+      entry.steerAngle = 0;
+    }
     vc.setWheelSteering(0, entry.steerAngle);
     vc.setWheelSteering(1, entry.steerAngle);
 
@@ -789,8 +798,8 @@ export async function createPhysicsWorld(circuit) {
     const speedCapFactor = Math.max(0, 1 - Math.max(0, forwardSpeed - maxSpd * 0.80) / (maxSpd * 0.25));
 
     const throttleResp = clamp((spec.throttleResponseMult || 1.0) * (controls.throttle > 0 ? controls.throttle : 0), 0, 1.12);
-    const lateralSlipDemand = Math.abs(entry.steerAngle) * Math.max(0, forwardSpeed / 28);
-    const tcTorqueCut = tractionControl && !controls.handbrake ? Math.max(0.76, 1 - lateralSlipDemand * 0.28) : 1.0;
+    const lateralSlipDemand = Math.abs(entry.steerAngle) * Math.max(0, forwardSpeed / 30);
+    const tcTorqueCut = tractionControl && !controls.handbrake ? Math.max(0.88, 1 - lateralSlipDemand * 0.14) : 1.0;
 
     let driveForce = 0;
     let brakeEffort = 0;
@@ -866,30 +875,33 @@ export async function createPhysicsWorld(circuit) {
     // Tire Physics: weight transfer, combined-slip friction ellipse, compound & surface grip
     const cmp = spec.tireCompoundData || { dryGripMult: 1, wetOffGripMult: 1, slipWindowMult: 1, rollDragMult: 1 };
     const weightBiasF = spec.weightBiasFront || 0.48;
-    const baseSideNominal = (spec.sideGrip || 3.2) * 0.44;
+    const gripRatio = (spec.sideGrip || 3.24) / 3.24;
+    const baseSideNominal = (spec.sideGrip || 3.24) * 0.68;
     const tcOffSlideCut = tractionControl ? 0 : Math.min(0.20, Math.abs(entry.steerAngle) * Math.max(0, controls.throttle) * 0.38);
-    const rearGripScale = tractionControl ? 1.05 : 0.86 - tcOffSlideCut;
+    const rearGripScale = tractionControl ? 1.02 : 0.84 - tcOffSlideCut;
 
     // Combined longitudinal + lateral friction ellipse + brake lockup penalty when TC OFF
     const longUsage = clamp(Math.abs(driveForce) / (spec.massKg * 9.5) + brakeEffort * 0.88, 0, 1.0);
-    const ellipseScale = Math.sqrt(Math.max(0.58, 1.0 - 0.32 * longUsage * longUsage));
-    const frontLockCut = !tractionControl && brakeEffort > 0.78 && frontBias > 0.58 && forwardSpeed > 18 ? 0.84 : 1.0;
+    const ellipseScale = Math.sqrt(Math.max(0.74, 1.0 - 0.16 * longUsage * longUsage));
+    const frontLockCut = !tractionControl && brakeEffort > 0.82 && frontBias > 0.60 && forwardSpeed > 20 ? 0.88 : 1.0;
     const rearTrailBiasCut = brakeEffort > 0.5 && rearBias > 0.43 ? 0.90 : 1.0;
 
-    // Aero downforce bonus adds grip linearly at high speeds balanced front vs rear (steps back cleanly during manual drift)
+    // Aero downforce bonus adds grip smoothly with speed squared across both axles (steps back cleanly during manual drift)
     const speedSq = lv.x * lv.x + lv.z * lv.z;
-    const aeroGripBonus = Math.min(0.24, (spec.downforceCoeff || 2.55) * speedSq * 0.000016) * (1 - driftFactor * 0.85);
+    const aeroGripBonus = Math.min(0.36, (spec.downforceCoeff || 2.55) * speedSq * 0.000018) * (1 - driftFactor * 0.85);
+    const aeroSlipBoost = Math.min(0.50, (spec.downforceCoeff || 2.55) * speedSq * 0.000056) * (1 - driftFactor * 0.85);
 
-    const frontNominalStiff = baseSideNominal * (1.02 + 0.08 * driftFactor + aeroGripBonus * (spec.aeroBalanceFront || 0.48) * 2) * ellipseScale * frontLockCut;
-    const rearDriftStiff = controls.handbrake ? baseSideNominal * 0.44 : baseSideNominal * (rearGripScale - 0.18 * driftFactor);
+    const frontNominalStiff = baseSideNominal * (1.06 - (controls.handbrake ? 0.16 * driftFactor : -0.08 * driftFactor) + aeroGripBonus * (spec.aeroBalanceFront || 0.48) * 2) * ellipseScale * frontLockCut;
+    const rearDriftStiff = controls.handbrake ? baseSideNominal * 0.42 : baseSideNominal * (rearGripScale - 0.18 * driftFactor);
     const rearNominalStiff = (baseSideNominal * rearGripScale + (rearDriftStiff - baseSideNominal * rearGripScale) * driftFactor + aeroGripBonus * (1 - (spec.aeroBalanceFront || 0.48)) * 2 * baseSideNominal) * ellipseScale * rearTrailBiasCut;
 
-    const weightTransfer = clamp(longAccel * 0.017, -0.28, 0.28);
-    const loadFrontFactor = clamp(1 - weightTransfer * (0.45 / Math.max(0.35, weightBiasF)), 0.76, 1.24);
-    const loadRearFactor = clamp(1 + weightTransfer * (0.45 / Math.max(0.35, 1 - weightBiasF)), 0.80, 1.24);
+    const weightTransfer = clamp(longAccel * 0.011, -0.14, 0.16);
+    const loadFrontFactor = clamp(1 - weightTransfer * (0.30 / Math.max(0.35, weightBiasF)), 0.86, 1.24);
+    const loadRearFactor = clamp(1 + weightTransfer * (0.26 / Math.max(0.35, 1 - weightBiasF)), 0.84, 1.18);
 
-    const nominalFrontSlip = (2.22 * (cmp.slipWindowMult || 1)) * loadFrontFactor + 0.08 * driftFactor;
-    const rearSlipBase = (tractionControl ? 2.55 : 2.15 - tcOffSlideCut * 1.45) * (cmp.slipWindowMult || 1);
+    const handbrakeFrontRelief = controls.handbrake ? 0.48 * driftFactor : 0;
+    const nominalFrontSlip = (3.25 * gripRatio * (cmp.slipWindowMult || 1) + aeroSlipBoost * ((spec.aeroBalanceFront || 0.48) / 0.48) - handbrakeFrontRelief) * loadFrontFactor + 0.06 * driftFactor;
+    const rearSlipBase = (tractionControl ? 3.55 : 2.92 - tcOffSlideCut * 1.45) * gripRatio * (cmp.slipWindowMult || 1) + aeroSlipBoost * ((1 - (spec.aeroBalanceFront || 0.48)) / 0.52);
     const targetRearSlip = controls.handbrake ? 1.02 : rearSlipBase - 0.34 * driftFactor;
     const nominalRearSlip = (rearSlipBase + (targetRearSlip - rearSlipBase) * driftFactor) * loadRearFactor;
 
@@ -925,7 +937,7 @@ export async function createPhysicsWorld(circuit) {
 
     const driftCarry =
       activeThrottleDrift && absSlip > 0.14 && forwardSpeed < maxSpd * 0.66 && !isOffTrack
-        ? (spec.massKg || 1280) * 6.8 * driftFactor * controls.throttle * dt
+        ? (spec.massKg || 1280) * 8.2 * driftFactor * controls.throttle * dt
         : 0;
     chassisBody.applyImpulse(
       {
@@ -939,11 +951,11 @@ export async function createPhysicsWorld(circuit) {
     vc.updateVehicle(dt, RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC, WHEEL_RAY_MASK);
 
     // Controlled drift yaw-rate limiter & self-aligning slip stabilizer scaled by vehicle yawStability
-    if (forwardSpeed > 4.5 && (driftFactor > 0.02 || absSlip > 0.16) && (vc.wheelIsInContact(2) || vc.wheelIsInContact(3))) {
+    if (forwardSpeed > 4.5 && (driftFactor > 0.05 || absSlip > 0.28) && (vc.wheelIsInContact(2) || vc.wheelIsInContact(3))) {
       const av = chassisBody.angvel();
       const yawStab = spec.yawStability || 1.0;
-      const maxDriftYaw = 1.32 / Math.sqrt(yawStab);
-      const clampedSteerYaw = clamp(controls.steer * (0.88 + 0.28 * driftFactor), -maxDriftYaw, maxDriftYaw);
+      const maxDriftYaw = 1.45 / Math.sqrt(yawStab);
+      const clampedSteerYaw = clamp(controls.steer * (1.22 + 0.32 * driftFactor), -maxDriftYaw, maxDriftYaw);
       const driftTargetMaxSlip = controls.handbrake ? 0.42 : 0.36;
       const excessSlip = Math.max(0, absSlip - driftTargetMaxSlip);
       const slipRestoreYaw = Math.sign(signedSlip) * Math.min(3.2, excessSlip * 6.4 * yawStab);
