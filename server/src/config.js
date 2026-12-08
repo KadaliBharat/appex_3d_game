@@ -1,7 +1,36 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 /**
  * Centralized server configuration.
  * Rooms are stored in memory only for v1 — rooms are temporary and clear on server restart or when empty.
  */
+
+function loadLocalEnvFile() {
+  try {
+    const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const envPath = path.join(serverRoot, '.env');
+    if (!fs.existsSync(envPath)) return;
+    const raw = fs.readFileSync(envPath, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      let val = trimmed.slice(eqIdx + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (key && process.env[key] === undefined) {
+        process.env[key] = val;
+      }
+    }
+  } catch {
+    // Ignore optional .env read errors
+  }
+}
 
 export const ALLOWED_CAR_IDS = Object.freeze([
   'bmw-m4-gt3',
@@ -15,6 +44,7 @@ export const ALLOWED_CAR_IDS = Object.freeze([
 export const DEFAULT_TRACK_ID = 'gp-circuit';
 
 export function loadConfig(overrides = {}) {
+  loadLocalEnvFile();
   const rawCors = overrides.corsOrigin ?? process.env.CORS_ORIGIN ?? 'http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:4173';
   const corsOrigins = Array.isArray(rawCors)
     ? rawCors

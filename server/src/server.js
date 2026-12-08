@@ -1,6 +1,8 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { Server as SocketIOServer } from 'socket.io';
 import { loadConfig } from './config.js';
 import { RoomManager } from './roomManager.js';
@@ -86,7 +88,21 @@ export function createMultiplayerServer(overrides = {}) {
   };
 }
 
-const isEntrypoint = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+const resolveReal = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+const selfFile = resolveReal(fileURLToPath(import.meta.url));
+const isDirectCli = Boolean(process.argv[1] && selfFile === resolveReal(process.argv[1]));
+const isPm2Runner = Boolean(
+  process.env.pm_id !== undefined &&
+    process.env.pm_exec_path &&
+    selfFile === resolveReal(process.env.pm_exec_path)
+);
+const isEntrypoint = isDirectCli || isPm2Runner;
 if (isEntrypoint) {
   const srv = createMultiplayerServer();
   const actualPort = await srv.listen();
