@@ -198,11 +198,15 @@ export class CameraRig {
     }
   }
 
-  updateMenuOverhead(elapsed) {
+  updateMenuOverhead(elapsed, focus = null) {
+    const cx = focus?.x ?? 0;
+    const cz = focus?.z ?? -45;
+    const radius = focus?.radius ?? 145;
+    const height = focus?.height ?? 290;
     const a = elapsed * 0.055;
     this.camera.up.set(0, 1, 0);
-    this.camera.position.set(Math.sin(a) * 145, 290, Math.cos(a) * 145 - 45);
-    this.camera.lookAt(0, 0, -45);
+    this.camera.position.set(cx + Math.sin(a) * radius, height, cz + Math.cos(a) * radius);
+    this.camera.lookAt(cx, 0, cz);
     if (Math.abs(this.camera.fov - 56) > 0.1) {
       this.camera.fov = 56;
       this.camera.updateProjectionMatrix();

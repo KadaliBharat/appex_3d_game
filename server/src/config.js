@@ -41,11 +41,16 @@ export const ALLOWED_CAR_IDS = Object.freeze([
   'ford-mustang-gt3',
 ]);
 
+export const ALLOWED_TRACK_IDS = Object.freeze([
+  'gp-circuit',
+  'daytona-road-course',
+]);
+
 export const DEFAULT_TRACK_ID = 'gp-circuit';
 
 export function loadConfig(overrides = {}) {
   loadLocalEnvFile();
-  const rawCors = overrides.corsOrigin ?? process.env.CORS_ORIGIN ?? 'http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:4173';
+  const rawCors = overrides.corsOrigin ?? process.env.CORS_ORIGIN ?? 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173';
   const corsOrigins = Array.isArray(rawCors)
     ? rawCors
     : String(rawCors)

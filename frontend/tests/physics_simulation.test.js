@@ -604,3 +604,81 @@ test('Multiplayer Kinematic Colliders: car-to-car physical impact, pit wall coll
     pw.destroy();
   }
 });
+
+test('Daytona International Speedway: 20-deg banked bowls, high-speed containment, pit wall & 6-car AI navigation', async () => {
+  const circuit = buildCircuitCoreData('daytona-road-course');
+  assert.equal(circuit.trackId, 'daytona-road-course');
+  assert.equal(circuit.gridSlots.length, 6);
+  const physics = await createPhysicsWorld(circuit);
+
+  try {
+    const cars = SPORTS_CARS.map((spec, idx) => physics.addVehicle(spec, circuit.gridSlots[idx]));
+    const aiList = cars.map((v, idx) => new AIRacerController(v, circuit, idx));
+    const rm = new RaceManager(circuit, { totalLaps: 2 });
+    const entries = cars.map((v, idx) => ({
+      id: v.spec.id,
+      name: `DaytonaDriver_${idx + 1}`,
+      carSpec: v.spec,
+      paintHex: v.spec.defaultColor,
+      isPlayer: idx === 0,
+      slot: circuit.gridSlots[idx],
+      vehicle: v,
+      mesh: null,
+    }));
+    rm.setupGrid(entries);
+    rm.startCountdown(2);
+    rm.state = RACE_STATES.RACING;
+
+    // 1. Run 6-car Daytona AI start through Tri-Oval & Turn 1 entry without boundary escapes
+    for (let step = 0; step < 360; step += 1) {
+      aiList.forEach((ctrl) => ctrl.update(DT, cars, true));
+      physics.stepFixed(DT);
+      rm.update(DT);
+    }
+
+    let movedAhead = 0;
+    for (const [idx, v] of cars.entries()) {
+      const p = v.chassisBody.translation();
+      const near = circuit.getNearestSample(p.x, p.z, v.lastSampleIdx);
+      const lat = Math.hypot(p.x - near.sample.point.x, p.z - near.sample.point.z);
+      assert.ok(p.y > -1.0 && p.y < 14.0, `Daytona vehicle ${idx} altitude finite (${p.y})`);
+      assert.ok(lat <= near.sample.getBarrierHalfWidth(1) + 2.0, `Daytona vehicle ${idx} contained within walls (lat=${lat.toFixed(2)})`);
+      if (p.x < 25) movedAhead += 1;
+    }
+    assert.ok(movedAhead >= 4, `At least 4 Daytona grid cars must launch toward Turn 1 (-X direction), got ${movedAhead}`);
+
+    // 2. Test East Banked Oval Bowl stability & grip at ~230 km/h on -0.35 rad banking
+    const bankIdx = circuit.samples.findIndex((s) => s.point.x > 650 && Math.abs(s.bankAngle) > 0.25);
+    assert.ok(bankIdx >= 0, 'Daytona East Oval Bowl banked sample must exist');
+    const bs = circuit.samples[bankIdx];
+    const bankYaw = Math.atan2(bs.flatTangent.x, bs.flatTangent.z);
+    const car = cars[0];
+    car.resetToPose({ x: bs.point.x, y: bs.point.y + 0.08, z: bs.point.z, yaw: bankYaw });
+    car.chassisBody.setLinvel({ x: bs.flatTangent.x * 64, y: 0, z: bs.flatTangent.z * 64 }, true);
+    const bankCtrl = new AIRacerController(car, circuit, 0);
+    bankCtrl.nearestIndex = bankIdx;
+    for (let step = 0; step < 180; step += 1) {
+      bankCtrl.update(DT, cars, true);
+      physics.stepFixed(DT);
+    }
+    const postBank = car.chassisBody.translation();
+    const postSurf = circuit.getSurfaceInfoAt(postBank.x, postBank.z, bankIdx);
+    assert.ok(
+      postSurf.absLat <= postSurf.barrierHW + 0.5,
+      `Car on 20-deg East Banking must remain cleanly contained inside SAFER barrier (absLat=${postSurf.absLat.toFixed(2)})`
+    );
+    assert.ok(car.vc.wheelIsInContact(0) && car.vc.wheelIsInContact(2), 'Front and rear tires must maintain contact on banked bowl');
+
+    // 3. Daytona Pit dividing wall collision check (Z = -724.8, X in -54..+110)
+    car.resetToPose({ x: 20, y: 0.04, z: -736, yaw: 0 });
+    car.chassisBody.setLinvel({ x: 0, y: 0, z: 32 }, true);
+    for (let i = 0; i < 45; i += 1) {
+      car.setControls({ throttle: 0.8, steer: 0, handbrake: false, nitro: false });
+      physics.stepFixed(DT);
+    }
+    const pitWallPos = car.chassisBody.translation();
+    assert.ok(pitWallPos.z < -724.5, `Daytona Pit dividing wall must block inward crossing (z=${pitWallPos.z.toFixed(2)} < -724.5)`);
+  } finally {
+    physics.destroy();
+  }
+});

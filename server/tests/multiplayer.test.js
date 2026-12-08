@@ -442,3 +442,65 @@ test('GT3 Setup Validation & Telemetry Visual Sync across create/join/select_car
     await srv.close();
   }
 });
+
+test('Daytona Track Selection & Host Lobby Track Settings Sync across create/join/room:settings/race:countdown', async () => {
+  const srv = createMultiplayerServer({
+    port: 0,
+    corsOrigin: '*',
+    reconnectWindowMs: 400,
+    countdownDurationMs: 80,
+    stateBroadcastHz: 25,
+  });
+  const port = await srv.listen(0, '127.0.0.1');
+  const url = `http://127.0.0.1:${port}`;
+  const host = createClient(url);
+  const guest = createClient(url);
+
+  try {
+    await Promise.all([waitForEvent(host, 'connect'), waitForEvent(guest, 'connect')]);
+
+    const created = await emitAck(host, 'room:create', {
+      nickname: 'DaytonaHost',
+      carId: 'ferrari-296-gt3',
+      trackId: 'daytona-road-course',
+      totalLaps: 5,
+    });
+    assert.equal(created.ok, true);
+    assert.equal(created.room.trackId, 'daytona-road-course');
+    assert.equal(created.room.totalLaps, 5);
+
+    const joined = await emitAck(guest, 'room:join', {
+      roomId: created.room.roomId,
+      nickname: 'DaytonaGuest',
+      carId: 'ford-mustang-gt3',
+    });
+    assert.equal(joined.ok, true);
+    assert.equal(joined.room.trackId, 'daytona-road-course');
+
+    // Non-host cannot switch track
+    const denied = await emitAck(guest, 'room:settings', { trackId: 'gp-circuit' });
+    assert.equal(denied.ok, false);
+    assert.equal(denied.code, 'NOT_HOST');
+
+    // Host can switch track in lobby and syncs room:state + countdown
+    const switchedToGp = await emitAck(host, 'room:settings', { trackId: 'gp-circuit' });
+    assert.equal(switchedToGp.ok, true);
+    assert.equal(switchedToGp.room.trackId, 'gp-circuit');
+
+    const switchedBack = await emitAck(host, 'room:settings', { trackId: 'daytona-road-course', totalLaps: 3 });
+    assert.equal(switchedBack.ok, true);
+    assert.equal(switchedBack.room.trackId, 'daytona-road-course');
+    assert.equal(switchedBack.room.totalLaps, 3);
+
+    await emitAck(host, 'player:ready', { ready: true });
+    await emitAck(guest, 'player:ready', { ready: true });
+    const cdPromise = waitForEvent(guest, 'race:countdown');
+    await emitAck(host, 'race:start', {});
+    const cd = await cdPromise;
+    assert.equal(cd.room.trackId, 'daytona-road-course');
+  } finally {
+    host?.disconnect();
+    guest?.disconnect();
+    await srv.close();
+  }
+});

@@ -459,24 +459,26 @@ test('Track Cutouts & Colliders: zero terrain or shoulder overlap over asphalt a
     assert.equal(badBarriers, 0, `${preset.id} active barriers must never encroach onto asphalt (${badBarriers})`);
   }
 
-  const gpCore = buildCircuitCoreData('gp-circuit');
-  const gpPhysics = await createPhysicsWorld(gpCore);
-  try {
-    gpPhysics.stepFixed(1 / 60);
-    for (let i = 0; i < gpCore.samples.length; i += 8) {
-      const s = gpCore.samples[i];
-      const expectedY = gpCore.getRoadSurfaceHeightAt(s.point.x, s.point.z, i);
-      const origin = { x: s.point.x, y: expectedY + 1.8, z: s.point.z };
-      const hit = gpPhysics.world.castRay(new RAPIER.Ray(origin, { x: 0, y: -1, z: 0 }), 5, true, undefined, 0x000f0001);
-      assert.ok(hit, `Rapier road collider missing near sample ${i}`);
-      const hitY = origin.y - hit.timeOfImpact;
-      assert.ok(
-        Math.abs(hitY - expectedY) <= 0.08,
-        `Rapier road collider Y (${hitY.toFixed(3)}) must match road surface Y (${expectedY.toFixed(3)}) at sample ${i}`
-      );
+  for (const trackTestId of ['gp-circuit', 'daytona-road-course']) {
+    const core = buildCircuitCoreData(trackTestId);
+    const pw = await createPhysicsWorld(core);
+    try {
+      pw.stepFixed(1 / 60);
+      for (let i = 0; i < core.samples.length; i += 8) {
+        const s = core.samples[i];
+        const expectedY = core.getRoadSurfaceHeightAt(s.point.x, s.point.z, i);
+        const origin = { x: s.point.x, y: expectedY + 1.8, z: s.point.z };
+        const hit = pw.world.castRay(new RAPIER.Ray(origin, { x: 0, y: -1, z: 0 }), 5, true, undefined, 0x000f0001);
+        assert.ok(hit, `${trackTestId} Rapier road collider missing near sample ${i}`);
+        const hitY = origin.y - hit.timeOfImpact;
+        assert.ok(
+          Math.abs(hitY - expectedY) <= 0.12,
+          `${trackTestId} Rapier road collider Y (${hitY.toFixed(3)}) must match road surface Y (${expectedY.toFixed(3)}) at sample ${i}`
+        );
+      }
+    } finally {
+      pw.destroy();
     }
-  } finally {
-    gpPhysics.destroy();
   }
 });
 

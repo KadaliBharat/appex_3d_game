@@ -40,7 +40,20 @@ function isBarrierSpanClear(p0x, p0z, midX, midZ, p1x, p1z, sampleIdx, samples, 
 /**
  * Checks whether a point lies inside flat stadium/pit footprintpads so trees/boulders stay outside buildings.
  */
-function isExcludedFacilityFootprint(x, z, hasStadiumBowl) {
+function isExcludedFacilityFootprint(x, z, presetOrBowl) {
+  const isDaytona = typeof presetOrBowl === 'object' && Boolean(presetOrBowl?.hasDaytonaComplex);
+  const hasStadiumBowl = typeof presetOrBowl === 'object' ? Boolean(presetOrBowl?.hasStadiumBowl) : Boolean(presetOrBowl);
+  if (isDaytona) {
+    // Daytona Frontstretch Mega Grandstands + Pit Complex + Garages + Paddock (Z = -815..-662)
+    if (x > -170 && x < 235 && z > -815 && z < -662) return true;
+    // Daytona Infield Lake Lloyd water basin & shoreline apron
+    if (Math.hypot((x - 295) / 160, (z + 268) / 145) < 1.0) return true;
+    // Daytona East Banked Bowl Super-Stand
+    if (x > 798 && x < 910 && z > -245 && z < -65) return true;
+    // Daytona International Horseshoe Infield Stand
+    if (x > 102 && x < 205 && z > -480 && z < -370) return true;
+    return false;
+  }
   // Main pit + garages + grandstand pad around Z = 52..178
   if (x > -122 && x < 124 && z > 52 && z < 178) return true;
   // Twin Stadium Bowl footprint
@@ -163,13 +176,23 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       const yaw = Math.atan2(segDx, segDz);
       const segLen = Math.hypot(segDx, segDy, segDz) + 0.16;
 
-      // Concrete dividing pit wall along X=-68..+78 is built seamlessly by stadiumCrowd without tall catch fencing
-      if (side === -1 && s.point.z > 96 && s.point.x >= -68 && s.point.x <= 78) {
+      const isDaytona = Boolean(preset?.hasDaytonaComplex);
+      const pb = preset?.pitWallBounds;
+
+      // Concrete dividing pit wall is built seamlessly by stadiumCrowd without tall catch fencing
+      if (pb) {
+        if (side === pb.side && s.point.z >= pb.straightZMin && s.point.z <= (pb.straightZMax ?? 999) && s.point.x >= pb.xMin && s.point.x <= pb.xMax) {
+          continue;
+        }
+      } else if (side === -1 && s.point.z > 96 && s.point.x >= -68 && s.point.x <= 78) {
         continue;
       }
 
-      // Pit straight & open Stadium outer perimeter get concrete FIA walls; keep tight inner chicane islands fence-free
-      const onMainStraight = s.point.z > 96 && s.point.x > -104 && s.point.x < 108;
+      // Pit straight, open Stadium outer perimeter, and banked Daytona Oval rims get concrete SAFER/FIA walls
+      const onMainStraight = isDaytona
+        ? s.point.z > pb.straightZMin && s.point.z < pb.straightZMax && s.point.x > pb.straightXMin && s.point.x < pb.straightXMax
+        : s.point.z > 96 && s.point.x > -104 && s.point.x < 108;
+      const daytonaBankedWall = isDaytona && Math.abs(s.bankAngle) > 0.14 && side === -1;
       const wideOuterStadiumWall =
         preset.hasStadiumBowl &&
         side === -1 &&
@@ -177,7 +200,7 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
         s.point.z > -32 &&
         s.point.z < 90 &&
         isPointClearOfOtherSegments(midX, midZ, i, samples, 24, 6);
-      const nearConcreteZone = onMainStraight || wideOuterStadiumWall;
+      const nearConcreteZone = onMainStraight || wideOuterStadiumWall || daytonaBankedWall;
 
       if (nearConcreteZone) {
         dummy.position.set(midX, midY + 0.54, midZ);
@@ -245,10 +268,11 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       const hw = s.getBarrierHalfWidth(side);
       const mx = s.point.x + s.right.x * side * (hw + 2.4);
       const mz = s.point.z + s.right.z * side * (hw + 2.4);
-      if (isPointClearOfOtherSegments(mx, mz, i, samples, 22) && !isExcludedFacilityFootprint(mx, mz, preset.hasStadiumBowl)) {
+      const baseY = s.point.y + Math.max(0, s.bankedRight.y * side * hw);
+      if (isPointClearOfOtherSegments(mx, mz, i, samples, 22) && !isExcludedFacilityFootprint(mx, mz, preset)) {
         marshalPositions.push({
           x: mx,
-          y: s.point.y,
+          y: baseY,
           z: mz,
           yaw: Math.atan2(s.flatTangent.x, s.flatTangent.z),
           side,
@@ -257,16 +281,17 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     }
   }
 
-  // Outer south perimeter concrete wall along Pit Lane (connects cleanly into main straight outer barrier)
+  // Outer perimeter concrete wall along Pit Lane (connects cleanly into main straight outer barrier)
   if (pitSamples.length > 1) {
     const pitWallClearSq = 10.5 * 10.5;
+    const garageSign = preset?.pitWallBounds?.side ?? -1;
     for (let p = 0; p < pitSamples.length - 1; p += 1) {
       const a = pitSamples[p];
       const b = pitSamples[p + 1];
-      const p0x = a.point.x - a.right.x * 3.85;
-      const p0z = a.point.z - a.right.z * 3.85;
-      const p1x = b.point.x - b.right.x * 3.85;
-      const p1z = b.point.z - b.right.z * 3.85;
+      const p0x = a.point.x + a.right.x * garageSign * 3.85;
+      const p0z = a.point.z + a.right.z * garageSign * 3.85;
+      const p1x = b.point.x + b.right.x * garageSign * 3.85;
+      const p1z = b.point.z + b.right.z * garageSign * 3.85;
       const midX = (p0x + p1x) * 0.5;
       const midZ = (p0z + p1z) * 0.5;
       let clearOfMain = true;
@@ -396,7 +421,8 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       new THREE.BoxGeometry(1.15, 1.15, 0.08),
       new THREE.MeshStandardMaterial({ map: bTex, roughness: 0.45 })
     );
-    board.position.set(bx, sample.point.y + 1.45, bz);
+    const boardY = sample.point.y + Math.max(0, sample.bankedRight.y * outerSide * hw) + 1.45;
+    board.position.set(bx, boardY, bz);
     board.rotation.y = yaw;
     group.add(board);
   });
@@ -409,9 +435,9 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     const hw = s.getBarrierHalfWidth(side);
     const px = s.point.x + s.right.x * side * (hw + 1.8);
     const pz = s.point.z + s.right.z * side * (hw + 1.8);
-    if (isExcludedFacilityFootprint(px, pz, preset.hasStadiumBowl)) continue;
+    if (isExcludedFacilityFootprint(px, pz, preset)) continue;
     if (isPointClearOfOtherSegments(px, pz, i, samples, 22)) {
-      poleSpots.push({ s, side, hw, px, pz });
+      poleSpots.push({ s, side, hw, px, pz, baseY: s.point.y + Math.max(0, s.bankedRight.y * side * hw) });
     }
   }
   const lampHeadMat = new THREE.MeshStandardMaterial({
@@ -430,15 +456,15 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     if (!bucket.length) continue;
     const poleInst = new THREE.InstancedMesh(poleGeo, postMat, bucket.length);
     const headInst = new THREE.InstancedMesh(headGeo, lampHeadMat, bucket.length);
-    bucket.forEach(({ s, side, hw, px, pz }, idx) => {
+    bucket.forEach(({ s, side, hw, px, pz, baseY }, idx) => {
       const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
-      dummy.position.set(px, s.point.y + 5.8, pz);
+      dummy.position.set(px, baseY + 5.8, pz);
       dummy.rotation.set(0, yaw, 0);
       dummy.scale.setScalar(1);
       dummy.updateMatrix();
       poleInst.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(s.point.x + s.right.x * side * (hw + 0.85), s.point.y + 11.8, s.point.z + s.right.z * side * (hw + 0.85));
+      dummy.position.set(s.point.x + s.right.x * side * (hw + 0.85), baseY + 11.8, s.point.z + s.right.z * side * (hw + 0.85));
       dummy.rotation.set(0, yaw + Math.PI * 0.5, 0);
       dummy.updateMatrix();
       headInst.setMatrixAt(idx, dummy.matrix);
@@ -631,7 +657,7 @@ export function buildLandscapeScenery(group, samples, preset) {
     const rx = s.point.x - s.right.x * lat;
     const rz = s.point.z - s.right.z * lat;
     const minDist = lat;
-    const ry = sampleTerrainHillHeight(rx, rz, minDist, s.point.y, hillAmp, { hasStadiumBowl: hasBowl }) + 0.08;
+    const ry = sampleTerrainHillHeight(rx, rz, minDist, s.point.y, hillAmp, { hasStadiumBowl: hasBowl, hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex) }) + 0.08;
     svcPos.push(
       rx - s.right.x * 1.9, ry, rz - s.right.z * 1.9,
       rx + s.right.x * 1.9, ry, rz + s.right.z * 1.9

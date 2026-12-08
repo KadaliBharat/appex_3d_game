@@ -46,9 +46,10 @@ export class GameHUD {
     this._uiRedrawAcc = 0;
     this._lastLeaderboardSig = '';
     this.mpCreateLaps = 3;
+    this.mpCreateTrackId = TRACK_PRESETS[0].id;
     this.screenMode = 'mode';
 
-    this.personalBestMs = this._loadPersonalBest();
+    this.personalBestMs = this._loadPersonalBest(this.selectedTrackId);
 
     this.loadingOverlay = document.getElementById('loading-overlay');
     this.loadingLabel = document.getElementById('loading-label');
@@ -59,9 +60,13 @@ export class GameHUD {
     this._bindEvents();
   }
 
-  _loadPersonalBest() {
+  _bestLapStorageKey(trackId = this.selectedTrackId) {
+    return !trackId || trackId === 'gp-circuit' ? 'apex_best_lap_ms' : `apex_best_lap_ms_${trackId}`;
+  }
+
+  _loadPersonalBest(trackId = this.selectedTrackId) {
     try {
-      const raw = window.localStorage?.getItem('apex_best_lap_ms');
+      const raw = window.localStorage?.getItem(this._bestLapStorageKey(trackId));
       const num = Number(raw);
       return Number.isFinite(num) && num > 1000 ? num : null;
     } catch {
@@ -69,12 +74,18 @@ export class GameHUD {
     }
   }
 
+  setPersonalBestTrack(trackId) {
+    this.personalBestMs = this._loadPersonalBest(trackId);
+    const el = document.getElementById('menu-best-lap');
+    if (el) el.textContent = formatRaceTime(this.personalBestMs);
+  }
+
   savePersonalBest(ms) {
     if (!Number.isFinite(ms) || ms <= 1000) return false;
     if (this.personalBestMs === null || ms < this.personalBestMs) {
       this.personalBestMs = ms;
       try {
-        window.localStorage?.setItem('apex_best_lap_ms', String(Math.round(ms)));
+        window.localStorage?.setItem(this._bestLapStorageKey(this.selectedTrackId), String(Math.round(ms)));
       } catch {
         // Ignore storage quota issues
       }
@@ -463,8 +474,12 @@ export class GameHUD {
     this.root.querySelectorAll('[data-track-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedTrackId = btn.dataset.trackId;
+        this.mpCreateTrackId = this.selectedTrackId;
         this.root.querySelectorAll('[data-track-id]').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
+        this.root.querySelectorAll('[data-mp-create-track]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.mpCreateTrack === this.selectedTrackId);
+        });
         this.callbacks.onTrackChange?.(this.selectedTrackId);
       });
     });
@@ -596,6 +611,7 @@ export class GameHUD {
         carId: this.selectedCarId,
         color: this.selectedColor,
         totalLaps: this.selectedLaps,
+        trackId: this.selectedTrackId,
         setup: this.selectedSetup,
       });
     });
@@ -642,6 +658,14 @@ export class GameHUD {
       joinRoomInput.value = joinRoomInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
     });
 
+    this.root.querySelectorAll('[data-mp-create-track]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.mpCreateTrackId = btn.dataset.mpCreateTrack;
+        this.root.querySelectorAll('[data-mp-create-track]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+
     this.root.querySelectorAll('[data-mp-create-laps]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.mpCreateLaps = Number(btn.dataset.mpCreateLaps);
@@ -658,6 +682,7 @@ export class GameHUD {
         carId: this.selectedCarId,
         paintHex: this.selectedColor,
         totalLaps: this.mpCreateLaps,
+        trackId: this.mpCreateTrackId,
         setup: this.selectedSetup,
       });
     });
@@ -730,6 +755,13 @@ export class GameHUD {
         this._syncSetupUi();
         this._syncCarStats(getCarSpec(this.selectedCarId));
         this.callbacks.onMpSelectCar?.({ carId: this.selectedCarId, paintHex: this.selectedColor, setup: this.selectedSetup });
+      });
+    });
+
+    this.root.querySelectorAll('[data-mp-lobby-track]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const trackId = btn.dataset.mpLobbyTrack;
+        this.callbacks.onMpUpdateSettings?.({ trackId });
       });
     });
 

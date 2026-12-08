@@ -418,10 +418,10 @@ export class MultiplayerNetworkClient {
     });
   }
 
-  async createRoom({ nickname, carId, paintHex, totalLaps = 3, setup = null } = {}) {
+  async createRoom({ nickname, carId, paintHex, totalLaps = 3, setup = null, trackId = 'gp-circuit' } = {}) {
     await this.connect();
     const t0 = Date.now();
-    const res = await this._emitAck('room:create', { nickname, carId, paintHex, totalLaps, setup });
+    const res = await this._emitAck('room:create', { nickname, carId, paintHex, totalLaps, setup, trackId });
     if (!res?.ok) {
       throw new Error(formatNetworkError(res?.code, res?.error));
     }
@@ -496,8 +496,11 @@ export class MultiplayerNetworkClient {
     return res.room;
   }
 
-  async updateSettings({ totalLaps }) {
-    const res = await this._emitAck('room:settings', { totalLaps });
+  async updateSettings({ totalLaps, trackId } = {}) {
+    const payload = {};
+    if (totalLaps !== undefined) payload.totalLaps = totalLaps;
+    if (trackId !== undefined) payload.trackId = trackId;
+    const res = await this._emitAck('room:settings', payload);
     if (!res?.ok) {
       throw new Error(formatNetworkError(res?.code, res?.error));
     }

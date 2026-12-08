@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createTimingBoardTexture } from './pbrTextures.js';
+import { createTimingBoardTexture, createSponsorBannerTexture } from './pbrTextures.js';
 import { seededRand } from './circuitData.js';
 
 function mergeStaticBoxes(geometries) {
@@ -590,10 +590,14 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   const crowdUniforms = { uCrowdTime: { value: 0 } };
   const crowdCollectors = { seated: [], watching: [], cheering: [], flags: [] };
 
+  const isDaytona = Boolean(preset?.hasDaytonaComplex);
+  const apronZ = isDaytona ? -695 : 144;
+  const apronX = isDaytona ? 30 : 2;
+
   // -------------------------------------------------------------------------
   // 1. Paddock Apron, Concrete Pit Wall, 8-Bay Pit Complex, VIP Deck & Tower
   // -------------------------------------------------------------------------
-  const apronGeo = new THREE.PlaneGeometry(212, 54);
+  const apronGeo = new THREE.PlaneGeometry(isDaytona ? 250 : 212, isDaytona ? 56 : 54);
   apronGeo.rotateX(-Math.PI / 2);
   const apron = new THREE.Mesh(
     apronGeo,
@@ -603,7 +607,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       roughness: 0.85,
     })
   );
-  apron.position.set(2, 0.018, 144);
+  apron.position.set(apronX, 0.018, apronZ);
   apron.receiveShadow = true;
   group.add(apron);
 
@@ -615,7 +619,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   });
   const darkMetal = new THREE.MeshStandardMaterial({ color: 0x222c3d, roughness: 0.44, metalness: 0.62 });
   const whiteTrim = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4 });
-  const redAccent = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42 });
+  const redAccent = new THREE.MeshStandardMaterial({ color: isDaytona ? 0xf59e0b : 0xdc2626, roughness: 0.42 });
   const bayDark = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.78 });
   const vipGlass = new THREE.MeshPhysicalMaterial({
     color: 0x0d2137,
@@ -625,23 +629,27 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
     envMapIntensity: 1.6,
   });
 
-  // Main Pit Concrete Dividing Wall along Z = 119.2 (X = -66..+76, leaving curved Pit Entry & Pit Exit open)
-  const pitWall = new THREE.Mesh(new THREE.BoxGeometry(142, 1.18, 0.82), concreteMat);
-  pitWall.position.set(5, 0.59, 119.2);
+  // Main Pit Concrete Dividing Wall (GP Circuit Z=119.2; Daytona Z=-724.8)
+  const pitWallZ = isDaytona ? -724.8 : 119.2;
+  const pitWallX = isDaytona ? 28 : 5;
+  const pitWall = new THREE.Mesh(new THREE.BoxGeometry(isDaytona ? 164 : 142, 1.18, 0.82), concreteMat);
+  pitWall.position.set(pitWallX, 0.59, pitWallZ);
   pitWall.castShadow = false;
   pitWall.receiveShadow = true;
   group.add(pitWall);
 
-  // Team Pit Wall Timing Stands along Z = 120.2 (instanced into 2 draw calls)
+  // Team Pit Wall Timing Stands
   const pitPodDummy = new THREE.Object3D();
   const standPodsInst = new THREE.InstancedMesh(new THREE.BoxGeometry(8.5, 2.2, 1.8), darkMetal, 6);
   const roofPodsInst = new THREE.InstancedMesh(new THREE.BoxGeometry(9.0, 0.24, 2.4), whiteTrim, 6);
+  const podZ = isDaytona ? -723.6 : 120.4;
+  const podRoofZ = isDaytona ? -723.8 : 120.2;
   for (let p = 0; p < 6; p += 1) {
-    const px = -46 + p * 22;
-    pitPodDummy.position.set(px, 1.1, 120.4);
+    const px = (isDaytona ? -34 : -46) + p * 24;
+    pitPodDummy.position.set(px, 1.1, podZ);
     pitPodDummy.updateMatrix();
     standPodsInst.setMatrixAt(p, pitPodDummy.matrix);
-    pitPodDummy.position.set(px, 2.6, 120.2);
+    pitPodDummy.position.set(px, 2.6, podRoofZ);
     pitPodDummy.updateMatrix();
     roofPodsInst.setMatrixAt(p, pitPodDummy.matrix);
   }
@@ -651,7 +659,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
 
   // 8-Bay Multi-Story Pit Garages + Upper VIP Hospitality Suite Terrace
   const pitBuilding = new THREE.Group();
-  pitBuilding.position.set(4, 0, 144);
+  pitBuilding.position.set(isDaytona ? 30 : 4, 0, apronZ);
 
   const lowerShell = new THREE.Mesh(new THREE.BoxGeometry(148, 5.4, 15.5), darkMetal);
   lowerShell.position.set(0, 2.7, 0);
@@ -692,14 +700,15 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   pitBuilding.add(redFascia);
   group.add(pitBuilding);
 
-  // Add VIP terrace spectators overlooking pit lane from balcony deck (Y=5.9, Z=133.5)
+  // Add VIP terrace spectators overlooking pit lane from balcony deck
+  const vipSpecZ = apronZ - 10.5;
+  const vipSpecX0 = isDaytona ? -42 : -68;
   for (let v = 0; v < 85; v += 1) {
-    const vx = -68 + v * 1.7 + (seededRand(v, 3) - 0.5) * 0.4;
+    const vx = vipSpecX0 + v * 1.7 + (seededRand(v, 3) - 0.5) * 0.4;
     const isCheer = seededRand(v, 11) > 0.76;
     const targetList = isCheer ? crowdCollectors.cheering : crowdCollectors.watching;
     targetList.push({
-      // For VIP balcony row overlooking +Z track vs -Z pit
-      pos: new THREE.Vector3(vx, 5.88, 133.5 + (seededRand(v, 5) - 0.5) * 0.5),
+      pos: new THREE.Vector3(vx, 5.88, vipSpecZ + (seededRand(v, 5) - 0.5) * 0.5),
       quat: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI),
       scale: 0.94 + seededRand(v, 9) * 0.14,
       seed: v * 13,
@@ -708,7 +717,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
 
   // Multi-Story Race Control & Media Center Tower beside Pit Entry
   const rcTower = new THREE.Group();
-  rcTower.position.set(-84, 0, 146);
+  rcTower.position.set(isDaytona ? 128 : -84, 0, isDaytona ? -691 : 146);
   const rcPodium = new THREE.Mesh(new THREE.BoxGeometry(14, 15, 11), darkMetal);
   rcPodium.position.set(0, 7.5, 0);
   rcTower.add(rcPodium);
@@ -726,10 +735,12 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   rcTower.add(rcRadar);
   group.add(rcTower);
 
-  // Tall Illuminated Timing Totem at Start/Finish (X=54, Z=122.5)
+  // Tall Illuminated Timing Totem beside Start/Finish
   if (ledTex) {
+    const totemX = isDaytona ? 22 : 54;
+    const totemZ = isDaytona ? -721 : 123.5;
     const totem = new THREE.Mesh(new THREE.BoxGeometry(0.85, 14.5, 4.4), darkMetal);
-    totem.position.set(54, 7.25, 123.5);
+    totem.position.set(totemX, 7.25, totemZ);
     totem.castShadow = true;
     group.add(totem);
 
@@ -742,12 +753,12 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
         emissiveIntensity: 0.72,
       })
     );
-    screenMesh.position.set(53.52, 9.6, 123.5);
-    screenMesh.rotation.y = -Math.PI / 2;
+    screenMesh.position.set(isDaytona ? totemX + 0.48 : 53.52, 9.6, totemZ);
+    screenMesh.rotation.y = isDaytona ? Math.PI / 2 : -Math.PI / 2;
     group.add(screenMesh);
   }
 
-  // Parked Paddock Team Transporters & Support Vehicles behind Pit Building (Z=158)
+  // Parked Paddock Team Transporters & Support Vehicles behind Pit Building
   const truckBodyGeo = new THREE.BoxGeometry(12.5, 3.6, 2.5);
   const cabGeo = new THREE.BoxGeometry(2.8, 2.8, 2.4);
   const truckColors = [0xdc2626, 0x1d4ed8, 0x16a34a, 0x94a3b8, 0xf8fafc, 0x0f172a];
@@ -758,15 +769,16 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   );
   const cabInst = new THREE.InstancedMesh(cabGeo, whiteTrim, 6);
   const dObj = new THREE.Object3D();
+  const truckZ = isDaytona ? -677 : 160;
   for (let i = 0; i < 6; i += 1) {
-    const tx = -54 + i * 22;
-    dObj.position.set(tx, 1.85, 160);
+    const tx = (isDaytona ? -36 : -54) + i * 24;
+    dObj.position.set(tx, 1.85, truckZ);
     dObj.rotation.set(0, 0.08 * (i % 2 === 0 ? 1 : -1), 0);
     dObj.updateMatrix();
     trailerInst.setMatrixAt(i, dObj.matrix);
     trailerInst.setColorAt(i, new THREE.Color(truckColors[i]));
 
-    dObj.position.set(tx - 7.8, 1.45, 160);
+    dObj.position.set(tx - 7.8, 1.45, truckZ);
     dObj.updateMatrix();
     cabInst.setMatrixAt(i, dObj.matrix);
   }
@@ -777,24 +789,163 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
   group.add(trailerInst, cabInst);
 
   // -------------------------------------------------------------------------
-  // 2. Covered Mega Grandstands & Twin Stadium Bowl Complex
+  // 2. Covered Mega Grandstands & Twin Stadium Bowl / Daytona Speedway Complex
   // -------------------------------------------------------------------------
-  // Main Straight North Covered Mega Grandstand overlooking Start/Finish (front faces +Z track)
-  buildGrandstandArchitecture(group, {
-    x: -6,
-    y: 0,
-    z: 78,
-    rotY: 0,
-    width: 122,
-    tiers: 11,
-    hasRoof: true,
-    hasJumbotron: true,
-    hasCables: true,
-    crowdCollectors,
-    ledTex,
-  });
+  if (isDaytona) {
+    // 3 connected Tri-Oval Frontstretch Mega Grandstands overlooking Start/Finish straight (+Z facing track)
+    for (const gx of [-96, 28, 152]) {
+      buildGrandstandArchitecture(group, {
+        x: gx,
+        y: 0,
+        z: -766,
+        rotY: 0,
+        width: 112,
+        tiers: 13,
+        hasRoof: true,
+        hasJumbotron: gx === 28,
+        hasCables: true,
+        crowdCollectors,
+        ledTex,
+      });
+    }
 
-  if (preset.hasStadiumBowl) {
+    // Iconic DAYTONA Roof Signboard overlooking Frontstretch Mega Stand
+    const daytonaBannerTex = createSponsorBannerTexture('DAYTONA', 'WORLD CENTER OF RACING · 3.56 MI', '#0b132b', '#f59e0b');
+    const daytonaSign = new THREE.Mesh(
+      new THREE.BoxGeometry(84, 5.2, 1.2),
+      new THREE.MeshStandardMaterial({ map: daytonaBannerTex, roughness: 0.35 })
+    );
+    daytonaSign.position.set(28, 18.8, -778);
+    group.add(daytonaSign);
+
+    // East Banked Bowl Super-Stand overlooking Turns 3 & 4 high banking
+    buildGrandstandArchitecture(group, {
+      x: 848,
+      y: 2.0,
+      z: -155,
+      rotY: -Math.PI * 0.5,
+      width: 122,
+      tiers: 10,
+      hasRoof: true,
+      hasJumbotron: true,
+      hasCables: false,
+      crowdCollectors,
+      ledTex,
+    });
+
+    // International Horseshoe Infield Spectator Stand overlooking T3 Hairpin & Lake Lloyd
+    buildGrandstandArchitecture(group, {
+      x: 145,
+      y: 0.2,
+      z: -425,
+      rotY: -Math.PI * 0.5,
+      width: 76,
+      tiers: 8,
+      hasRoof: true,
+      hasJumbotron: false,
+      hasCables: false,
+      crowdCollectors,
+      ledTex,
+    });
+
+    // Lake Lloyd — Iconic Daytona Center-East Infield Lake with organic shoreline, deep water gradient & center island
+    const buildOrganicLakeShape = (baseR, seedOffset = 0) => {
+      const shape = new THREE.Shape();
+      const segs = 72;
+      for (let i = 0; i <= segs; i += 1) {
+        const a = (i / segs) * Math.PI * 2;
+        const wobble =
+          1 +
+          0.042 * Math.sin(a * 3 + 0.6 + seedOffset) +
+          0.026 * Math.cos(a * 5 - 1.1) +
+          0.015 * Math.sin(a * 7 + 0.4);
+        const px = Math.cos(a) * baseR * 1.04 * wobble;
+        const py = Math.sin(a) * baseR * 0.92 * wobble;
+        if (i === 0) shape.moveTo(px, py);
+        else shape.lineTo(px, py);
+      }
+      return shape;
+    };
+
+    const lakeRimGeo = new THREE.ShapeGeometry(buildOrganicLakeShape(141));
+    lakeRimGeo.rotateX(-Math.PI / 2);
+    const lakeRimMesh = new THREE.Mesh(
+      lakeRimGeo,
+      new THREE.MeshStandardMaterial({ color: 0x9c9278, roughness: 0.94 })
+    );
+    lakeRimMesh.position.set(295, -0.22, -268);
+    lakeRimMesh.receiveShadow = true;
+    group.add(lakeRimMesh);
+
+    let lakeWaterTex = null;
+    if (typeof document !== 'undefined') {
+      const lc = document.createElement('canvas');
+      lc.width = 256;
+      lc.height = 256;
+      const lctx = lc.getContext('2d');
+      if (lctx) {
+        const grad = lctx.createRadialGradient(128, 128, 12, 128, 128, 126);
+        grad.addColorStop(0, '#072a44');
+        grad.addColorStop(0.55, '#0b3e5e');
+        grad.addColorStop(0.86, '#0f5a78');
+        grad.addColorStop(1, '#1c768e');
+        lctx.fillStyle = grad;
+        lctx.fillRect(0, 0, 256, 256);
+        lakeWaterTex = new THREE.CanvasTexture(lc);
+        lakeWaterTex.colorSpace = THREE.SRGBColorSpace;
+      }
+    }
+    const lakeGeo = new THREE.ShapeGeometry(buildOrganicLakeShape(132));
+    lakeGeo.rotateX(-Math.PI / 2);
+    // Map bounding XZ onto [0,1] UVs for the radial water depth gradient
+    const lPos = lakeGeo.attributes.position;
+    const lUv = new Float32Array(lPos.count * 2);
+    for (let i = 0; i < lPos.count; i += 1) {
+      lUv[i * 2] = lPos.getX(i) / (142 * 2) + 0.5;
+      lUv[i * 2 + 1] = lPos.getZ(i) / (128 * 2) + 0.5;
+    }
+    lakeGeo.setAttribute('uv', new THREE.BufferAttribute(lUv, 2));
+    const lakeMat = new THREE.MeshPhysicalMaterial({
+      map: lakeWaterTex,
+      color: lakeWaterTex ? 0xffffff : 0x0b3e5e,
+      roughness: 0.16,
+      metalness: 0.14,
+      clearcoat: 0.88,
+      envMapIntensity: 1.35,
+    });
+    const lakeMesh = new THREE.Mesh(lakeGeo, lakeMat);
+    lakeMesh.position.set(295, -0.14, -268);
+    lakeMesh.receiveShadow = true;
+    group.add(lakeMesh);
+
+    // Center landscaped Daytona Lake Lloyd fountain island & timber pier
+    const islandGeo = new THREE.CylinderGeometry(18, 22, 0.45, 24);
+    const islandMesh = new THREE.Mesh(
+      islandGeo,
+      new THREE.MeshStandardMaterial({ color: 0x3b6028, roughness: 0.9 })
+    );
+    islandMesh.position.set(295, 0.04, -268);
+    islandMesh.receiveShadow = true;
+    const pierMesh = new THREE.Mesh(new THREE.BoxGeometry(28, 0.25, 3.8), concreteMat);
+    pierMesh.position.set(172, 0.06, -268);
+    group.add(islandMesh, pierMesh);
+  } else {
+    // Main Straight North Covered Mega Grandstand overlooking Start/Finish (front faces +Z track)
+    buildGrandstandArchitecture(group, {
+      x: -6,
+      y: 0,
+      z: 78,
+      rotY: 0,
+      width: 122,
+      tiers: 11,
+      hasRoof: true,
+      hasJumbotron: true,
+      hasCables: true,
+      crowdCollectors,
+      ledTex,
+    });
+
+    if (preset.hasStadiumBowl) {
     // Foro Sol Stadium Bowl East Covered Wing (inside infield overlooking Stadium Chicane -X)
     buildGrandstandArchitecture(group, {
       x: -102,
@@ -869,8 +1020,8 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       crowdCollectors,
       ledTex,
     });
-  } else {
-    // Enhanced Turn 1 & Hairpin Grandstands for Alpine / Tunnel / Canyon circuits
+    } else {
+      // Enhanced Turn 1 & Hairpin Grandstands for Alpine / Tunnel / Canyon circuits
     buildGrandstandArchitecture(group, {
       x: 196,
       y: 1.5,
@@ -897,6 +1048,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       crowdCollectors,
       ledTex,
     });
+  }
   }
 
   // -------------------------------------------------------------------------

@@ -170,10 +170,13 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
     gravelGeo,
     tunnelSegments,
     gridSlots,
+    finishSampleIdx,
     finishLine,
   } = core;
   const finishX = finishLine.x;
   const finishZ = finishLine.z;
+  const finishSample = samples[finishSampleIdx] || samples[0];
+  const finishYaw = Math.atan2(finishSample.flatTangent.x, finishSample.flatTangent.z);
 
   // 1. Undulating PBR Terrain
   const terrainMesh = buildTerrainMesh(terrainGeo, pbrTextures);
@@ -302,37 +305,44 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
 
   const lineGeo = new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2 - 0.8, 3.0);
   lineGeo.rotateX(-Math.PI / 2);
-  lineGeo.rotateY(Math.PI / 2);
   const finishLineMesh = new THREE.Mesh(
     lineGeo,
     new THREE.MeshStandardMaterial({ map: checkTex, roughness: 0.72 })
   );
   finishLineMesh.position.set(finishX, 0.048, finishZ);
+  finishLineMesh.rotation.y = finishYaw;
   finishLineMesh.receiveShadow = true;
   group.add(finishLineMesh);
 
   const gantry = new THREE.Group();
+  gantry.position.set(finishX, 0, finishZ);
+  gantry.rotation.y = finishYaw - Math.PI / 2;
   const pylonMat = new THREE.MeshStandardMaterial({ color: 0x1e2532, metalness: 0.72, roughness: 0.35 });
-  for (const gz of [finishZ - 11.2, finishZ + 11.2]) {
+  for (const gz of [-11.2, 11.2]) {
     const leg = new THREE.Mesh(new THREE.BoxGeometry(1.2, 8.8, 1.2), pylonMat);
-    leg.position.set(finishX, 4.4, gz);
+    leg.position.set(0, 4.4, gz);
     leg.castShadow = true;
     gantry.add(leg);
   }
-  const spanTex = createSponsorBannerTexture(preset.name.toUpperCase(), 'INTERNATIONAL GRAND PRIX', '#0f172a', '#e11d48');
+  const spanTex = createSponsorBannerTexture(
+    preset.name.toUpperCase(),
+    preset.hasDaytonaComplex ? '3.56 MI ROLEX 24H ROAD COURSE' : 'INTERNATIONAL GRAND PRIX',
+    '#0f172a',
+    preset.hasDaytonaComplex ? '#f59e0b' : '#e11d48'
+  );
   const beam = new THREE.Mesh(
     new THREE.BoxGeometry(2.4, 2.2, 24.0),
     new THREE.MeshStandardMaterial({ map: spanTex, roughness: 0.42 })
   );
-  beam.position.set(finishX, 7.8, finishZ);
+  beam.position.set(0, 7.8, 0);
   beam.castShadow = true;
   gantry.add(beam);
 
   const startLightMats = [];
   for (let l = 0; l < 5; l += 1) {
     const pod = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.9, 1.1), pylonMat);
-    const lz = finishZ - 4.4 + l * 2.2;
-    pod.position.set(finishX - 1.25, 6.2, lz);
+    const lz = -4.4 + l * 2.2;
+    pod.position.set(-1.25, 6.2, lz);
     gantry.add(pod);
 
     const bulbMat = new THREE.MeshStandardMaterial({
@@ -344,7 +354,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
     startLightMats.push(bulbMat);
     const bulb = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.14, 16), bulbMat);
     bulb.rotation.z = Math.PI / 2;
-    bulb.position.set(finishX - 1.5, 6.2, lz);
+    bulb.position.set(-1.5, 6.2, lz);
     gantry.add(bulb);
   }
   group.add(gantry);
@@ -357,14 +367,20 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
     const gDummy = new THREE.Object3D();
     let gIdx = 0;
     for (const slot of gridSlots) {
-      gDummy.position.set(slot.x + 2.35, 0.047, slot.z);
-      gDummy.rotation.set(0, 0, 0);
+      const sYaw = slot.yaw ?? finishYaw;
+      const fx = Math.sin(sYaw);
+      const fz = Math.cos(sYaw);
+      const rx = fz;
+      const rz = -fx;
+      gDummy.position.set(slot.x + fx * 2.35, 0.047, slot.z + fz * 2.35);
+      gDummy.rotation.set(0, sYaw - Math.PI / 2, 0);
       gDummy.scale.set(0.16, 1, 2.1);
       gDummy.updateMatrix();
       gridInst.setMatrixAt(gIdx++, gDummy.matrix);
 
       for (const sgn of [-1, 1]) {
-        gDummy.position.set(slot.x + 1.65, 0.047, slot.z + sgn * 1.0);
+        gDummy.position.set(slot.x + fx * 1.65 + rx * sgn * 1.0, 0.047, slot.z + fz * 1.65 + rz * sgn * 1.0);
+        gDummy.rotation.set(0, sYaw - Math.PI / 2, 0);
         gDummy.scale.set(1.4, 1, 0.16);
         gDummy.updateMatrix();
         gridInst.setMatrixAt(gIdx++, gDummy.matrix);

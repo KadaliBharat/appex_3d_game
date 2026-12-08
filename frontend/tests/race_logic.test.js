@@ -119,15 +119,23 @@ test('transmission gear & RPM scale smoothly across speed bands', () => {
   assert.equal(rev.gear, 'R');
 });
 
-test('GP Circuit preset builds closed spline, grid slots, and ordered checkpoints cleanly', () => {
-  assert.equal(TRACK_PRESETS.length, 1);
-  assert.equal(TRACK_PRESETS[0].id, 'gp-circuit');
+test('GP Circuit and Daytona presets build closed splines, grid slots, and ordered checkpoints cleanly', () => {
+  assert.equal(TRACK_PRESETS.length, 2);
+  assert.deepEqual(
+    TRACK_PRESETS.map((t) => t.id),
+    ['gp-circuit', 'daytona-road-course']
+  );
   for (const preset of TRACK_PRESETS) {
     const core = buildCircuitCoreData(preset.id);
     assert.equal(core.trackId, preset.id);
     assert.equal(core.gridSlots.length, 6);
     assert.equal(core.checkpoints.length, 6);
     assert.ok(core.totalLength > 700, `Track ${preset.id} length too short`);
+    if (preset.id === 'daytona-road-course') {
+      assert.ok(core.totalLength > 5200 && core.totalLength < 6300, `Daytona length expected ~5.73km, got ${core.totalLength.toFixed(1)}m`);
+      const maxAbsBank = Math.max(...core.samples.map((s) => Math.abs(s.bankAngle)));
+      assert.ok(maxAbsBank > 0.25, `Daytona oval bowls must carry steep banking (>0.25 rad), got ${maxAbsBank.toFixed(3)}`);
+    }
   }
 });
 

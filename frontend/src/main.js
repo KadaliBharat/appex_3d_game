@@ -160,13 +160,16 @@ async function bootstrap() {
         sessionMode = 'multiplayer';
       }
     },
-    async onMpCreateRoom({ nickname, carId, paintHex, totalLaps, setup }) {
+    async onMpCreateRoom({ nickname, carId, paintHex, totalLaps, trackId, setup }) {
       audio.unlock(carId);
       try {
-        await Promise.all([
+        const [, res] = await Promise.all([
           ensureVehicleLoaded(carId, { includeLods: false }),
-          mpClient.createRoom({ nickname, carId, paintHex, totalLaps, setup }),
+          mpClient.createRoom({ nickname, carId, paintHex, totalLaps, trackId, setup }),
         ]);
+        if (res?.room?.trackId && res.room.trackId !== activeTrackId) {
+          await switchTrack(res.room.trackId);
+        }
         sessionMode = 'multiplayer';
         rebuildGridWithSelection(carId, paintHex, setup);
         hud.updateLobby(mpClient.room, mpClient.playerId, {
@@ -185,6 +188,9 @@ async function bootstrap() {
           ensureVehicleLoaded(carId, { includeLods: false }),
           mpClient.joinRoom({ roomId, nickname, carId, paintHex, setup }),
         ]);
+        if (res?.room?.trackId && res.room.trackId !== activeTrackId) {
+          await switchTrack(res.room.trackId);
+        }
         sessionMode = 'multiplayer';
         rebuildGridWithSelection(carId, paintHex, setup);
         hud.updateLobby(res.room, res.playerId, {
@@ -192,7 +198,7 @@ async function bootstrap() {
           pingMs: mpClient.pingMs,
         });
         if (res.room.state === 'countdown' || res.room.state === 'racing') {
-          beginMultiplayerRace({
+          await beginMultiplayerRace({
             room: res.room,
             raceStartTimestamp: res.room.raceStartTimestamp,
             raceSnapshot: res.raceSnapshot,
@@ -236,9 +242,12 @@ async function bootstrap() {
         hud.showLobbyNotice(err.message);
       }
     },
-    async onMpUpdateSettings({ totalLaps }) {
+    async onMpUpdateSettings({ totalLaps, trackId }) {
       try {
-        const room = await mpClient.updateSettings({ totalLaps });
+        const room = await mpClient.updateSettings({ totalLaps, trackId });
+        if (room?.trackId && room.trackId !== activeTrackId) {
+          await switchTrack(room.trackId);
+        }
         hud.updateLobby(room, mpClient.playerId, {
           status: mpClient.status,
           pingMs: mpClient.pingMs,
@@ -397,7 +406,10 @@ async function bootstrap() {
     return racerObj;
   }
 
-  function beginMultiplayerRace({ room, raceStartTimestamp, raceSnapshot }) {
+  async function beginMultiplayerRace({ room, raceStartTimestamp, raceSnapshot }) {
+    if (room?.trackId && room.trackId !== activeTrackId) {
+      await switchTrack(room.trackId);
+    }
     sessionMode = 'multiplayer';
     mpPaused = false;
     hud.showPause(false);
@@ -460,7 +472,10 @@ async function bootstrap() {
         hud.updateLobby(mpClient.room, mpClient.playerId, statusInfo);
       }
     },
-    onRoomState(room, meta = {}) {
+    async onRoomState(room, meta = {}) {
+      if (room?.trackId && room.trackId !== activeTrackId && sessionMode === 'multiplayer') {
+        await switchTrack(room.trackId);
+      }
       hud.updateLobby(room, mpClient.playerId, {
         status: mpClient.status,
         pingMs: mpClient.pingMs,
@@ -471,7 +486,7 @@ async function bootstrap() {
         const me = room.players?.find((p) => p.playerId === mpClient.playerId);
         if ((room.state === 'countdown' || room.state === 'racing') && meta.raceSnapshot) {
           if (mpRaceCtrl.state === RACE_STATES.MENU) {
-            beginMultiplayerRace({
+            await beginMultiplayerRace({
               room,
               raceStartTimestamp: room.raceStartTimestamp,
               raceSnapshot: meta.raceSnapshot,
@@ -496,9 +511,9 @@ async function bootstrap() {
         else hud.showLapToast(msg);
       }
     },
-    onCountdown(payload) {
-      if (!circuit || activeTrackId !== 'gp-circuit') return;
-      beginMultiplayerRace(payload);
+    async onCountdown(payload) {
+      if (!circuit) return;
+      await beginMultiplayerRace(payload);
     },
     onRaceStarted(payload) {
       mpRaceCtrl.onServerStarted(payload);
@@ -595,9 +610,15 @@ async function bootstrap() {
     circuit = nextCircuit;
     physics = nextPhysics;
     remoteRegistry.setPhysicsWorld(physics);
+    mpRaceCtrl.circuit = circuit;
     raceManager = new RaceManager(circuit, { totalLaps: hud.selectedLaps });
     hud.minimapBounds = null;
+    hud.selectedTrackId = trackId;
+    hud.root.querySelectorAll('[data-track-id]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.trackId === trackId);
+    });
     hud.setTrackName(circuit.preset.name);
+    hud.setPersonalBestTrack?.(trackId);
     hud.updateMenuCircuitPreview(circuit);
     hud.setTractionLabel(physics.getTractionControl());
     circuit.setQuality?.(hud.selectedQuality);
@@ -1107,16 +1128,25 @@ async function bootstrap() {
       engine.updateSky(elapsed);
       circuit.updateEnvironment?.(elapsed, 0.8, engine.camera.position);
       if (isShowcase) {
-        const fz = circuit.finishLine.z;
         if (engine.camera.fov !== 50) {
           engine.camera.fov = 50;
           engine.camera.updateProjectionMatrix();
         }
         if (camShowcase === 'overhead') {
-          engine.camera.fov = 58;
-          engine.camera.updateProjectionMatrix();
-          engine.camera.position.set(0, 445, -42);
-          engine.camera.lookAt(-4, 0, -48);
+          if (circuit?.preset?.hasDaytonaComplex) {
+            if (engine.camera.far < 1800) {
+              engine.camera.far = 1800;
+            }
+            engine.camera.fov = 74;
+            engine.camera.updateProjectionMatrix();
+            engine.camera.position.set(25, 760, -268);
+            engine.camera.lookAt(25, 0, -268);
+          } else {
+            engine.camera.fov = 58;
+            engine.camera.updateProjectionMatrix();
+            engine.camera.position.set(0, 445, -42);
+            engine.camera.lookAt(-4, 0, -48);
+          }
         } else if (camShowcase === 'stadium') {
           engine.camera.position.set(-134, 24, 2);
           engine.camera.lookAt(-186, 2, 46);
@@ -1124,11 +1154,21 @@ async function bootstrap() {
           engine.camera.position.set(-56, 7.5, 114.5);
           engine.camera.lookAt(30, 3.2, 134);
         } else {
-          engine.camera.position.set(38.0, 4.0, fz - 7.8);
-          engine.camera.lookAt(17.5, 0.8, fz + 0.4);
+          const fs = circuit.samples[circuit.finishSampleIdx] || circuit.samples[0];
+          const tangent = fs.flatTangent;
+          const right = fs.right;
+          const behindX = circuit.finishLine.x - tangent.x * 22 + right.x * 7.8;
+          const behindZ = circuit.finishLine.z - tangent.z * 22 + right.z * 7.8;
+          const lookX = circuit.finishLine.x - tangent.x * 12;
+          const lookZ = circuit.finishLine.z - tangent.z * 12;
+          engine.camera.position.set(behindX, 4.0, behindZ);
+          engine.camera.lookAt(lookX, 0.8, lookZ);
         }
       } else if (hud.menuCameraMode === 'overhead') {
-        cameraRig.updateMenuOverhead(elapsed);
+        const overheadFocus = circuit?.preset?.hasDaytonaComplex
+          ? { x: 40, z: -300, radius: 260, height: 420 }
+          : null;
+        cameraRig.updateMenuOverhead(elapsed, overheadFocus);
       } else {
         cameraRig.updateMenuOrbit(playerRacer.mesh, elapsed);
       }

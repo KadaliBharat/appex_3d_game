@@ -391,6 +391,11 @@ def ensure_in_collection(obj: bpy.types.Object, col: bpy.types.Collection) -> No
     col.objects.link(obj)
 
 
+def _is_automotive_coat_material(mat_name: str) -> bool:
+    ml = (mat_name or "").lower()
+    return ("bodypaint" in ml) or ml.startswith("livery")
+
+
 def set_smooth_with_sharp_edges(
     obj: bpy.types.Object,
     angle_deg: float = 36.0,
@@ -401,17 +406,24 @@ def set_smooth_with_sharp_edges(
         return
     clear_stale_custom_normals(obj)
     mesh = obj.data
+    mat_names = [m.name if m else "" for m in mesh.materials]
+    coat_slots = {idx for idx, mn in enumerate(mat_names) if _is_automotive_coat_material(mn)}
     bm = bmesh.new()
     bm.from_mesh(mesh)
     bm.normal_update()
     rad = math.radians(angle_deg)
-    mat_seam_rad = math.radians(15.0)
+    mat_seam_rad = math.radians(18.0)
     for f in bm.faces:
         f.smooth = True
     for e in bm.edges:
         if len(e.link_faces) == 2:
-            ang = e.link_faces[0].normal.angle(e.link_faces[1].normal, 0.0)
-            diff_mat = e.link_faces[0].material_index != e.link_faces[1].material_index
+            f0, f1 = e.link_faces[0], e.link_faces[1]
+            ang = f0.normal.angle(f1.normal, 0.0)
+            m0, m1 = f0.material_index, f1.material_index
+            diff_mat = m0 != m1
+            # Keep BodyPaint <-> Livery stripes smoothly shaded across curved fenders/trunks
+            if diff_mat and m0 in coat_slots and m1 in coat_slots:
+                diff_mat = False
             e.smooth = (ang <= rad) and not (diff_mat and ang > mat_seam_rad)
         else:
             e.smooth = False
@@ -442,17 +454,47 @@ def recenter_mesh_to_point(obj: bpy.types.Object, pivot_world: mathutils.Vector)
     obj.location = pivot_world
 
 
-def decimate_object(obj: bpy.types.Object, ratio: float) -> None:
-    if not obj or obj.type != "MESH" or ratio >= 0.99 or len(obj.data.polygons) < 80:
+def _clamp_decimated_bounds(
+    obj: bpy.types.Object,
+    vmin: mathutils.Vector,
+    vmax: mathutils.Vector,
+    pad: float = 0.008,
+) -> None:
+    """Prevent DECIMATE COLLAPSE quadric blowups (tall/deep protruding spike vertices)."""
+    if not obj or obj.type != "MESH" or not obj.data or len(obj.data.vertices) == 0:
         return
+    changed = False
+    lx0, ly0, lz0 = vmin.x - pad, vmin.y - pad, vmin.z - pad
+    lx1, ly1, lz1 = vmax.x + pad, vmax.y + pad, vmax.z + pad
+    for v in obj.data.vertices:
+        nx = max(lx0, min(lx1, v.co.x))
+        ny = max(ly0, min(ly1, v.co.y))
+        nz = max(lz0, min(lz1, v.co.z))
+        if nx != v.co.x or ny != v.co.y or nz != v.co.z:
+            v.co.x, v.co.y, v.co.z = nx, ny, nz
+            changed = True
+    if changed:
+        obj.data.update()
+        clean_mesh_geometry(obj, weld_dist=0.0, dedup_faces=False)
+
+
+def decimate_object(obj: bpy.types.Object, ratio: float, angle_deg: float = 38.0) -> None:
+    if not obj or obj.type != "MESH" or ratio >= 0.99 or len(obj.data.polygons) < 120:
+        return
+    vs = obj.data.vertices
+    if not vs:
+        return
+    vmin = mathutils.Vector((min(v.co.x for v in vs), min(v.co.y for v in vs), min(v.co.z for v in vs)))
+    vmax = mathutils.Vector((max(v.co.x for v in vs), max(v.co.y for v in vs), max(v.co.z for v in vs)))
     clear_stale_custom_normals(obj)
     set_active(obj)
     mod = obj.modifiers.new(name="DecimateGT3", type="DECIMATE")
     mod.decimate_type = "COLLAPSE"
-    mod.ratio = max(0.08, min(1.0, ratio))
+    mod.ratio = max(0.14, min(1.0, ratio))
     mod.use_collapse_triangulate = True
     bpy.ops.object.modifier_apply(modifier=mod.name)
-    set_smooth_with_sharp_edges(obj, 36.0, weighted=True)
+    _clamp_decimated_bounds(obj, vmin, vmax)
+    set_smooth_with_sharp_edges(obj, angle_deg, weighted=True)
 
 
 def resize_packed_images(max_dim: int = 512) -> None:
@@ -1102,15 +1144,20 @@ def _pin_material_seams(obj: bpy.types.Object, include_open_bounds: bool = False
     return vg_name
 
 
-def _decimate_with_seams(obj: bpy.types.Object, ratio: float, pin_seams: bool = False) -> None:
-    if obj.type != "MESH" or not obj.data or len(obj.data.polygons) < 40:
+def _decimate_with_seams(obj: bpy.types.Object, ratio: float, pin_seams: bool = False, min_polys: int = 240) -> None:
+    if obj.type != "MESH" or not obj.data or len(obj.data.polygons) < min_polys:
         return
+    vs = obj.data.vertices
+    if not vs:
+        return
+    vmin = mathutils.Vector((min(v.co.x for v in vs), min(v.co.y for v in vs), min(v.co.z for v in vs)))
+    vmax = mathutils.Vector((max(v.co.x for v in vs), max(v.co.y for v in vs), max(v.co.z for v in vs)))
     clear_stale_custom_normals(obj)
     vg_name = _pin_material_seams(obj) if pin_seams else None
     bpy.context.view_layer.objects.active = obj
     mod = obj.modifiers.new(name="_GT3_LODDecimate", type="DECIMATE")
     mod.decimate_type = "COLLAPSE"
-    mod.ratio = max(0.08, min(1.0, ratio))
+    mod.ratio = max(0.14, min(1.0, ratio))
     mod.use_collapse_triangulate = True
     if vg_name:
         mod.vertex_group = vg_name
@@ -1122,7 +1169,9 @@ def _decimate_with_seams(obj: bpy.types.Object, ratio: float, pin_seams: bool = 
             obj.modifiers.remove(mod)
     if vg_name and vg_name in obj.vertex_groups:
         obj.vertex_groups.remove(obj.vertex_groups[vg_name])
-    set_smooth_with_sharp_edges(obj, 36.0, weighted=True)
+    _clamp_decimated_bounds(obj, vmin, vmax)
+    crease = 48.0 if obj.name == "Glass" else (44.0 if obj.name == "Body" else 36.0)
+    set_smooth_with_sharp_edges(obj, crease, weighted=True)
 
 
 def _export_with_sharp_splits(
@@ -1173,9 +1222,10 @@ def export_car_glbs(
         if o.type == "MESH" and o.data and len(o.data.polygons) > 0:
             _strip_unused_attributes(o)
             is_glass = o.name == "Glass"
+            crease = 48.0 if is_glass else (44.0 if o.name == "Body" else 36.0)
             clean_mesh_geometry(o, weld_dist=0.00020, dedup_faces=(o.name in {"Body", "Glass", "Headlights", "Mirrors", "RearWing"}))
             ensure_valid_uvs(o, tex_scale=0.65)
-            set_smooth_with_sharp_edges(o, 48.0 if is_glass else 36.0, weighted=True)
+            set_smooth_with_sharp_edges(o, crease, weighted=True)
 
     common_kwargs = dict(
         export_format="GLB",
@@ -1195,29 +1245,29 @@ def export_car_glbs(
     lod0_path = OUT_MODELS / f"{car_id}.glb"
     _export_with_sharp_splits(car_root, lod0_path, common_kwargs)
 
-    # LOD1 (~44-52% silhouette + wheels)
+    # LOD1 (~52% body/wheels silhouette; conservative on Interior/Chassis to prevent decimate artifacts)
     for o in decimate_targets:
         if o.type != "MESH":
             continue
         if o.name in {"Interior", "Chassis"} or "SteeringWheel" in o.name:
-            _decimate_with_seams(o, 0.36, pin_seams=True)
+            _decimate_with_seams(o, 0.56, pin_seams=False, min_polys=550)
         elif o.name.startswith("Wheel_"):
             _decimate_with_seams(o, 0.48, pin_seams=False)
         else:
-            _decimate_with_seams(o, 0.50, pin_seams=True)
+            _decimate_with_seams(o, 0.52, pin_seams=True)
     lod1_path = OUT_MODELS / f"{car_id}_lod1.glb"
     _export_with_sharp_splits(car_root, lod1_path, common_kwargs)
 
-    # LOD2 (~38% of LOD1 -> compact distant geometry with crisp normals)
+    # LOD2 (~42% of LOD1 -> compact distant geometry without extreme degenerate vertex spikes)
     for o in decimate_targets:
         if o.type != "MESH":
             continue
         if o.name in {"Interior", "Chassis"} or "SteeringWheel" in o.name:
-            _decimate_with_seams(o, 0.32, pin_seams=False)
+            _decimate_with_seams(o, 0.50, pin_seams=False, min_polys=450)
         elif o.name.startswith("Wheel_"):
-            _decimate_with_seams(o, 0.40, pin_seams=False)
+            _decimate_with_seams(o, 0.42, pin_seams=False)
         else:
-            _decimate_with_seams(o, 0.38, pin_seams=True)
+            _decimate_with_seams(o, 0.40, pin_seams=True)
     lod2_path = OUT_MODELS / f"{car_id}_lod2.glb"
     _export_with_sharp_splits(car_root, lod2_path, common_kwargs)
 
@@ -1768,44 +1818,175 @@ def add_gt3_aero_package(
     return front_aero_obj, wing_obj
 
 
+def _remove_faces_by_predicate(obj: bpy.types.Object, pred) -> int:
+    """Delete polygon faces matching pred(poly_center, mat_name) cleanly via bmesh."""
+    if not obj or obj.type != "MESH" or not obj.data or len(obj.data.polygons) == 0:
+        return 0
+    mats = obj.data.materials
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.faces.ensure_lookup_table()
+    to_del = []
+    for f in bm.faces:
+        c = f.calc_center_median()
+        mn = mats[f.material_index].name if f.material_index < len(mats) and mats[f.material_index] else ""
+        if pred(c, mn):
+            to_del.append(f)
+    if to_del:
+        bmesh.ops.delete(bm, geom=to_del, context="FACES")
+        bm.to_mesh(obj.data)
+        obj.data.update()
+    bm.free()
+    return len(to_del)
+
+
+def build_ferrari_circular_taillights(
+    col: bpy.types.Collection,
+    mats: Dict[str, bpy.types.Material],
+) -> Tuple[bpy.types.Object, bpy.types.Object]:
+    """
+    Build clean, high-precision 48-segment Ferrari 296 GT3 circular halo taillights
+    with recessed matte black housing sleeves and jewel optic centers (zero coplanar
+    CAD layering or Z-fighting). Returns (taillight_rings_obj, pod_housings_obj).
+    """
+    tl_bm = bmesh.new()
+    hs_bm = bmesh.new()
+    n_seg = 48
+    pods = [(0.7906, 0.8920), (-0.7825, 0.8920)]
+
+    def add_annulus_tube(bm, cx, cz, r_in, r_out, y_back, y_front, mat_idx=0):
+        rb_o, rb_i, rf_o, rf_i = [], [], [], []
+        for k in range(n_seg):
+            ang = 2.0 * math.pi * k / n_seg
+            ca, sa = math.cos(ang), math.sin(ang)
+            rb_o.append(bm.verts.new((cx + r_out * ca, y_back, cz + r_out * sa)))
+            rf_o.append(bm.verts.new((cx + r_out * ca, y_front, cz + r_out * sa)))
+            rf_i.append(bm.verts.new((cx + r_in * ca, y_front, cz + r_in * sa)))
+            rb_i.append(bm.verts.new((cx + r_in * ca, y_back, cz + r_in * sa)))
+        for k in range(n_seg):
+            kn = (k + 1) % n_seg
+            for quad in (
+                (rb_o[k], rb_o[kn], rf_o[kn], rf_o[k]),
+                (rf_o[k], rf_o[kn], rf_i[kn], rf_i[k]),
+                (rf_i[k], rf_i[kn], rb_i[kn], rb_i[k]),
+                (rb_i[k], rb_i[kn], rb_o[kn], rb_o[k]),
+            ):
+                f = bm.faces.new(quad)
+                f.material_index = mat_idx
+
+    def add_disc(bm, cx, cz, r, y, mat_idx=0):
+        ring = [
+            bm.verts.new((cx + r * math.cos(2.0 * math.pi * k / n_seg), y, cz + r * math.sin(2.0 * math.pi * k / n_seg)))
+            for k in range(n_seg)
+        ]
+        ctr = bm.verts.new((cx, y + 0.002, cz))
+        for k in range(n_seg):
+            kn = (k + 1) % n_seg
+            f = bm.faces.new((ctr, ring[kn], ring[k]))
+            f.material_index = mat_idx
+
+    for cx, cz in pods:
+        # 1. Outer recessed matte-black housing collar tucked 6mm behind halo ring (never protrudes over fender)
+        add_annulus_tube(hs_bm, cx, cz, r_in=0.052, r_out=0.078, y_back=1.825, y_front=1.904, mat_idx=0)
+        # 2. Inner dark optic cup backplate
+        add_disc(hs_bm, cx, cz, r=0.056, y=1.898, mat_idx=0)
+        # 3. Crisp thin chrome optical ring seated cleanly inside the recessed cup
+        add_annulus_tube(hs_bm, cx, cz, r_in=0.041, r_out=0.047, y_back=1.901, y_front=1.907, mat_idx=1)
+        # 4. Crisp outer luminous crimson LED halo ring (clear of body brow & dark sleeve)
+        add_annulus_tube(tl_bm, cx, cz, r_in=0.054, r_out=0.074, y_back=1.906, y_front=1.918, mat_idx=0)
+        # 5. Center ruby jewel brake optic dome
+        add_disc(tl_bm, cx, cz, r=0.036, y=1.908, mat_idx=0)
+
+    # Dark recessed backing baffles behind left/right rear grille pockets & trunk-line hairline
+    # Prevents grey background void from showing behind perforated grille slats
+    for bx_a, bx_b, by, bz_lo, bz_hi in (
+        ( 0.42,  0.80, 1.855, 0.770, 0.905),
+        (-0.80, -0.42, 1.855, 0.770, 0.905),
+        (-0.56,  0.56, 1.945, 0.905, 0.955),
+    ):
+        bm_ret = bmesh.ops.create_cube(
+            hs_bm,
+            size=1.0,
+            matrix=(
+                mathutils.Matrix.Translation((0.5 * (bx_a + bx_b), by, 0.5 * (bz_lo + bz_hi)))
+                @ mathutils.Matrix.Diagonal((abs(bx_b - bx_a), 0.006, abs(bz_hi - bz_lo), 1.0))
+            ),
+        )
+        for bv in bm_ret["verts"]:
+            for bf in bv.link_faces:
+                bf.material_index = 0
+
+    bmesh.ops.recalc_face_normals(tl_bm, faces=tl_bm.faces)
+    bmesh.ops.recalc_face_normals(hs_bm, faces=hs_bm.faces)
+
+    tl_m = bpy.data.meshes.new("_FerrariHaloPods_Mesh")
+    tl_bm.to_mesh(tl_m)
+    tl_bm.free()
+    tl_pod_obj = bpy.data.objects.new("_FerrariHaloPods", tl_m)
+    col.objects.link(tl_pod_obj)
+    assign_single_material(tl_pod_obj, mats["Taillights"])
+    set_smooth_with_sharp_edges(tl_pod_obj, 48.0, weighted=True)
+
+    hs_m = bpy.data.meshes.new("_FerrariPodHousings_Mesh")
+    hs_bm.to_mesh(hs_m)
+    hs_bm.free()
+    hs_obj = bpy.data.objects.new("_FerrariPodHousings", hs_m)
+    col.objects.link(hs_obj)
+    hs_obj.data.materials.append(mats["GrilleDark"])
+    hs_obj.data.materials.append(mats["Chrome"])
+    set_smooth_with_sharp_edges(hs_obj, 42.0, weighted=True)
+    return tl_pod_obj, hs_obj
+
+
 def build_ferrari_coupe_roof(
     col: bpy.types.Collection,
     mat_paint: bpy.types.Material,
     mat_glass: bpy.types.Material,
-) -> Tuple[bpy.types.Object, bpy.types.Object]:
+    mat_blackout: bpy.types.Material,
+) -> Tuple[bpy.types.Object, bpy.types.Object, bpy.types.Object]:
     """
     Sculpt a smooth enclosed GT3 coupe roof panel + C-pillar flying buttresses +
-    rear engine bay window cover over the three.js Ferrari cabin aperture so it renders
-    as an authentic hardtop Ferrari 296 GT3 race car (not a Spider).
+    opaque inner windshield header sunstrip/headliner + flush side windows so the
+    Ferrari 296 GT3 has a gap-free coupe roofline matching the windshield header arch.
     """
     bm = bmesh.new()
-    # Cross-section stations covering full windshield header (y=-0.38, z=1.15) to rear deck (+1.32)
+    # 9-point transverse profile tangent across the Spyder windshield header arch (x_mid ~ +0.004)
+    # Station 0 tucks cleanly inside the upper windshield header flange (y=-0.395) to avoid any step/notch
     stations = [
-        (-0.38, 0.65, 1.135, 1.205),
-        (-0.04, 0.70, 1.165, 1.242),
-        ( 0.28, 0.70, 1.165, 1.245),
-        ( 0.58, 0.67, 1.135, 1.215),
-        ( 0.94, 0.59, 1.060, 1.105),
-        ( 1.32, 0.51, 0.985, 1.005),
+        (-0.435, 0.610, 1.142, 1.242, 0.018),
+        (-0.340, 0.652, 1.166, 1.260, 0.024),
+        (-0.140, 0.686, 1.182, 1.268, 0.028),
+        ( 0.140, 0.695, 1.186, 1.267, 0.028),
+        ( 0.420, 0.672, 1.168, 1.246, 0.028),
+        ( 0.720, 0.618, 1.124, 1.192, 0.026),
+        ( 1.020, 0.556, 1.060, 1.102, 0.024),
+        ( 1.320, 0.505, 0.990, 1.012, 0.022),
     ]
+    ts = (-1.0, -0.82, -0.58, -0.30, 0.0, 0.30, 0.58, 0.82, 1.0)
     rings = []
-    for y, hw, z_edge, z_crown in stations:
-        xs = (-hw, -0.34 * hw, 0.0, 0.34 * hw, hw)
-        zs = (z_edge, z_crown - 0.008, z_crown, z_crown - 0.008, z_edge)
-        top_row = [bm.verts.new((x, y, z)) for x, z in zip(xs, zs)]
-        bot_row = [bm.verts.new((x * 0.95, y, z - 0.030)) for x, z in zip(xs, zs)]
+    for y, hw, z_edge, z_crown, thick in stations:
+        drop = z_crown - z_edge
+        top_row = []
+        bot_row = []
+        for t in ts:
+            x = 0.004 + hw * t
+            # Smooth super-elliptic arch matches the real Ferrari A-pillar / windshield header profile
+            arch = 0.34 * (t ** 2) + 0.66 * (t ** 4)
+            z = z_crown - drop * arch
+            top_row.append(bm.verts.new((x, y, z)))
+            bot_row.append(bm.verts.new((0.004 + hw * 0.955 * t, y, z - thick)))
         rings.append((top_row, bot_row))
 
+    n_cols = len(ts) - 1
     for i in range(len(rings) - 1):
         t0, b0 = rings[i]
         t1, b1 = rings[i + 1]
-        for j in range(4):
+        for j in range(n_cols):
             bm.faces.new([t0[j], t0[j + 1], t1[j + 1], t1[j]])
             bm.faces.new([b1[j], b1[j + 1], b0[j + 1], b0[j]])
         bm.faces.new([t0[0], t1[0], b1[0], b0[0]])
-        bm.faces.new([t1[4], t0[4], b0[4], b1[4]])
-    # Cap front & back rim edges
-    for j in range(4):
+        bm.faces.new([t1[n_cols], t0[n_cols], b0[n_cols], b1[n_cols]])
+    for j in range(n_cols):
         bm.faces.new([rings[0][0][j + 1], rings[0][0][j], rings[0][1][j], rings[0][1][j + 1]])
         bm.faces.new([rings[-1][0][j], rings[-1][0][j + 1], rings[-1][1][j + 1], rings[-1][1][j]])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
@@ -1816,17 +1997,49 @@ def build_ferrari_coupe_roof(
     roof_obj = bpy.data.objects.new("_FerrariCoupeRoof", roof_mesh)
     col.objects.link(roof_obj)
     assign_single_material(roof_obj, mat_paint)
-    set_smooth_with_sharp_edges(roof_obj, 45.0)
+    set_smooth_with_sharp_edges(roof_obj, 46.0)
 
-    # Full flush smoked side windows + B-pillar aperture fill connecting roof rail down to door beltline
+    # Flush opaque matte black GT3 windshield sunstrip / header inner blackout + roof headliner
+    # Kept strictly inside glass surface (>=10mm below windshield glass plane)
+    bbm = bmesh.new()
+    visor_rows = [
+        (-0.515, 0.575, 1.108, 1.176),
+        (-0.455, 0.602, 1.128, 1.202),
+        (-0.375, 0.612, 1.134, 1.226),
+        ( 0.050, 0.640, 1.142, 1.230),
+        ( 0.600, 0.585, 1.102, 1.168),
+    ]
+    v_rings = []
+    for y, hw, z_e, z_c in visor_rows:
+        drop = z_c - z_e
+        row = []
+        for t in ts:
+            x = 0.004 + hw * t
+            z = z_c - drop * (0.34 * (t ** 2) + 0.66 * (t ** 4))
+            row.append(bbm.verts.new((x, y, z)))
+        v_rings.append(row)
+    for i in range(len(v_rings) - 1):
+        for j in range(n_cols):
+            bbm.faces.new([v_rings[i][j], v_rings[i][j + 1], v_rings[i + 1][j + 1], v_rings[i + 1][j]])
+    bmesh.ops.recalc_face_normals(bbm, faces=bbm.faces)
+    bl_mesh = bpy.data.meshes.new("_FerrariHeaderBlackout_Mesh")
+    bbm.to_mesh(bl_mesh)
+    bbm.free()
+    bl_obj = bpy.data.objects.new("_FerrariHeaderBlackout", bl_mesh)
+    col.objects.link(bl_obj)
+    assign_single_material(bl_obj, mat_blackout)
+    set_smooth_with_sharp_edges(bl_obj, 46.0)
+
+    # Full flush smoked side windows tucking cleanly under the roof rail and behind A-pillar
     gbm = bmesh.new()
     for s in (-1.0, 1.0):
         pts = [
-            gbm.verts.new((s * 0.66, -0.32, 1.075)),
-            gbm.verts.new((s * 0.65,  0.28, 1.125)),
-            gbm.verts.new((s * 0.62,  0.62, 1.080)),
-            gbm.verts.new((s * 0.74,  0.64, 0.840)),
-            gbm.verts.new((s * 0.76, -0.34, 0.830)),
+            gbm.verts.new((0.004 + s * 0.625, -0.39, 1.150)),
+            gbm.verts.new((0.004 + s * 0.678, -0.02, 1.182)),
+            gbm.verts.new((0.004 + s * 0.670,  0.35, 1.170)),
+            gbm.verts.new((0.004 + s * 0.610,  0.70, 1.100)),
+            gbm.verts.new((0.004 + s * 0.745,  0.66, 0.840)),
+            gbm.verts.new((0.004 + s * 0.755, -0.35, 0.830)),
         ]
         gbm.faces.new(pts if s > 0 else list(reversed(pts)))
     bmesh.ops.recalc_face_normals(gbm, faces=gbm.faces)
@@ -1836,7 +2049,7 @@ def build_ferrari_coupe_roof(
     g_obj = bpy.data.objects.new("_FerrariSideGlass", gm)
     col.objects.link(g_obj)
     assign_single_material(g_obj, mat_glass)
-    return roof_obj, g_obj
+    return roof_obj, g_obj, bl_obj
 
 
 def add_bentley_continental_fascia(
@@ -1878,6 +2091,51 @@ def unmark_all() -> None:
             del o["gt3_done"]
 
 
+def add_wheelhouse_arch_liners(
+    col: bpy.types.Collection,
+    axles: List[Tuple[float, float, float]],
+    mat: bpy.types.Material,
+) -> bpy.types.Object:
+    """Build recessed matte dark wheel-well arch liners (Front/Rear left & right) so open fender vents/arches show solid wheel wells."""
+    bm = bmesh.new()
+    for x_inner, y_c, radius in axles:
+        r_arch = radius + 0.042
+        for sx in (-1.0, 1.0):
+            x_in = sx * x_inner
+            x_out = sx * (x_inner + 0.26)
+            ring_a = []
+            ring_b = []
+            for k in range(13):
+                ang = math.radians(-18 + k * 18)  # -18° to +198° semicircular arch
+                yc = y_c - math.cos(ang) * r_arch
+                zc = max(0.08, radius + math.sin(ang) * r_arch)
+                ring_a.append(bm.verts.new((x_in, yc, zc)))
+                ring_b.append(bm.verts.new((x_out, yc, zc)))
+            for k in range(12):
+                bm.faces.new(
+                    [ring_a[k], ring_a[k + 1], ring_b[k + 1], ring_b[k]]
+                    if sx > 0
+                    else [ring_b[k], ring_b[k + 1], ring_a[k + 1], ring_a[k]]
+                )
+            # Inner vertical wheelhouse bulkhead wall closing inward gap behind front fender louver
+            center_v = bm.verts.new((x_in, y_c, radius * 0.95))
+            for k in range(12):
+                bm.faces.new(
+                    [ring_a[k], center_v, ring_a[k + 1]]
+                    if sx > 0
+                    else [ring_a[k + 1], center_v, ring_a[k]]
+                )
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    m = bpy.data.meshes.new("_WheelhouseLiners_Mesh")
+    bm.to_mesh(m)
+    bm.free()
+    obj = bpy.data.objects.new("_WheelhouseLiners", m)
+    col.objects.link(obj)
+    assign_single_material(obj, mat)
+    set_smooth_with_sharp_edges(obj, 42.0, weighted=False)
+    return obj
+
+
 def finalize_export_and_render(
     car_id: str,
     car_root: bpy.types.Object,
@@ -1897,10 +2155,10 @@ def finalize_export_and_render(
             clean_mesh_geometry(
                 o,
                 weld_dist=0.00020,
-                dedup_faces=(o.name in {"Body", "Glass", "Headlights", "Mirrors", "RearWing"}),
+                dedup_faces=(o.name in {"Body", "Glass", "Headlights", "Mirrors", "RearWing", "Taillights"}),
             )
             ensure_valid_uvs(o, tex_scale=0.65)
-            set_smooth_with_sharp_edges(o, 48.0 if is_glass else 36.0, weighted=True)
+            set_smooth_with_sharp_edges(o, 48.0 if is_glass else (44.0 if o.name == "Body" else 36.0), weighted=True)
 
     # Enforce polycount budget cleanly: trim dense Chassis/Interior/Lights first so wheels stay round!
     for _pass in range(5):
@@ -1999,12 +2257,14 @@ def build_ferrari_296_gt3() -> dict:
     # Prune exact flipped twin components FIRST before welding or decimating (eliminates 15k internal Z-fighting)
     remove_flipped_duplicate_shells(body_src)
     clean_mesh_geometry(body_src, weld_dist=0.00020, dedup_faces=True)
-    if len(body_src.data.polygons) > 22000:
-        decimate_object(body_src, 20000.0 / float(len(body_src.data.polygons)))
+    if len(body_src.data.polygons) > 23500:
+        decimate_object(body_src, 22500.0 / float(len(body_src.data.polygons)))
     assign_single_material(body_src, mats["BodyPaint"])
 
-    # Sculpt enclosed GT3 Coupe Roof & Flying Buttresses right over Ferrari open top before stripe cuts!
-    coupe_roof, side_glass = build_ferrari_coupe_roof(col, mats["BodyPaint"], mats["Glass"])
+    # Sculpt enclosed GT3 Coupe Roof + Windshield Header Blackout + Side Windows over Ferrari open top
+    coupe_roof, side_glass, hdr_blackout = build_ferrari_coupe_roof(
+        col, mats["BodyPaint"], mats["Glass"], mats["GrilleDark"]
+    )
     body_obj = join_objects([body_src, coupe_roof], "Body", col)
     body_obj.parent = car_root
 
@@ -2036,6 +2296,10 @@ def build_ferrari_296_gt3() -> dict:
 
     f_glass = bpy.data.objects["glass"]
     remove_flipped_duplicate_shells(f_glass)
+    # Remove redundant inner circular taillight glass lenses so they never Z-fight with machined LED pods
+    _remove_faces_by_predicate(
+        f_glass, lambda c, _mn: c.y > 1.72 and abs(c.x) > 0.60 and c.z > 0.72
+    )
     glass_obj = join_objects([f_glass, side_glass], "Glass", col)
     assign_single_material(glass_obj, mats["Glass"])
     glass_obj.parent = car_root
@@ -2049,9 +2313,20 @@ def build_ferrari_296_gt3() -> dict:
     hl_obj.parent = car_root
     claim_done([hl_obj])
 
-    tl_obj = join_objects([bpy.data.objects[n] for n in ("brakes", "lights_red") if n in bpy.data.objects], "Taillights", col)
+    # Keep only deduplicated center 3rd brake light & lower bumper reflectors from lights_red;
+    # replace shredded dual-shell circular CAD pods with precision 48-seg halo pods (no brakes overlap)
+    if "brakes" in bpy.data.objects:
+        bpy.data.objects.remove(bpy.data.objects["brakes"], do_unlink=True)
+    lr_obj = bpy.data.objects["lights_red"]
+    remove_flipped_duplicate_shells(lr_obj)
+    _remove_faces_by_predicate(
+        lr_obj, lambda c, _mn: c.y > 1.72 and abs(c.x) > 0.62 and c.z > 0.72
+    )
+    halo_pods, pod_housings = build_ferrari_circular_taillights(col, mats)
+    tl_obj = join_objects([lr_obj, halo_pods], "Taillights", col)
     assign_single_material(tl_obj, mats["Taillights"])
-    decimate_object(tl_obj, 0.25)
+    clean_mesh_geometry(tl_obj, weld_dist=0.00018, dedup_faces=True)
+    set_smooth_with_sharp_edges(tl_obj, 48.0, weighted=True)
     tl_obj.parent = car_root
     claim_done([tl_obj])
 
@@ -2060,14 +2335,29 @@ def build_ferrari_296_gt3() -> dict:
     sw_min, sw_max = world_bbox([sw_obj])
     recenter_mesh_to_point(sw_obj, 0.5 * (sw_min + sw_max))
     assign_single_material(sw_obj, mats["CarbonFiber"])
-    decimate_object(sw_obj, 0.35)
+    decimate_object(sw_obj, 0.22)
     sw_obj.parent = car_root
     claim_done([sw_obj])
 
     int_parts = [bpy.data.objects[n] for n in ("interior_dark", "interior_light", "leather", "carpet", "trim", "blue") if n in bpy.data.objects]
+    for io in int_parts:
+        remove_flipped_duplicate_shells(io)
+        # Strip Spyder sunvisors / inner windshield header trim protruding inside glass & rear bumper overflow
+        _remove_faces_by_predicate(
+            io,
+            lambda c, _mn: (
+                (-0.78 < c.y < 0.05 and c.z > 0.99)
+                or (c.y > 1.55)
+            ),
+        )
     int_obj = join_objects(int_parts, "Interior", col)
     assign_single_material(int_obj, mats["Interior"])
-    decimate_object(int_obj, 0.20)
+    decimate_object(int_obj, 0.28)
+    # Clamp remaining upper Spider trim behind header neatly below coupe roof & blackout liner
+    for v in int_obj.data.vertices:
+        if v.co.z > 1.11 and -0.45 < v.co.y < 1.45:
+            v.co.z = 1.11 + (v.co.z - 1.11) * 0.12
+    int_obj.data.update()
     clean_mesh_geometry(int_obj)
     set_smooth_with_sharp_edges(int_obj, 42.0)
     int_obj.parent = car_root
@@ -2099,8 +2389,8 @@ def build_ferrari_296_gt3() -> dict:
     caliper_objs_live = [bpy.data.objects[n] for n in caliper_names if n in bpy.data.objects]
     claim_done(wheel_objs_live + caliper_objs_live)
 
-    ch_parts = [o for o in bpy.data.objects if o.type == "MESH" and not o.get("gt3_done")]
-    for o in ch_parts:
+    raw_ch = [o for o in bpy.data.objects if o.type == "MESH" and not o.get("gt3_done") and o not in (hdr_blackout, pod_housings)]
+    for o in raw_ch:
         remove_flipped_duplicate_shells(o)
         def map_ferrari_ch(mn, on):
             ml = mn.lower()
@@ -2112,9 +2402,30 @@ def build_ferrari_296_gt3() -> dict:
                 return mats["CarbonFiber"]
             return mats["GrilleDark"]
         replace_material_slot_map(o, map_ferrari_ch)
-    chassis_obj = join_objects(ch_parts, "Chassis", col)
-    clean_mesh_geometry(chassis_obj, weld_dist=0.00020, dedup_faces=True)
-    decimate_object(chassis_obj, 0.72)
+        # Strip Spyder windshield header latches, inner cabin chrome clutter, overlapping pod rings,
+        # and tiny rear decklid chrome emblem fragments that speckle over white center stripes
+        _remove_faces_by_predicate(
+            o,
+            lambda c, mn: (
+                (-0.78 < c.y < 0.15 and c.z > 1.12)
+                or (mn == "Chrome" and -0.65 < c.y < 0.05 and c.z > 1.04)
+                or (mn == "Chrome" and abs(c.x) < 0.24 and c.y > 1.65 and c.z > 0.72)
+                or (c.y > 1.72 and abs(c.x) > 0.62 and c.z > 0.72)
+            ),
+        )
+        # Recess rear grille edges immediately around circular taillight pockets so mesh slats never poke through
+        if "grill" in o.name.lower():
+            for v in o.data.vertices:
+                if v.co.y > 1.85 and abs(v.co.x) > 0.65 and v.co.z > 0.78:
+                    cx_p = 0.7906 if v.co.x > 0 else -0.7825
+                    if math.hypot(v.co.x - cx_p, v.co.z - 0.8920) < 0.088:
+                        v.co.y = min(v.co.y, 1.885)
+            o.data.update()
+    ch_decimated = join_objects(raw_ch, "_ChassisRaw", col)
+    clean_mesh_geometry(ch_decimated, weld_dist=0.00020, dedup_faces=True)
+    decimate_object(ch_decimated, 0.58)
+    # Keep precision 48-seg pod housings & smooth header blackout un-decimated inside Chassis
+    chassis_obj = join_objects([ch_decimated, hdr_blackout, pod_housings], "Chassis", col)
     clean_mesh_geometry(chassis_obj)
     chassis_obj.data.validate(clean_customdata=True)
     chassis_obj.parent = car_root
@@ -2596,12 +2907,13 @@ def build_bentley_continental_gt3() -> dict:
         ("x_side_r",  (-0.72, 0.0, 0.0), (1.0, 0.0, 0.0)),
         ("z_skirt",   ( 0.0, 0.0, 0.34), (0.0, 0.0, 1.0)),
         ("z_stripe",  ( 0.0, 0.0, 0.42), (0.0, 0.0, 1.0)),
+        ("z_trunk",   ( 0.0, 0.0, 0.54), (0.0, 0.0, 1.0)),
         ("y_nose",    ( 0.0, -2.22, 0.0), (0.0, 1.0, 0.0)),
     ]
 
     def classify_bentley(c, n, d):
         twin = (d["x_g_in_l"] > 0 and d["x_g_out_l"] < 0) or (d["x_g_in_r"] < 0 and d["x_g_out_r"] > 0)
-        if twin and d["y_nose"] > 0 and c.z > 0.62:
+        if twin and d["y_nose"] > 0 and d["z_trunk"] > 0:
             return "LiveryGreen"
         if (d["x_side_l"] > 0 or d["x_side_r"] < 0) and d["y_nose"] > 0:
             if d["z_skirt"] > 0 and d["z_stripe"] < 0:
@@ -2684,6 +2996,7 @@ def build_bentley_continental_gt3() -> dict:
     caliper_objs_live = [bpy.data.objects[n] for n in caliper_names if n in bpy.data.objects]
     claim_done(wheel_objs_live + caliper_objs_live)
 
+    add_wheelhouse_arch_liners(col, [(0.59, -1.49, 0.416), (0.59, 1.49, 0.418)], mats["GrilleDark"])
     ch_objs = [o for o in bpy.data.objects if o.type == "MESH" and not o.get("gt3_done")]
     for o in ch_objs:
         replace_material_slot_map(o, lambda mn, on: mats["Chrome"] if ("chrome" in mn.lower() and on == "exhaust") else (mats["CarbonFiber"] if "aero" in on.lower() else mats["GrilleDark"]))
@@ -2745,7 +3058,7 @@ def build_ford_mustang_gt3() -> dict:
 
     body_obj = bpy.data.objects["Body-Body"]
     clean_mesh_geometry(body_obj, weld_dist=0.00020, dedup_faces=True)
-    decimate_object(body_obj, 0.62)
+    decimate_object(body_obj, 0.78, angle_deg=44.0)
     assign_single_material(body_obj, mats["BodyPaint"])
     body_obj.name = "Body"
     body_obj.parent = car_root
@@ -2852,6 +3165,7 @@ def build_ford_mustang_gt3() -> dict:
     caliper_objs_live = [bpy.data.objects[n] for n in caliper_names if n in bpy.data.objects]
     claim_done(wheel_objs_live + caliper_objs_live)
 
+    add_wheelhouse_arch_liners(col, [(0.57, -1.31, 0.334), (0.57, 1.31, 0.333)], mats["GrilleDark"])
     ch_parts = [o for o in bpy.data.objects if o.type == "MESH" and not o.get("gt3_done")]
     for o in ch_parts:
         def map_m_ch(mn, on):
@@ -2865,7 +3179,7 @@ def build_ford_mustang_gt3() -> dict:
             return mats["GrilleDark"]
         replace_material_slot_map(o, map_m_ch)
     chassis_obj = join_objects(ch_parts, "Chassis", col)
-    decimate_object(chassis_obj, 0.35)
+    decimate_object(chassis_obj, 0.65)
     clean_mesh_geometry(chassis_obj)
     chassis_obj.parent = car_root
 

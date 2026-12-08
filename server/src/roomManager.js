@@ -10,6 +10,7 @@ import {
   sanitizeNickname,
   sanitizePaintHex,
   sanitizeTotalLaps,
+  sanitizeTrackId,
 } from './validation.js';
 
 /**
@@ -123,7 +124,7 @@ export class RoomManager {
     this.rooms.delete(room.roomId);
   }
 
-  createRoom({ socketId, nickname, carId, paintHex, totalLaps, setup } = {}) {
+  createRoom({ socketId, nickname, carId, paintHex, totalLaps, setup, trackId } = {}) {
     // Detach socket from any previous room before creating a fresh room
     if (this.socketToPlayer.has(socketId)) {
       this.leaveRoomBySocket(socketId);
@@ -135,6 +136,7 @@ export class RoomManager {
     const safeColor = sanitizePaintHex(paintHex);
     const safeSetup = sanitizeCarSetup(setup);
     const safeLaps = sanitizeTotalLaps(totalLaps, this.config.defaultTotalLaps);
+    const safeTrackId = sanitizeTrackId(trackId, DEFAULT_TRACK_ID);
 
     const hostPlayer = createPlayerRecord({
       socketId,
@@ -148,7 +150,7 @@ export class RoomManager {
 
     const room = {
       roomId,
-      trackId: DEFAULT_TRACK_ID,
+      trackId: safeTrackId,
       state: 'lobby', // lobby | countdown | racing | results
       hostId: hostPlayer.playerId,
       maxPlayers: this.config.maxPlayersPerRoom,
@@ -285,7 +287,7 @@ export class RoomManager {
     return { ok: true, room, player };
   }
 
-  setTotalLaps(socketId, totalLaps) {
+  updateSettings(socketId, { totalLaps, trackId } = {}) {
     const found = this.getRoomPlayerBySocket(socketId);
     if (!found) return { ok: false, code: 'NOT_IN_ROOM', error: 'You are not connected to a room.' };
     const { room, player } = found;
@@ -293,10 +295,19 @@ export class RoomManager {
       return { ok: false, code: 'NOT_HOST', error: 'Only the room host can change race settings.' };
     }
     if (room.state !== 'lobby') {
-      return { ok: false, code: 'INVALID_ROOM_STATE', error: 'Laps can only change in the lobby.' };
+      return { ok: false, code: 'INVALID_ROOM_STATE', error: 'Settings can only change in the lobby.' };
     }
-    room.totalLaps = sanitizeTotalLaps(totalLaps, room.totalLaps);
+    if (totalLaps !== undefined) {
+      room.totalLaps = sanitizeTotalLaps(totalLaps, room.totalLaps);
+    }
+    if (trackId !== undefined) {
+      room.trackId = sanitizeTrackId(trackId, room.trackId);
+    }
     return { ok: true, room, player };
+  }
+
+  setTotalLaps(socketId, totalLaps) {
+    return this.updateSettings(socketId, { totalLaps });
   }
 
   leaveRoomBySocket(socketId) {

@@ -33,6 +33,48 @@ const GP_CIRCUIT_POINTS = [
   new THREE.Vector3(-144, 0.0, 105),   // Final Corner accelerating onto flat Y=0 Main Straight
 ];
 
+/**
+ * Full-scale (~5.75 km / 3.57 mi) Daytona International Speedway Road Course spline
+ * inspired by the Rolex 24H layout: high-banked Tri-Oval Frontstretch, sharp braking into
+ * Turn 1, International Horseshoe & West Horseshoe infield road course, smooth oval merge
+ * onto 20-deg West Banking Bowl, flat-out Backstretch + Le Mans Bus Stop Chicane, and
+ * sweeping 20-deg East Banking Bowl (Turns 3 & 4).
+ */
+const DAYTONA_CIRCUIT_POINTS = [
+  new THREE.Vector3(388, 1.4, -678),   // Exiting East Oval T4 onto Tri-Oval Frontstretch
+  new THREE.Vector3(195, 0.0, -736),   // Tri-Oval East Flat Straight (Start grid approach)
+  new THREE.Vector3(40, 0.0, -736),    // Start / Finish Checkered Line & Gantry (Y=0)
+  new THREE.Vector3(-160, 0.0, -736),  // Tri-Oval West Frontstretch
+  new THREE.Vector3(-355, 0.4, -692),  // Tri-Oval West Dogleg Braking
+  new THREE.Vector3(-445, 0.2, -610),  // Turn 1 (Left dive into infield)
+  new THREE.Vector3(-372, 0.0, -498),  // Turn 2 (Curves East onto infield straight)
+  new THREE.Vector3(-158, 0.0, -492),  // Approach to International Horseshoe
+  new THREE.Vector3(24, 0.2, -476),    // Turn 3 International Horseshoe entry
+  new THREE.Vector3(88, 0.3, -412),    // International Horseshoe apex
+  new THREE.Vector3(-14, 0.2, -352),   // International Horseshoe exit West
+  new THREE.Vector3(-232, 0.0, -290),  // Diagonal infield chute SW
+  new THREE.Vector3(-395, 0.0, -172),  // Turn 5 West Horseshoe entry
+  new THREE.Vector3(-482, 0.1, -96),   // West Horseshoe SW apex
+  new THREE.Vector3(-548, 0.2, -182),  // West Horseshoe NW exit heading NE
+  new THREE.Vector3(-458, 0.4, -296),  // Infield return chute climbing NE
+  new THREE.Vector3(-518, 1.0, -398),  // Turn 6 Dogleg Kink onto West Oval Bowl
+  new THREE.Vector3(-675, 2.8, -365),  // Oval Turn 1/2 entry rising onto banking
+  new THREE.Vector3(-764, 4.4, -188),  // West Oval Bowl High-Bank Mid
+  new THREE.Vector3(-748, 4.4, 24),    // West Oval Bowl Exit Bowl
+  new THREE.Vector3(-596, 2.5, 158),   // Oval Turn 2 Exit descending onto Backstretch
+  new THREE.Vector3(-345, 0.2, 196),   // Backstretch West
+  new THREE.Vector3(-45, 0.0, 196),    // Backstretch Mid (flat-out DRS speedway zone)
+  new THREE.Vector3(105, 0.0, 196),    // Le Mans Chicane (Bus Stop) braking
+  new THREE.Vector3(166, 0.0, 144),    // Le Mans Chicane left flick
+  new THREE.Vector3(236, 0.0, 144),    // Le Mans Chicane apex chute
+  new THREE.Vector3(296, 0.0, 196),    // Backstretch East Exit
+  new THREE.Vector3(468, 0.8, 188),    // Oval Turn 3 Entry onto banking
+  new THREE.Vector3(692, 3.6, 84),     // East Oval Bowl Entry
+  new THREE.Vector3(812, 4.8, -144),   // East Oval Bowl Apex
+  new THREE.Vector3(788, 4.8, -394),   // East Oval Bowl Turn 4
+  new THREE.Vector3(626, 3.0, -586),   // Turn 4 Exit sweeping onto Tri-Oval Frontstretch
+];
+
 export const TRACK_PRESETS = [
   {
     id: 'gp-circuit',
@@ -40,12 +82,15 @@ export const TRACK_PRESETS = [
     shortName: 'GP CIRCUIT',
     subtitle: 'Full 4.0 km Grand Prix Stadium & Ridge',
     controlPoints: GP_CIRCUIT_POINTS,
+    finishLine: { x: 40, z: 108 },
+    pitWallBounds: { side: -1, xMin: -68, xMax: 78, wallZ: 119.2, blendXMin: -128, blendXMax: 148, blendZMin: 94, blendZMax: 142, straightZMin: 96, straightXMin: -104, straightXMax: 108 },
     hillAmplitude: 1.05,
     treeCount: 1650,
     grassPalette: [0x9ad864, 0x7ab849, 0x8cc956],
     asphaltTint: 0x454d58,
     tunnels: [],
     hasStadiumBowl: true,
+    hasDaytonaComplex: false,
     cornerNames: [
       [0.12, 'TURN 1 · DRS CREST'],
       [0.26, 'TURN 3 · RIDGE ESSES'],
@@ -54,6 +99,32 @@ export const TRACK_PRESETS = [
       [0.83, 'TURN 10 · INFIELD'],
       [0.90, 'STADIUM CHICANE'],
       [0.96, 'FINAL HORSESHOE'],
+    ],
+  },
+  {
+    id: 'daytona-road-course',
+    name: 'Daytona International Speedway',
+    shortName: 'DAYTONA 24H',
+    subtitle: '3.56 mi (5.73 km) High-Banked Tri-Oval & Infield',
+    controlPoints: DAYTONA_CIRCUIT_POINTS,
+    finishLine: { x: 40, z: -736 },
+    pitWallBounds: { side: 1, xMin: -54, xMax: 110, wallZ: -724.8, blendXMin: -165, blendXMax: 215, blendZMin: -750, blendZMax: -702, straightZMin: -748, straightZMax: -724, straightXMin: -145, straightXMax: 185 },
+    maxBankAngle: 0.35,
+    hillAmplitude: 0.34,
+    treeCount: 1850,
+    grassPalette: [0x82ca4f, 0x62a43a, 0x76b848],
+    asphaltTint: 0x3b424c,
+    tunnels: [],
+    hasStadiumBowl: false,
+    hasDaytonaComplex: true,
+    cornerNames: [
+      [0.09, 'TURN 1 · INFIELD ENTRY'],
+      [0.22, 'TURN 3 · INTL HORSESHOE'],
+      [0.37, 'TURN 5 · WEST HORSESHOE'],
+      [0.46, 'OVAL MERGE KINK'],
+      [0.55, 'WEST BANKED BOWL'],
+      [0.73, 'LE MANS CHICANE'],
+      [0.88, 'EAST BANKED BOWL'],
     ],
   },
 ];
@@ -187,6 +258,12 @@ const STD_TERRACE_PADS = [
   { x: -112, z: -206, y: 2.05, rx: 46, rz: 42 },
 ];
 
+const DAYTONA_TERRACE_PADS = [
+  { x: 848, z: -155, y: 1.8, rx: 56, rz: 74 },    // East Banked Bowl Super-Stand pad
+  { x: 145, z: -425, y: 0.25, rx: 46, rz: 48 },   // International Horseshoe Infield Stand pad
+  { x: 295, z: -268, y: -0.45, rx: 144, rz: 130 }, // Smoothly graded Lake Lloyd basin
+];
+
 export function sampleTerrainHillHeight(x, z, minTrackDist, trackY, hillAmplitude = 1.0, extraMask = {}) {
   const flatCutoff = extraMask.isApron ? 0 : 22.0;
   let baseH;
@@ -196,8 +273,9 @@ export function sampleTerrainHillHeight(x, z, minTrackDist, trackY, hillAmplitud
     const blend = Math.min(1, (minTrackDist - flatCutoff) / 48);
     const smooth = blend * blend * (3 - 2 * blend);
 
-    // Mediterranean / European GP hillside terrain surrounding full 4 km basin
-    const edgeDist = Math.max(0, Math.hypot((x - 40) * 0.85, (z + 300) * 0.96) - 640);
+    // Mediterranean / European GP hillside terrain surrounding full 4 km basin (or coastal Florida rim for Daytona)
+    const rimRadius = extraMask.hasDaytonaComplex ? 790 : 640;
+    const edgeDist = Math.max(0, Math.hypot((x - 40) * 0.85, (z + 300) * 0.96) - rimRadius);
     const rimLift = Math.min(48, edgeDist * 0.14);
     const ridgeA = Math.sin(x * 0.013 + 0.5) * Math.cos(z * 0.012 - 0.3) * 9.8;
     const ridgeB = Math.sin((x + z) * 0.022) * 4.4 + Math.cos((x - z) * 0.018) * 3.8;
@@ -208,7 +286,11 @@ export function sampleTerrainHillHeight(x, z, minTrackDist, trackY, hillAmplitud
   }
 
   // Smoothly level hillside pads beneath all outer corner grandstands so slopes never clip stands/spectators
-  const pads = extraMask.hasStadiumBowl === false ? STD_TERRACE_PADS : BOWL_TERRACE_PADS;
+  const pads = extraMask.hasDaytonaComplex
+    ? DAYTONA_TERRACE_PADS
+    : extraMask.hasStadiumBowl === false
+      ? STD_TERRACE_PADS
+      : BOWL_TERRACE_PADS;
   for (let i = 0; i < pads.length; i += 1) {
     const pad = pads[i];
     const nd = Math.hypot((x - pad.x) / pad.rx, (z - pad.z) / pad.rz);
@@ -224,7 +306,12 @@ export function sampleTerrainHillHeight(x, z, minTrackDist, trackY, hillAmplitud
   return baseH;
 }
 
-function isFlatPitOrBowlZone(x, z, hasStadiumBowl) {
+function isFlatPitOrBowlZone(x, z, hasStadiumBowl, hasDaytonaComplex = false) {
+  if (hasDaytonaComplex) {
+    // Daytona Frontstretch Pit & Garage Apron + Mega Grandstand Pad (Z = -796..-668)
+    if (x > -145 && x < 190 && z > -796 && z < -668) return true;
+    return false;
+  }
   // Pit complex apron south of Z=108 straight
   if (x > -108 && x < 118 && z > 102 && z < 164) return true;
   // Main Grandstand apron north of straight
@@ -306,6 +393,10 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
     let bestMinNeighborY = 0;
     let bestBarrierHW = BARRIER_HALF_WIDTH;
 
+    const lowEdgeY = (seg) =>
+      seg.point.y -
+      Math.abs(seg.bankedRight.y) * Math.max(ROAD_HALF_WIDTH + 3.0, seg.getBarrierHalfWidth(1), seg.getBarrierHalfWidth(-1));
+
     if (cand) {
       for (let m = 0; m < cand.length; m += 1) {
         const k = cand[m];
@@ -315,7 +406,7 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
         if (distSq < bestD2) {
           bestD2 = distSq;
           bestY = s0.point.y + (s1.point.y - s0.point.y) * t;
-          bestMinNeighborY = Math.min(s0.point.y, s1.point.y);
+          bestMinNeighborY = Math.min(lowEdgeY(s0), lowEdgeY(s1));
           bestBarrierHW = Math.max(s0.getBarrierHalfWidth(-1), s0.getBarrierHalfWidth(1), s1.getBarrierHalfWidth(-1), s1.getBarrierHalfWidth(1));
         }
       }
@@ -328,7 +419,7 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
         if (distSq < bestD2) {
           bestD2 = distSq;
           bestY = s0.point.y + (s1.point.y - s0.point.y) * t;
-          bestMinNeighborY = Math.min(s0.point.y, s1.point.y);
+          bestMinNeighborY = Math.min(lowEdgeY(s0), lowEdgeY(s1));
           bestBarrierHW = Math.max(s0.getBarrierHalfWidth(-1), s0.getBarrierHalfWidth(1));
         }
       }
@@ -336,7 +427,11 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
 
     let bestPitD2 = Infinity;
     let bestPitY = 0;
-    if (pitSamples && x > -145 && x < 155 && z > 96 && z < 142) {
+    const pb = preset?.pitWallBounds;
+    const inPitSearch = pb
+      ? x > pb.blendXMin - 20 && x < pb.blendXMax + 20 && z > pb.blendZMin - 15 && z < pb.blendZMax + 15
+      : x > -145 && x < 155 && z > 96 && z < 142;
+    if (pitSamples && inPitSearch) {
       for (let k = 0; k < pitSamples.length - 1; k += 1) {
         const p0 = pitSamples[k].point;
         const p1 = pitSamples[k + 1].point;
@@ -376,14 +471,18 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
     vRoadDist[i] = m.roadDist;
     vPitDist[i] = m.pitDist;
 
-    const inApron = isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl);
+    const isDaytona = Boolean(preset?.hasDaytonaComplex);
+    const inApron = isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl, isDaytona);
     let h = inApron
-      ? (z > 100 && z < 166 ? -0.18 : Math.max(-0.18, m.roadY - 0.28))
+      ? (isDaytona
+          ? (z > -475 && z < -90 && x > 115 && x < 470 ? -0.35 : -0.18)
+          : (z > 100 && z < 166 ? -0.18 : Math.max(-0.18, m.roadY - 0.28)))
       : sampleTerrainHillHeight(x, z, Math.max(0, m.roadDist - Math.max(0, m.barrierHW - BARRIER_HALF_WIDTH)), m.roadY, hillAmp, {
           hasStadiumBowl: preset.hasStadiumBowl,
+          hasDaytonaComplex: isDaytona,
         });
 
-    // Strictly depress terrain grid near road, flared gravel traps, and pit lane exit
+    // Strictly depress terrain grid near road, banked low-side edges, flared gravel traps, and pit lane exit
     if (m.roadDist <= m.barrierHW + 4.5) {
       h = Math.min(h, m.minRoadY - 0.55);
     }
@@ -472,10 +571,13 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
         const sz = s.point.z + s.bankedRight.z * lat;
         const edgeY = s.point.y + s.bankedRight.y * (side * hw) - 0.04;
         const m = measureCorridor(sx, sz);
-        const hillY = isFlatPitOrBowlZone(sx, sz, preset.hasStadiumBowl)
-          ? (sz > 100 && sz < 166 ? -0.18 : Math.max(-0.18, m.roadY - 0.28))
+        const hillY = isFlatPitOrBowlZone(sx, sz, preset.hasStadiumBowl, Boolean(preset?.hasDaytonaComplex))
+          ? (preset?.hasDaytonaComplex
+              ? (sz > -475 && sz < -90 && sx > 115 && sx < 470 ? -0.35 : -0.18)
+              : (sz > 100 && sz < 166 ? -0.18 : Math.max(-0.18, m.roadY - 0.28)))
           : sampleTerrainHillHeight(sx, sz, Math.max(0, m.roadDist - Math.max(0, m.barrierHW - BARRIER_HALF_WIDTH)), m.roadY, hillAmp, {
               hasStadiumBowl: preset.hasStadiumBowl,
+              hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex),
             });
         // Keep skirt tucked strictly beneath track/pit level if bending near neighboring track loop
         let sy = j === 0 ? edgeY : hillY;
@@ -579,15 +681,15 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
           const sx = ps.point.x + ps.right.x * lat;
           const sz = ps.point.z + ps.right.z * lat;
           const m = measureCorridor(sx, sz);
-          const flatY = isFlatPitOrBowlZone(sx, sz, preset.hasStadiumBowl)
-            ? (sz > 100 && sz < 166 ? -0.18 : Math.max(-0.18, m.roadY - 0.28))
+          const flatY = isFlatPitOrBowlZone(sx, sz, preset.hasStadiumBowl, Boolean(preset?.hasDaytonaComplex))
+            ? (preset?.hasDaytonaComplex ? -0.18 : (sz > 100 && sz < 166 ? -0.18 : Math.max(-0.18, m.roadY - 0.28)))
             : sampleTerrainHillHeight(
                 sx,
                 sz,
                 Math.max(0, m.roadDist - Math.max(0, m.barrierHW - BARRIER_HALF_WIDTH)),
                 m.roadY,
                 hillAmp,
-                { hasStadiumBowl: preset.hasStadiumBowl }
+                { hasStadiumBowl: preset.hasStadiumBowl, hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex) }
               );
           let sy = j === 0 ? ps.point.y - 0.025 : flatY;
           if (m.roadDist < ROAD_HALF_WIDTH + 0.85) {
@@ -678,11 +780,22 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
   const totalLength = curve.getLength();
   const up = new THREE.Vector3(0, 1, 0);
 
+  const isDaytona = Boolean(preset?.hasDaytonaComplex);
+  const pb = preset?.pitWallBounds;
+  const isPointOnMainPitZone = (pt) =>
+    isDaytona
+      ? pt.z < pb.straightZMax && pt.z > pb.straightZMin && pt.x > pb.straightXMin && pt.x < pb.straightXMax
+      : pt.z > 96 && pt.x > -104 && pt.x < 108;
+
   const rawPoints = [];
   for (let i = 0; i < SAMPLES_COUNT; i += 1) {
     const pt = curve.getPointAt(i / SAMPLES_COUNT);
     // Keep main Start/Finish straight strictly flat Y=0 so grid boxes & pit wall align seamlessly
-    if (pt.z > 98 && pt.x > -110 && pt.x < 150) {
+    if (isDaytona) {
+      if (pt.z < -724 && pt.x > -170 && pt.x < 210) {
+        pt.y = 0;
+      }
+    } else if (pt.z > 98 && pt.x > -110 && pt.x < 150) {
       pt.y = 0;
     }
     rawPoints.push(pt);
@@ -727,20 +840,39 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
   }
 
   // Second pass: smooth corner banking + per-side longitudinal-smoothed barrier flares for gravel traps
+  const smoothstep01 = (a, b, v) => {
+    const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
   const rawBank = temp.map((s) => {
-    const onMainStraight = s.point.z > 98 && s.point.x > -115 && s.point.x < 115;
-    if (onMainStraight || Math.abs(s.curvature) < 0.007) return 0;
+    const onMainStraight = isPointOnMainPitZone(s.point);
+    if (onMainStraight) return 0;
+    if (isDaytona) {
+      // Daytona high-banked oval bowls (~20 deg / -0.35 rad) with smooth entry/exit ramps,
+      // gentle tri-oval flank banking, and subtle FIA camber in technical infield corners
+      const eastBowl = smoothstep01(405, 565, s.point.x);
+      const westBowl = smoothstep01(-525, -650, s.point.x) * smoothstep01(-410, -295, s.point.z);
+      const ovalBowl = Math.max(eastBowl, westBowl);
+      if (ovalBowl > 0.01) {
+        return -0.35 * ovalBowl;
+      }
+      if (Math.abs(s.curvature) < 0.0065) return 0;
+      return Math.max(-0.07, Math.min(0.07, s.signedCurvature * 1.65));
+    }
+    if (Math.abs(s.curvature) < 0.007) return 0;
     return Math.max(-0.075, Math.min(0.075, s.signedCurvature * 1.95));
   });
 
   const rawFlarePos = temp.map((s) => {
-    const onPitStraight = s.point.z > 96 && s.point.x > -95 && s.point.x < 105;
+    const onPitStraight = isPointOnMainPitZone(s.point);
     if (onPitStraight || s.signedCurvature <= 0.015) return 0;
+    if (isDaytona && Math.abs(rawBank[s.index]) > 0.14) return 0;
     return Math.min(8.5, (s.signedCurvature - 0.015) * 310);
   });
   const rawFlareNeg = temp.map((s) => {
-    const onPitStraight = s.point.z > 96 && s.point.x > -95 && s.point.x < 105;
+    const onPitStraight = isPointOnMainPitZone(s.point);
     if (onPitStraight || s.signedCurvature >= -0.015) return 0;
+    if (isDaytona && Math.abs(rawBank[s.index]) > 0.14) return 0;
     return Math.min(8.5, (-s.signedCurvature - 0.015) * 310);
   });
 
@@ -820,8 +952,8 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     };
   });
 
-  const finishX = 40;
-  const finishZ = 108;
+  const finishX = preset?.finishLine?.x ?? 40;
+  const finishZ = preset?.finishLine?.z ?? 108;
   const finishSampleIdx = samples.reduce((best, s, idx) => {
     const d = Math.hypot(s.point.x - finishX, s.point.z - finishZ);
     const bestD = Math.hypot(samples[best].point.x - finishX, samples[best].point.z - finishZ);
@@ -863,26 +995,41 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     return false;
   }
 
-  // FIA Grid Boxes along flat Start/Finish straight at Z=108
+  // FIA Grid Boxes behind Start/Finish along main straight tangent
+  const finishSamp = samples[finishSampleIdx];
+  const gridFwd = finishSamp.flatTangent;
+  const gridRight = finishSamp.right;
+  const gridYaw = Math.atan2(gridFwd.x, gridFwd.z);
   const gridSlots = [];
   for (let i = 0; i < 6; i += 1) {
     const row = Math.floor(i / 2);
     const col = i % 2 === 0 ? -1 : 1;
-    const gx = 30 - row * 10.5 - (i % 2) * 3.8;
-    const gz = finishZ + col * 2.65;
-    gridSlots.push({ x: gx, y: 0.02, z: gz, yaw: Math.PI / 2 });
+    const backDist = 10.0 + row * 10.5 + (i % 2) * 3.8;
+    const gx = finishX - gridFwd.x * backDist - gridRight.x * (col * 2.65);
+    const gz = finishZ - gridFwd.z * backDist - gridRight.z * (col * 2.65);
+    gridSlots.push({ x: gx, y: 0.02, z: gz, yaw: gridYaw });
   }
 
-  // Separate Pit Entry -> Pit Lane (Z = 123.6) -> Pit Exit spline alongside main straight
-  const pitLanePoints = [
-    new THREE.Vector3(-124, 0.0, 108),
-    new THREE.Vector3(-92, 0.0, 114.5),
-    new THREE.Vector3(-64, 0.0, 123.6),
-    new THREE.Vector3(6, 0.0, 123.6),
-    new THREE.Vector3(74, 0.0, 123.6),
-    new THREE.Vector3(106, 0.0, 114.0),
-    new THREE.Vector3(136, 0.0, 108.0),
-  ];
+  // Separate Pit Entry -> Pit Lane -> Pit Exit spline alongside main straight
+  const pitLanePoints = isDaytona
+    ? [
+        new THREE.Vector3(196, 0.0, -736.0),
+        new THREE.Vector3(162, 0.0, -728.0),
+        new THREE.Vector3(124, 0.0, -720.4),
+        new THREE.Vector3(40, 0.0, -720.4),
+        new THREE.Vector3(-68, 0.0, -720.4),
+        new THREE.Vector3(-110, 0.0, -728.0),
+        new THREE.Vector3(-150, 0.0, -736.0),
+      ]
+    : [
+        new THREE.Vector3(-124, 0.0, 108),
+        new THREE.Vector3(-92, 0.0, 114.5),
+        new THREE.Vector3(-64, 0.0, 123.6),
+        new THREE.Vector3(6, 0.0, 123.6),
+        new THREE.Vector3(74, 0.0, 123.6),
+        new THREE.Vector3(106, 0.0, 114.0),
+        new THREE.Vector3(136, 0.0, 108.0),
+      ];
   const pitCurve = new THREE.CatmullRomCurve3(pitLanePoints, false, 'catmullrom', 0.45);
   const pitSamples = [];
   const pitSegs = 48;
@@ -970,7 +1117,9 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
       const bzTarget = s.point.z + s.bankedRight.z * side * targetHW;
       const clr = minClearanceFromCorridors(bxTarget, bzTarget, i);
 
-      const inPitBlendZone = s.point.z > 94 && s.point.x > -128 && s.point.x < 148;
+      const inPitBlendZone = pb
+        ? s.point.z > pb.blendZMin && s.point.z < pb.blendZMax && s.point.x > pb.blendXMin && s.point.x < pb.blendXMax
+        : s.point.z > 94 && s.point.x > -128 && s.point.x < 148;
       if (inPitBlendZone) {
         // Detect if the pit lane tarmac crosses this sample's barrier line outside main road asphalt
         let pitCrossesBarrier = false;
@@ -1048,8 +1197,8 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
 
   for (let i = 0; i < SAMPLES_COUNT; i += 1) {
     const s = samples[i];
-    const inCorner = s.curvature > 0.012;
-    const onPitStraight = s.point.z > 96 && s.point.x > -95 && s.point.x < 105;
+    const inCorner = s.curvature > 0.012 && (!isDaytona || Math.abs(s.bankAngle) < 0.14);
+    const onPitStraight = isPointOnMainPitZone(s.point);
     if (onPitStraight) continue;
 
     if (inCorner) {
@@ -1589,7 +1738,11 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
    * Projects world XZ coordinates onto the pit-lane spline when within the pit apron bounding box.
    */
   function projectOntoPitLane(x, z, out = null) {
-    if (x < -142 || x > 152 || z < 98 || z > 142) return null;
+    const minPX = pb ? pb.blendXMin - 15 : -142;
+    const maxPX = pb ? pb.blendXMax + 15 : 152;
+    const minPZ = pb ? pb.blendZMin - 4 : 98;
+    const maxPZ = pb ? pb.blendZMax + 6 : 142;
+    if (x < minPX || x > maxPX || z < minPZ || z > maxPZ) return null;
     let bestIdx = 0;
     let bestT = 0;
     let bestD2 = Infinity;
@@ -1727,24 +1880,27 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
   function getTerrainOnlyHeightAt(x, z, hintIndex = -1) {
     const proj = projectOntoTrack(x, z, hintIndex);
     const minDist = Math.sqrt(proj.distSq);
-    if (isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl)) {
-      return z > 100 && z < 166 ? -0.18 : Math.max(-0.18, proj.pointY - 0.28);
+    if (isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl, isDaytona)) {
+      return isDaytona
+        ? (z > -475 && z < -90 && x > 115 && x < 470 ? -0.35 : -0.18)
+        : (z > 100 && z < 166 ? -0.18 : Math.max(-0.18, proj.pointY - 0.28));
     }
     const maxB = Math.max(
       proj.sample.getBarrierHalfWidth(-1),
       proj.sample.getBarrierHalfWidth(1),
       proj.barrierHW
     );
+    const lowEdge = proj.pointY - Math.abs(proj.sample.bankedRight.y) * Math.max(ROAD_HALF_WIDTH + 3.0, maxB);
     let h = sampleTerrainHillHeight(
       x,
       z,
       Math.max(0, minDist - Math.max(0, maxB - BARRIER_HALF_WIDTH)),
       proj.pointY,
       preset.hillAmplitude,
-      { hasStadiumBowl: preset.hasStadiumBowl }
+      { hasStadiumBowl: preset.hasStadiumBowl, hasDaytonaComplex: isDaytona }
     );
     if (minDist <= maxB + 4.5) {
-      h = Math.min(h, proj.pointY - 0.55);
+      h = Math.min(h, lowEdge - 0.55);
     }
     return h;
   }
@@ -1754,8 +1910,10 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     if (info.surface !== 'grass' || info.absLat <= info.barrierHW) {
       return info.surfaceY;
     }
-    if (isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl)) {
-      return z > 100 && z < 166 ? -0.06 : Math.max(-0.06, info.trackY - 0.08);
+    if (isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl, isDaytona)) {
+      return isDaytona
+        ? (z > -475 && z < -90 && x > 115 && x < 470 ? -0.32 : -0.06)
+        : (z > 100 && z < 166 ? -0.06 : Math.max(-0.06, info.trackY - 0.08));
     }
     return getTerrainOnlyHeightAt(x, z, info.nearest.index);
   }

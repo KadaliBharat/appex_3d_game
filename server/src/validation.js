@@ -1,4 +1,4 @@
-import { ALLOWED_CAR_IDS } from './config.js';
+import { ALLOWED_CAR_IDS, ALLOWED_TRACK_IDS, DEFAULT_TRACK_ID } from './config.js';
 
 export const ROOM_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_ID_REGEX = /^[A-Z0-9]{6}$/;
@@ -29,6 +29,14 @@ export function isValidCarId(carId) {
 
 export function sanitizeCarId(carId, fallback = ALLOWED_CAR_IDS[0]) {
   return isValidCarId(carId) ? carId : fallback;
+}
+
+export function isValidTrackId(trackId) {
+  return typeof trackId === 'string' && ALLOWED_TRACK_IDS.includes(trackId);
+}
+
+export function sanitizeTrackId(trackId, fallback = DEFAULT_TRACK_ID) {
+  return isValidTrackId(trackId) ? trackId : fallback;
 }
 
 export function sanitizePaintHex(raw, fallback = 0xf1f5f9) {

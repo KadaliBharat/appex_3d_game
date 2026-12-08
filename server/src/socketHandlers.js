@@ -91,6 +91,7 @@ export function registerSocketHandlers(io, { config, roomManager, raceManager })
         paintHex: payload?.paintHex,
         totalLaps: payload?.totalLaps,
         setup: payload?.setup,
+        trackId: payload?.trackId,
       });
 
       socket.join(res.room.roomId);
@@ -183,7 +184,10 @@ export function registerSocketHandlers(io, { config, roomManager, raceManager })
       if (!payload || typeof payload !== 'object') {
         return reply({ ok: false, code: 'INVALID_PAYLOAD', error: 'Invalid settings update.' });
       }
-      const res = roomManager.setTotalLaps(socket.id, payload.totalLaps);
+      const res = roomManager.updateSettings(socket.id, {
+        totalLaps: payload.totalLaps,
+        trackId: payload.trackId,
+      });
       if (!res.ok) return reply(res);
       broadcastRoomState(res.room);
       return reply({ ok: true, room: roomManager.serializeRoom(res.room) });

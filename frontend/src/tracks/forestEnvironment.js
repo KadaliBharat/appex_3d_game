@@ -747,10 +747,10 @@ function applyWindShader(
           '#include <map_fragment>',
           `
           #include <map_fragment>
-          // Preserve mipmapped foliage cutout silhouette and healthy chlorophyll richness without highlight wash
-          diffuseColor.a = clamp(diffuseColor.a * 1.18, 0.0, 1.0);
+          // Preserve mipmapped foliage cutout silhouette and sunlit woodland chlorophyll balance
+          diffuseColor.a = clamp(diffuseColor.a * 1.24, 0.0, 1.0);
           float _leafLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          diffuseColor.rgb = clamp(mix(vec3(_leafLum), diffuseColor.rgb, 1.32) * vec3(0.88, 1.02, 0.72), 0.0, 1.0);
+          diffuseColor.rgb = clamp(mix(vec3(_leafLum), diffuseColor.rgb, 1.26) * vec3(0.94, 1.04, 0.82), 0.0, 1.0);
           `
         );
       }
@@ -819,11 +819,11 @@ function applyBillboardImpostorShader(material, windUniforms) {
         '#include <map_fragment>',
         `
         #include <map_fragment>
-        // Counteract studio-baked grey wash in tree_impostor_atlas so distant LOD3 matches LOD0-2 woodland foliage & bark
-        diffuseColor.a = clamp(diffuseColor.a * 1.14, 0.0, 1.0);
+        // Counteract studio-baked grey wash in tree_impostor_atlas so distant LOD3 matches sunlit LOD0-2 greens & barks
+        diffuseColor.a = clamp(diffuseColor.a * 1.18, 0.0, 1.0);
         float _isLeaf = smoothstep(-0.012, 0.020, diffuseColor.g - diffuseColor.r) * smoothstep(0.008, 0.038, diffuseColor.g - diffuseColor.b);
-        vec3 _impBark = pow(max(diffuseColor.rgb, vec3(0.001)), vec3(1.30)) * 0.44;
-        vec3 _impLeaf = pow(max(diffuseColor.rgb, vec3(0.001)), vec3(1.42)) * vec3(0.24, 0.42, 0.095);
+        vec3 _impBark = pow(max(diffuseColor.rgb, vec3(0.001)), vec3(1.25)) * 0.52;
+        vec3 _impLeaf = pow(max(diffuseColor.rgb, vec3(0.001)), vec3(1.28)) * vec3(0.32, 0.56, 0.155);
         diffuseColor.rgb = mix(_impBark, _impLeaf, _isLeaf);
         `
       );
@@ -860,28 +860,28 @@ function configureTextureQuality(tex, isSrgb = true) {
 }
 
 const SPECIES_LEAF_TINT = {
-  oak: 0x9ab878,
-  maple: 0x92b470,
-  pine: 0xcbe2aa,
-  birch: 0xa6c67c,
-  acacia: 0x8eae68,
-  cypress: 0xbcd694,
+  oak: 0xcbe296,
+  maple: 0xc6de90,
+  pine: 0xe4f2c2,
+  birch: 0xdcf2a6,
+  acacia: 0xc2da8e,
+  cypress: 0xd8ebb0,
 };
 
 const SPECIES_BARK_TINT = {
-  oak: 0xd8cfc4,
-  maple: 0xdcd2c6,
-  pine: 0xcfc2b4,
-  birch: 0xa8a096,
-  acacia: 0xa69c8a,
-  cypress: 0xdfd4c6,
+  oak: 0xe0d6c8,
+  maple: 0xe2d8ca,
+  pine: 0xd8cab8,
+  birch: 0xb2aaa0,
+  acacia: 0xb4aa98,
+  cypress: 0xe4daca,
 };
 
 const PLANT_LEAF_TINT = {
-  shrub_01: 0x90b66c,
-  shrub_02: 0x8cb268,
-  fern_02: 0x7ca658,
-  grass_medium_01: 0xd2ec98,
+  shrub_01: 0xbcd88a,
+  shrub_02: 0xb8d486,
+  fern_02: 0xa0c874,
+  grass_medium_01: 0xe6f8b2,
 };
 
 function parseTreeGlbScene(gltf, sp, manifestMeta) {
@@ -899,9 +899,14 @@ function parseTreeGlbScene(gltf, sp, manifestMeta) {
       mtag.includes('leaves') ||
       Boolean(mat?.map && (mat?.alphaTest > 0 || mat?.transparent));
     const geo = bakeWorldGeo(obj);
-    // Promote real spherical crown AO stored in COLOR_1 (color_1) over flat white COLOR_0 (color)
+    // Promote spherical crown AO stored in COLOR_1 (color_1) with lifted shadow floor so interior stays rich green, not ink-black
     if (isCrown && geo.attributes.color_1 && geo.attributes.color_1.count === geo.attributes.position.count) {
-      geo.setAttribute('color', geo.attributes.color_1);
+      const lifted = geo.attributes.color_1.clone();
+      const arr = lifted.array;
+      for (let k = 0; k < arr.length; k += 1) {
+        arr[k] = arr[k] * 0.68 + 0.32;
+      }
+      geo.setAttribute('color', lifted);
     }
     const lodMatch = tag.match(/lod([012])/);
     const entry = {
@@ -939,28 +944,29 @@ function parseTreeGlbScene(gltf, sp, manifestMeta) {
       map: barkMap,
       normalMap: barkNormal,
       normalScale: new THREE.Vector2(1.05, 1.05),
-      color: SPECIES_BARK_TINT[sp] ?? 0xd8cfc4,
+      color: SPECIES_BARK_TINT[sp] ?? 0xe0d6c8,
       roughness: 0.94,
       metalness: 0.0,
       vertexColors: Boolean(lod0TrunkGeo?.attributes?.color),
-      envMapIntensity: 0.16,
+      envMapIntensity: 0.22,
     }),
     SHARED_WIND_UNIFORMS,
     { swayAmp: 0.085, flutterAmp: 0.0, isLeafMaterial: false, key: `glb-bark-${sp}` }
   );
 
+  const leafAlphaCut = sp === 'birch' || sp === 'pine' || sp === 'acacia' ? 0.28 : 0.32;
   const crownMat = applyWindShader(
     new THREE.MeshPhysicalMaterial({
       map: leafMap,
-      color: SPECIES_LEAF_TINT[sp] ?? 0x9ab878,
-      alphaTest: 0.32,
+      color: SPECIES_LEAF_TINT[sp] ?? 0xcbe296,
+      alphaTest: leafAlphaCut,
       transparent: false,
       side: THREE.DoubleSide,
-      roughness: 0.94,
+      roughness: 0.90,
       metalness: 0.0,
       specularIntensity: 0.06,
       vertexColors: Boolean(lod0CrownGeo?.attributes?.color),
-      envMapIntensity: 0.12,
+      envMapIntensity: 0.26,
     }),
     SHARED_WIND_UNIFORMS,
     { swayAmp: sp === 'cypress' ? 0.065 : 0.095, flutterAmp: 0.052, isLeafMaterial: true, key: `glb-leaf-${sp}` }
@@ -970,7 +976,7 @@ function parseTreeGlbScene(gltf, sp, manifestMeta) {
     new THREE.MeshDepthMaterial({
       depthPacking: THREE.RGBADepthPacking,
       map: leafMap,
-      alphaTest: 0.34,
+      alphaTest: leafAlphaCut + 0.04,
       side: THREE.DoubleSide,
     }),
     SHARED_WIND_UNIFORMS,
@@ -1020,15 +1026,15 @@ function parsePlantGlbScene(gltf, id) {
     new THREE.MeshPhysicalMaterial({
       map,
       normalMap,
-      color: new THREE.Color(PLANT_LEAF_TINT[id] ?? 0x90b66c),
-      alphaTest: hasAlpha ? 0.34 : 0,
+      color: new THREE.Color(PLANT_LEAF_TINT[id] ?? 0xbcd88a),
+      alphaTest: hasAlpha ? 0.32 : 0,
       transparent: false,
       side: THREE.DoubleSide,
-      roughness: 0.90,
+      roughness: 0.88,
       metalness: 0.0,
       specularIntensity: 0.06,
       vertexColors: Boolean(geo.attributes.color),
-      envMapIntensity: 0.14,
+      envMapIntensity: 0.24,
     }),
     SHARED_WIND_UNIFORMS,
     {
@@ -1332,7 +1338,7 @@ export function buildRealisticForestEnvironment(
 ) {
   const hillAmp = preset?.hillAmplitude ?? 1.05;
   const hasBowl = preset?.hasStadiumBowl ?? true;
-  const targetTreeTotal = Math.round((preset?.treeCount ?? 1650) * 1.48);
+  const targetTreeTotal = Math.round((preset?.treeCount ?? 1650) * 1.90);
 
   const trackedGeos = [];
   const trackedMats = [];
@@ -1347,33 +1353,36 @@ export function buildRealisticForestEnvironment(
     new THREE.MeshPhysicalMaterial({
       map: assetPack.impostorAtlasTex,
       color: 0xffffff,
-      alphaTest: 0.38,
+      alphaTest: 0.36,
       transparent: false,
       side: THREE.FrontSide,
-      roughness: 0.96,
+      roughness: 0.94,
       metalness: 0.0,
       specularIntensity: 0.04,
-      envMapIntensity: 0.06,
+      envMapIntensity: 0.20,
     }),
     SHARED_WIND_UNIFORMS
   );
   trackedMats.push(impostorMat);
 
   const evaluatePlacement = (tx, tz, minClear = 24.5, respectBarrier = false) => {
-    if (isExcludedFacilityFootprint?.(tx, tz, hasBowl)) return null;
+    if (isExcludedFacilityFootprint?.(tx, tz, preset)) return null;
     const { minDist, nearest, nearestY, nearestBarrierHW } = getMinimumTrackClearance(tx, tz, samples);
     const reqDist = respectBarrier ? Math.max(minClear, nearestBarrierHW + 1.55) : minClear;
     if (minDist < reqDist) return null;
-    const ty = sampleTerrainHillHeight(tx, tz, minDist, nearestY, hillAmp, { hasStadiumBowl: hasBowl });
+    const ty = sampleTerrainHillHeight(tx, tz, minDist, nearestY, hillAmp, {
+      hasStadiumBowl: hasBowl,
+      hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex),
+    });
     return { ty, minDist, nearest };
   };
 
   const groveCenters = [];
-  const sampleStep = Math.max(1, Math.floor(samples.length / 64));
-  for (let sIdx = 0, g = 0; sIdx < samples.length && g < 56; sIdx += sampleStep, g += 1) {
+  const sampleStep = Math.max(1, Math.floor(samples.length / 76));
+  for (let sIdx = 0, g = 0; sIdx < samples.length && g < 76; sIdx += sampleStep, g += 1) {
     const sp = samples[sIdx];
     const side = g % 2 === 0 ? 1 : -1;
-    const off = 32 + seededRand(g, 311) * 58;
+    const off = 30 + seededRand(g, 311) * 68;
     groveCenters.push({
       x: sp.point.x + sp.right.x * side * off,
       z: sp.point.z + sp.right.z * side * off,
@@ -1381,9 +1390,9 @@ export function buildRealisticForestEnvironment(
       biome: g % 3 === 0 ? 'pine_birch' : g % 3 === 1 ? 'oak_maple' : 'mediterranean',
     });
   }
-  for (let g = 0; g < 42; g += 1) {
+  for (let g = 0; g < 54; g += 1) {
     const gAng = seededRand(g, 407) * Math.PI * 2;
-    const gRad = 135 + seededRand(g, 411) * 615;
+    const gRad = 120 + seededRand(g, 411) * 630;
     groveCenters.push({
       x: 40 + Math.cos(gAng) * gRad,
       z: -300 + Math.sin(gAng) * gRad,
@@ -1410,7 +1419,7 @@ export function buildRealisticForestEnvironment(
       tz = grove.z + Math.sin(spreadA) * spreadR;
     } else {
       const ang = seededRand(i, 11) * Math.PI * 2;
-      const rad = 78 + seededRand(i, 23) * 700;
+      const rad = 78 + seededRand(i, 23) * (preset?.hasDaytonaComplex ? 820 : 700);
       tx = 40 + Math.cos(ang) * rad;
       tz = -300 + Math.sin(ang) * rad;
     }

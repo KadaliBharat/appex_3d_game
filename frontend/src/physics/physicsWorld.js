@@ -150,7 +150,7 @@ function buildBarrierWallTrimesh(samples, defaultHalfWidth, sideSign) {
   };
 }
 
-function buildPitOuterBarrierTrimesh(pitSamples, roadSamples) {
+function buildPitOuterBarrierTrimesh(pitSamples, roadSamples, garageSideSign = -1) {
   if (!pitSamples || pitSamples.length < 2) return null;
   const verts = [];
   const indices = [];
@@ -159,8 +159,8 @@ function buildPitOuterBarrierTrimesh(pitSamples, roadSamples) {
 
   for (let p = 0; p < pitSamples.length; p += 1) {
     const ps = pitSamples[p];
-    const wx = ps.point.x - ps.right.x * 3.85;
-    const wz = ps.point.z - ps.right.z * 3.85;
+    const wx = ps.point.x + ps.right.x * garageSideSign * 3.85;
+    const wz = ps.point.z + ps.right.z * garageSideSign * 3.85;
     let clearOfMain = true;
     for (let k = 0; k < roadSamples.length; k += 1) {
       const a = roadSamples[k].point;
@@ -181,8 +181,8 @@ function buildPitOuterBarrierTrimesh(pitSamples, roadSamples) {
         z: wz,
         y0: ps.point.y - 1.2,
         y1: ps.point.y + 3.0,
-        outX: -ps.right.x,
-        outZ: -ps.right.z,
+        outX: ps.right.x * garageSideSign,
+        outZ: ps.right.z * garageSideSign,
       });
     } else {
       if (run.length >= 2) appendClosedBarrierPrism(verts, indices, run, false);
@@ -298,7 +298,8 @@ export async function createPhysicsWorld(circuit) {
     }
   }
   if (circuit.pitSamples && circuit.pitSamples.length > 1) {
-    const pitOuterWall = buildPitOuterBarrierTrimesh(circuit.pitSamples, circuit.samples);
+    const garageSide = circuit.preset?.pitWallBounds?.side ?? -1;
+    const pitOuterWall = buildPitOuterBarrierTrimesh(circuit.pitSamples, circuit.samples, garageSide);
     if (pitOuterWall) {
       world.createCollider(
         RAPIER.ColliderDesc.trimesh(pitOuterWall.vertices, pitOuterWall.indices)
@@ -310,11 +311,18 @@ export async function createPhysicsWorld(circuit) {
     }
   }
 
-  const staticStructures = [
-    [5, 1.4, 119.2, 71, 1.6, 0.45],
-    [4, 3.0, 144.0, 74, 3.0, 8.0],
-    [-84, 8.0, 146.0, 7, 8.0, 5.5],
-  ];
+  const staticStructures = circuit.preset?.hasDaytonaComplex
+    ? [
+        [28, 1.4, -724.8, 82, 1.6, 0.45],     // Daytona concrete Pit Dividing Wall
+        [28, 3.0, -695.0, 82, 3.0, 8.2],      // Daytona 10-Bay Pit & Garage Complex
+        [128, 8.0, -691.0, 7, 8.0, 5.5],      // Daytona Race Control & Scoring Tower
+        [25, 5.0, -772.0, 125, 5.0, 12.0],    // Tri-Oval Frontstretch Mega Grandstands
+      ]
+    : [
+        [5, 1.4, 119.2, 71, 1.6, 0.45],
+        [4, 3.0, 144.0, 74, 3.0, 8.0],
+        [-84, 8.0, 146.0, 7, 8.0, 5.5],
+      ];
   if (circuit.preset?.hasStadiumBowl) {
     staticStructures.push(
       [-6, 4.0, 68.0, 61, 4.0, 11.0],

@@ -1,5 +1,6 @@
 import { PAINT_SWATCHES, SPORTS_CARS, getCarSpec } from '../vehicles/carSpecs.js';
 import { DEFAULT_CAR_SETUP, SETUP_PRESETS, TIRE_COMPOUNDS, normalizeCarSetup } from '../vehicles/carSetup.js';
+import { TRACK_PRESETS, getTrackPreset } from '../tracks/circuit.js';
 
 function getShortPresetLabel(presetId) {
   if (presetId === 'high-speed') return 'LOW DRAG';
@@ -22,7 +23,7 @@ export function renderMultiplayerScreensMarkup(selectedCarId, selectedColor, ser
     <!-- Section 1: Clean Motorsport Mode Selection Screen -->
     <section id="mode-select-screen" class="mp-stage-overlay">
       <div class="mp-mode-card glass-panel">
-        <div class="mp-eyebrow">APEX INTERNATIONAL CIRCUIT · 4.0 KM</div>
+        <div class="mp-eyebrow">APEX GP CIRCUIT (4.0 KM) · DAYTONA SPEEDWAY (3.56 MI)</div>
         <h1 class="mp-hero-title">CHOOSE RACE MODE</h1>
         <p class="mp-hero-sub">Select offline Championship practice against 5 AI drivers or race online in private Socket.IO rooms with friends.</p>
 
@@ -72,6 +73,16 @@ export function renderMultiplayerScreensMarkup(selectedCarId, selectedColor, ser
 
             <label class="mp-field-label" for="mp-create-nickname">HOST NICKNAME</label>
             <input id="mp-create-nickname" class="mp-input" type="text" maxlength="18" placeholder="Driver Name" value="Host Driver" />
+
+            <div class="mp-field-label" style="margin-top:0.75rem">CIRCUIT</div>
+            <div class="pill-row">
+              ${TRACK_PRESETS.map(
+                (t, idx) => `
+                <button type="button" class="pill-opt ${idx === 0 ? 'active' : ''}" data-mp-create-track="${t.id}" title="${escapeHtml(t.subtitle)}">
+                  ${escapeHtml(t.shortName)}
+                </button>`
+              ).join('')}
+            </div>
 
             <div class="mp-field-label" style="margin-top:0.75rem">RACE DISTANCE</div>
             <div class="pill-row">
@@ -180,7 +191,16 @@ export function renderMultiplayerScreensMarkup(selectedCarId, selectedColor, ser
             </div>
 
             <div id="lobby-host-laps-wrap" class="mp-host-settings hidden">
-              <div class="mp-field-label" style="margin-top:0.75rem">HOST RACE LAPS</div>
+              <div class="mp-field-label" style="margin-top:0.75rem">HOST CIRCUIT</div>
+              <div class="pill-row" style="margin-bottom:0.45rem">
+                ${TRACK_PRESETS.map(
+                  (t, idx) => `
+                  <button type="button" class="pill-opt ${idx === 0 ? 'active' : ''}" data-mp-lobby-track="${t.id}">
+                    ${escapeHtml(t.shortName)}
+                  </button>`
+                ).join('')}
+              </div>
+              <div class="mp-field-label" style="margin-top:0.35rem">HOST RACE LAPS</div>
               <div class="pill-row">
                 <button type="button" class="pill-opt active" data-mp-lobby-laps="3">3 LAPS</button>
                 <button type="button" class="pill-opt" data-mp-lobby-laps="5">5 LAPS</button>
@@ -243,8 +263,9 @@ export function updateLobbyDOM(room, myPlayerId, networkStatus = {}) {
     connEl.textContent = `${st}${ping}`;
   }
 
+  const trackShort = getTrackPreset(room.trackId).shortName;
   const lapsBadge = document.getElementById('lobby-laps-badge');
-  if (lapsBadge) lapsBadge.textContent = `${room.totalLaps || 3} LAPS · GP CIRCUIT`;
+  if (lapsBadge) lapsBadge.textContent = `${room.totalLaps || 3} LAPS · ${trackShort}`;
 
   const me = room.players.find((p) => p.playerId === myPlayerId);
   const amHost = Boolean(me?.isHost || room.hostId === myPlayerId);
@@ -253,6 +274,9 @@ export function updateLobbyDOM(room, myPlayerId, networkStatus = {}) {
   hostLapsWrap?.classList.toggle('hidden', !amHost);
   document.querySelectorAll('[data-mp-lobby-laps]').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.mpLobbyLaps) === Number(room.totalLaps || 3));
+  });
+  document.querySelectorAll('[data-mp-lobby-track]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mpLobbyTrack === (room.trackId || TRACK_PRESETS[0].id));
   });
 
   if (me) {

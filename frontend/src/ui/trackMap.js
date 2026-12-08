@@ -153,6 +153,13 @@ export function renderCircuitPreview(canvas, circuit) {
   }
 }
 
+function drawClampedLabel(ctx, text, px, py, w, h, offsetX = 10, offsetY = 4) {
+  const tw = ctx.measureText(text).width;
+  const tx = px + offsetX + tw > w - 12 ? Math.max(10, px - offsetX - tw) : Math.max(10, px + offsetX);
+  const ty = Math.max(18, Math.min(h - 10, py + offsetY));
+  ctx.fillText(text, tx, ty);
+}
+
 export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = false } = {}) {
   if (!canvas || !circuit || !snapshot) return;
   const ctx = canvas.getContext('2d');
@@ -161,7 +168,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
   const samples = circuit.samples;
   const w = canvas.width;
   const h = canvas.height;
-  const pad = expanded ? 52 : 22;
+  const pad = expanded ? 56 : 22;
 
   ctx.clearRect(0, 0, w, h);
   const baseCanvas = getCachedCircuitBaseCanvas(circuit, bounds, w, h, pad, expanded);
@@ -197,7 +204,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
       if (expanded) {
         ctx.fillStyle = '#fde68a';
         ctx.font = '700 11px Inter, sans-serif';
-        ctx.fillText(`NEXT CP ${cp.index}`, cPt.x + 14, cPt.y + 4);
+        drawClampedLabel(ctx, `NEXT CP ${cp.index}`, cPt.x, cPt.y, w, h, 14, 4);
       }
     }
   }
@@ -209,7 +216,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
     for (const [tFrac, label] of circuit.preset.cornerNames) {
       const s = samples[Math.floor(tFrac * samples.length) % samples.length];
       const pt = projectWorldToMap(s.point.x, s.point.z, bounds, w, h, pad);
-      ctx.fillText(label, pt.x + 10, pt.y - 9);
+      drawClampedLabel(ctx, label, pt.x, pt.y, w, h, 10, -9);
     }
   }
 
@@ -232,7 +239,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
     if (expanded) {
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '700 11px Inter, sans-serif';
-      ctx.fillText(`P${r.rank} ${r.name}`, pt.x + 10, pt.y + 4);
+      drawClampedLabel(ctx, `P${r.rank} ${r.name}`, pt.x, pt.y, w, h, 10, 4);
     }
   }
 
@@ -266,7 +273,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
     if (expanded) {
       ctx.fillStyle = '#ffffff';
       ctx.font = '800 12px Inter, sans-serif';
-      ctx.fillText(`P${player.rank} YOU`, pt.x + 14, pt.y + 4);
+      drawClampedLabel(ctx, `P${player.rank} YOU`, pt.x, pt.y, w, h, 14, 4);
     }
   }
 }
