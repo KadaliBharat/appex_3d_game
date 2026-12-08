@@ -1,0 +1,82 @@
+{
+  "trees": {
+    "oak": {
+      "width": 11.51,
+      "height": 9.56,
+      "tris": {
+        "lod0": 2412,
+        "lod1": 870,
+        "lod2": 386
+      },
+      "impostorSpan": 12.43
+    },
+    "maple": {
+      "width": 9.91,
+      "height": 9.4,
+      "tris": {
+        "lod0": 2424,
+        "lod1": 866,
+        "lod2": 362
+      },
+      "impostorSpan": 10.37
+    },
+    "pine": {
+      "width": 7.89,
+      "height": 11.95,
+      "tris": {
+        "lod0": 3482,
+        "lod1": 1444,
+        "lod2": 679
+      },
+      "impostorSpan": 13.18
+    },
+    "birch": {
+      "width": 9.1,
+      "height": 9.38,
+      "tris": {
+        "lod0": 872,
+        "lod1": 292,
+        "lod2": 164
+      },
+      "impostorSpan": 10.37
+    },
+    "acacia": {
+      "width": 15.96,
+      "height": 7.62,
+      "tris": {
+        "lod0": 2349,
+        "lod1": 843,
+        "lod2": 345
+      },
+      "impostorSpan": 17.15
+    },
+    "cypress": {
+      "width": 3.49,
+      "height": 11.58,
+      "tris": {
+        "lod0": 3475,
+        "lod1": 1425,
+        "lod2": 671
+      },
+      "impostorSpan": 12.74
+    }
+  },
+  "plants": {
+    "shrub_01": {
+      "height": 1.38,
+      "tris": 152
+    },
+    "shrub_02": {
+      "height": 1.65,
+      "tris": 192
+    },
+    "fern_02": {
+      "height": 0.85,
+      "tris": 219
+    },
+    "grass_medium_01": {
+      "height": 0.78,
+      "tris": 322
+    }
+  }
+}

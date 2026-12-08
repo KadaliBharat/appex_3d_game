@@ -2,14 +2,13 @@ import * as THREE from 'three';
 import {
   createApexChevronTexture,
   createArmcoTexture,
-  createBarkTextures,
   createCatchFenceTexture,
   createDistanceBoardTexture,
-  createFoliageTexture,
   createRockTexture,
   createSponsorBannerTexture,
 } from './pbrTextures.js';
 import { sampleTerrainHillHeight, seededRand } from './circuitData.js';
+import { buildRealisticForestEnvironment } from './forestEnvironment.js';
 
 function isPointClearOfOtherSegments(bx, bz, sampleIdx, samples, minClearDist = 20, minIdxGap = 16) {
   const minD2 = minClearDist * minClearDist;
@@ -520,484 +519,6 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
   return { lampHeadMat };
 }
 
-function createEmptyGeoBuf() {
-  return { pos: [], norm: [], uv: [], col: [], idx: [] };
-}
-
-function finalizeGeoBuf(buf) {
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.norm, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
-  geo.setIndex(buf.idx);
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-const _tmpTan = new THREE.Vector3();
-const _tmpRef = new THREE.Vector3();
-const _tmpSide = new THREE.Vector3();
-const _tmpBi = new THREE.Vector3();
-const _tmpColA = new THREE.Color();
-const _tmpColB = new THREE.Color();
-const _tmpColC = new THREE.Color();
-
-/**
- * Extrudes an organic tapered trunk or limb tube along control points with root flare & vertex AO.
- */
-function pushTaperedLimb(buf, pts, radii, radialSegs, colBaseHex, colTopHex, uvScaleY = 1.6, seed = 1) {
-  const baseVert = buf.pos.length / 3;
-  _tmpColA.setHex(colBaseHex);
-  _tmpColB.setHex(colTopHex);
-
-  let lenAccum = 0;
-  for (let i = 0; i < pts.length; i += 1) {
-    const p = pts[i];
-    const pPrev = pts[Math.max(0, i - 1)];
-    const pNext = pts[Math.min(pts.length - 1, i + 1)];
-    _tmpTan.set(pNext[0] - pPrev[0], pNext[1] - pPrev[1], pNext[2] - pPrev[2]);
-    if (_tmpTan.lengthSq() < 1e-6) _tmpTan.set(0, 1, 0);
-    _tmpTan.normalize();
-
-    if (i > 0) {
-      lenAccum += Math.hypot(p[0] - pPrev[0], p[1] - pPrev[1], p[2] - pPrev[2]);
-    }
-    _tmpRef.set(Math.abs(_tmpTan.y) > 0.92 ? 1 : 0, Math.abs(_tmpTan.y) > 0.92 ? 0 : 1, 0);
-    _tmpSide.crossVectors(_tmpRef, _tmpTan).normalize();
-    _tmpBi.crossVectors(_tmpTan, _tmpSide).normalize();
-
-    const t = i / Math.max(1, pts.length - 1);
-    _tmpColC.copy(_tmpColA).lerp(_tmpColB, t);
-    const rad = radii[i];
-    const isRootRing = i <= 1;
-
-    for (let s = 0; s <= radialSegs; s += 1) {
-      const uFrac = s / radialSegs;
-      const ang = uFrac * Math.PI * 2;
-      const ca = Math.cos(ang);
-      const sa = Math.sin(ang);
-      // Organic fluted root flare at trunk base + subtle bark eccentricity along shaft
-      const fluted = isRootRing
-        ? 1.0 + (1 - i * 0.5) * 0.16 * Math.sin(ang * 4 + seed)
-        : 1.0 + 0.05 * Math.cos(ang * 3 + i + seed);
-      const r = rad * fluted;
-
-      const nx = _tmpSide.x * ca + _tmpBi.x * sa;
-      const ny = _tmpSide.y * ca + _tmpBi.y * sa;
-      const nz = _tmpSide.z * ca + _tmpBi.z * sa;
-
-      buf.pos.push(p[0] + nx * r, p[1] + ny * r, p[2] + nz * r);
-      buf.norm.push(nx, ny, nz);
-      buf.uv.push(uFrac * 2.0, lenAccum * uvScaleY * 0.25);
-      buf.col.push(_tmpColC.r, _tmpColC.g, _tmpColC.b);
-    }
-  }
-
-  const ringStride = radialSegs + 1;
-  for (let i = 0; i < pts.length - 1; i += 1) {
-    for (let s = 0; s < radialSegs; s += 1) {
-      const a = baseVert + i * ringStride + s;
-      const b = a + 1;
-      const c = a + ringStride;
-      const d = c + 1;
-      buf.idx.push(a, c, b, b, c, d);
-    }
-  }
-}
-
-const _clEuler = new THREE.Euler();
-const _clQuat = new THREE.Quaternion();
-const _clVec = new THREE.Vector3();
-
-/**
- * Appends an arched 3x3 curved foliage spray (Front + Back geometry sharing outward proxy-crown normals
- * and baked interior-to-tip Ambient Occlusion) so trees look lush & cohesive from all 360 angles.
- */
-function pushArchedCluster(
-  buf,
-  {
-    cx,
-    cy,
-    cz,
-    yaw = 0,
-    pitch = 0,
-    roll = 0,
-    w = 2.4,
-    h = 2.2,
-    arch = 0.34,
-    crownCenterY = 4.8,
-    crownRadius = 2.8,
-    aoInner = 0.42,
-    aoOuter = 1.06,
-    tintHex = 0xffffff,
-  }
-) {
-  _clEuler.set(pitch, yaw, roll, 'YXZ');
-  _clQuat.setFromEuler(_clEuler);
-  _tmpColA.setHex(tintHex);
-
-  // 5-vertex center-cupped fan (4 tris per side instead of 16, -50% foliage tris preserving arched silhouette)
-  const corners = [
-    [-0.5, -0.5, 0, 0, -0.4],
-    [0.5, -0.5, 1, 0, -0.4],
-    [0.5, 0.5, 1, 1, -0.4],
-    [-0.5, 0.5, 0, 1, -0.4],
-    [0.0, 0.0, 0.5, 0.5, 0.28],
-  ];
-  const verts = [];
-  for (let vi = 0; vi < corners.length; vi += 1) {
-    const [lu, lv, uf, vf, cupScale] = corners[vi];
-    _clVec.set(lu * w, lv * h, cupScale * arch).applyQuaternion(_clQuat);
-
-    const wx = cx + _clVec.x;
-    const wy = cy + _clVec.y;
-    const wz = cz + _clVec.z;
-
-    const dx = wx;
-    const dy = wy - crownCenterY;
-    const dz = wz;
-    let nx = dx * 0.86;
-    let ny = dy * 1.12 + crownRadius * 0.42;
-    let nz = dz * 0.86;
-    const nLen = Math.hypot(nx, ny, nz) || 1;
-    nx /= nLen;
-    ny /= nLen;
-    nz /= nLen;
-
-    const radial = Math.min(1, Math.hypot(dx, dy * 0.82, dz) / Math.max(0.5, crownRadius));
-    const skyBias = Math.max(0, Math.min(1, (dy / Math.max(0.5, crownRadius)) * 0.48 + 0.56));
-    const ao = aoInner + (aoOuter - aoInner) * Math.max(0, Math.min(1, radial * 0.56 + skyBias * 0.44));
-
-    verts.push({
-      wx,
-      wy,
-      wz,
-      nx,
-      ny,
-      nz,
-      u: uf,
-      v: vf,
-      r: _tmpColA.r * ao,
-      g: _tmpColA.g * ao,
-      b: _tmpColA.b * ao,
-    });
-  }
-
-  // Front face copy (5 verts, 4 tris)
-  const frontBase = buf.pos.length / 3;
-  for (const v of verts) {
-    buf.pos.push(v.wx, v.wy, v.wz);
-    buf.norm.push(v.nx, v.ny, v.nz);
-    buf.uv.push(v.u, v.v);
-    buf.col.push(v.r, v.g, v.b);
-  }
-  buf.idx.push(
-    frontBase + 0, frontBase + 1, frontBase + 4,
-    frontBase + 1, frontBase + 2, frontBase + 4,
-    frontBase + 2, frontBase + 3, frontBase + 4,
-    frontBase + 3, frontBase + 0, frontBase + 4
-  );
-
-  // Back face copy with identical outward normal (gentle underside bounce, prevents black crush)
-  const backBase = buf.pos.length / 3;
-  for (const v of verts) {
-    buf.pos.push(v.wx, v.wy, v.wz);
-    buf.norm.push(v.nx, v.ny, v.nz);
-    buf.uv.push(v.u, v.v);
-    buf.col.push(v.r * 0.95, v.g * 0.96, v.b * 0.96);
-  }
-  buf.idx.push(
-    backBase + 0, backBase + 4, backBase + 1,
-    backBase + 1, backBase + 4, backBase + 2,
-    backBase + 2, backBase + 4, backBase + 3,
-    backBase + 3, backBase + 4, backBase + 0
-  );
-}
-
-/**
- * Alpine Spruce / Pine: slim curving grey-brown trunk anchored -0.55m underground + 7 tiers of cascading boughs.
- */
-function buildPineAssetGeometries() {
-  const trunkBuf = createEmptyGeoBuf();
-  pushTaperedLimb(
-    trunkBuf,
-    [
-      [0, -0.55, 0],
-      [0.01, 0.25, 0.0],
-      [0.03, 2.2, 0.02],
-      [-0.02, 4.8, 0.04],
-      [-0.04, 7.2, -0.02],
-      [0.0, 8.6, 0.0],
-    ],
-    [0.24, 0.175, 0.13, 0.095, 0.05, 0.018],
-    6,
-    0x989c86,
-    0xbdb2a4,
-    2.2,
-    11
-  );
-  // Short weathered lower conifer twigs tucked below lowest greenery tier
-  for (let k = 0; k < 3; k += 1) {
-    const a = k * 2.15 + 0.5;
-    const by = 1.2 + k * 0.25;
-    pushTaperedLimb(
-      trunkBuf,
-      [
-        [0, by, 0],
-        [Math.cos(a) * 0.42, by - 0.1, Math.sin(a) * 0.42],
-      ],
-      [0.038, 0.012],
-      4,
-      0x998e80,
-      0x857a6d,
-      1.2,
-      k + 2
-    );
-  }
-
-  const crownBuf = createEmptyGeoBuf();
-  const tiers = [
-    { y: 1.85, radius: 1.62, count: 5, sizeW: 2.95, sizeH: 2.15, pitch: 0.42, aoInner: 0.64 },
-    { y: 2.85, radius: 1.48, count: 4, sizeW: 2.75, sizeH: 2.02, pitch: 0.40, aoInner: 0.67 },
-    { y: 3.90, radius: 1.28, count: 4, sizeW: 2.48, sizeH: 1.88, pitch: 0.36, aoInner: 0.70 },
-    { y: 4.95, radius: 1.06, count: 3, sizeW: 2.18, sizeH: 1.70, pitch: 0.32, aoInner: 0.74 },
-    { y: 5.95, radius: 0.84, count: 3, sizeW: 1.86, sizeH: 1.54, pitch: 0.28, aoInner: 0.78 },
-    { y: 6.95, radius: 0.60, count: 3, sizeW: 1.52, sizeH: 1.35, pitch: 0.24, aoInner: 0.82 },
-    { y: 7.80, radius: 0.38, count: 2, sizeW: 1.22, sizeH: 1.14, pitch: 0.18, aoInner: 0.86 },
-  ];
-  tiers.forEach((tier, tIdx) => {
-    for (let b = 0; b < tier.count; b += 1) {
-      const ang = (b / tier.count) * Math.PI * 2 + tIdx * 0.72 + seededRand(tIdx * 13 + b, 3) * 0.35;
-      const rJit = tier.radius * (0.85 + seededRand(tIdx * 17 + b, 5) * 0.3);
-      pushArchedCluster(crownBuf, {
-        cx: Math.cos(ang) * rJit,
-        cy: tier.y + (seededRand(b, tIdx + 9) - 0.5) * 0.28,
-        cz: Math.sin(ang) * rJit,
-        yaw: -ang + Math.PI * 0.5,
-        pitch: -0.62 + tier.pitch, // Sloping outward-downward boughs catch overhead skylight cleanly
-        roll: (seededRand(tIdx + b, 19) - 0.5) * 0.26,
-        w: tier.sizeW,
-        h: tier.sizeH,
-        arch: 0.38,
-        crownCenterY: 5.0,
-        crownRadius: 3.4,
-        aoInner: tier.aoInner,
-        aoOuter: 1.08,
-      });
-    }
-    // Steep angled vertical cross-tuft bridging tiers cleanly when viewed horizontally from track level
-    const vAng = tIdx * 1.18;
-    pushArchedCluster(crownBuf, {
-      cx: Math.cos(vAng) * tier.radius * 0.26,
-      cy: tier.y + 0.35,
-      cz: Math.sin(vAng) * tier.radius * 0.26,
-      yaw: vAng,
-      pitch: 0.14,
-      roll: 0.12,
-      w: tier.sizeW * 0.94,
-      h: tier.sizeH * 1.04,
-      arch: 0.28,
-      crownCenterY: 5.0,
-      crownRadius: 3.4,
-      aoInner: tier.aoInner * 0.96,
-      aoOuter: 1.04,
-    });
-  });
-
-  // Irregular feathery crown spire at apex (no rigid cone tip)
-  for (let s = 0; s < 3; s += 1) {
-    pushArchedCluster(crownBuf, {
-      cx: 0,
-      cy: 8.45 + s * 0.32,
-      cz: 0,
-      yaw: s * 1.05,
-      pitch: 0.08,
-      roll: (s - 1) * 0.12,
-      w: 0.96 - s * 0.14,
-      h: 1.22 - s * 0.16,
-      arch: 0.22,
-      crownCenterY: 5.0,
-      crownRadius: 3.4,
-      aoInner: 0.84,
-      aoOuter: 1.10,
-    });
-  }
-
-  return { trunkGeo: finalizeGeoBuf(trunkBuf), crownGeo: finalizeGeoBuf(crownBuf) };
-}
-
-/**
- * Broadleaf European Oak: crooked root-flared trunk forking into 4 boughs tucked cleanly inside multi-lobe canopy.
- */
-function buildOakAssetGeometries() {
-  const trunkBuf = createEmptyGeoBuf();
-  pushTaperedLimb(
-    trunkBuf,
-    [
-      [0, -0.55, 0],
-      [0.02, 0.28, -0.01],
-      [0.06, 1.35, 0.04],
-      [-0.03, 2.35, 0.07],
-    ],
-    [0.30, 0.21, 0.165, 0.135],
-    6,
-    0x9ea28a,
-    0xc4b8a8,
-    2.0,
-    21
-  );
-  // Forked primary limbs kept shorter so tips tuck cleanly inside foliage dome rather than poking past edges
-  const boughSpecs = [
-    [0.72, 3.45, 0.50, 0.095],
-    [-0.78, 3.55, 0.36, 0.092],
-    [0.28, 3.75, -0.76, 0.090],
-    [-0.36, 3.95, -0.28, 0.085],
-  ];
-  boughSpecs.forEach(([bx, by, bz, br], idx) => {
-    pushTaperedLimb(
-      trunkBuf,
-      [
-        [-0.02, 2.15, 0.05],
-        [bx * 0.55, 2.9, bz * 0.55],
-        [bx, by, bz],
-      ],
-      [br, br * 0.62, 0.024],
-      5,
-      0xb6aa9a,
-      0x8e8376,
-      1.6,
-      30 + idx
-    );
-  });
-
-  const crownBuf = createEmptyGeoBuf();
-  const lobes = [
-    { cx: 0, cy: 4.85, cz: 0, w: 3.35, h: 2.90, n: 5, r: 0.78 },
-    { cx: 1.22, cy: 4.10, cz: 0.80, w: 2.88, h: 2.50, n: 4, r: 0.72 },
-    { cx: -1.25, cy: 4.15, cz: 0.50, w: 2.84, h: 2.45, n: 4, r: 0.72 },
-    { cx: 0.42, cy: 4.28, cz: -1.20, w: 2.88, h: 2.46, n: 4, r: 0.72 },
-    { cx: -0.42, cy: 5.60, cz: -0.32, w: 2.72, h: 2.34, n: 3, r: 0.65 },
-  ];
-  let seedIdx = 0;
-  for (const lobe of lobes) {
-    for (let k = 0; k < lobe.n; k += 1) {
-      seedIdx += 1;
-      const a = (k / lobe.n) * Math.PI * 2 + seededRand(seedIdx, 7) * 0.55;
-      const ox = lobe.cx + Math.cos(a) * lobe.r * (0.55 + seededRand(seedIdx, 11) * 0.55);
-      const oy = lobe.cy + (seededRand(seedIdx, 13) - 0.45) * 1.15;
-      const oz = lobe.cz + Math.sin(a) * lobe.r * (0.55 + seededRand(seedIdx, 17) * 0.55);
-      pushArchedCluster(crownBuf, {
-        cx: ox,
-        cy: oy,
-        cz: oz,
-        yaw: a + seededRand(seedIdx, 19) * 0.9,
-        pitch: (seededRand(seedIdx, 23) - 0.5) * 0.85,
-        roll: (seededRand(seedIdx, 29) - 0.5) * 0.45,
-        w: lobe.w * (0.88 + seededRand(seedIdx, 31) * 0.24),
-        h: lobe.h * (0.88 + seededRand(seedIdx, 37) * 0.24),
-        arch: 0.44,
-        crownCenterY: 4.55,
-        crownRadius: 3.05,
-        aoInner: 0.65,
-        aoOuter: 1.08,
-      });
-    }
-  }
-
-  return { trunkGeo: finalizeGeoBuf(trunkBuf), crownGeo: finalizeGeoBuf(crownBuf) };
-}
-
-/**
- * Slender Woodland Silver Birch: pale twin-forked grey-white bark stems & airy dappled crown.
- */
-function buildBirchAssetGeometries() {
-  const trunkBuf = createEmptyGeoBuf();
-  pushTaperedLimb(
-    trunkBuf,
-    [
-      [0, -0.55, 0],
-      [-0.04, 0.35, 0.02],
-      [-0.14, 2.2, 0.08],
-      [-0.24, 4.4, 0.12],
-      [-0.14, 6.5, 0.05],
-    ],
-    [0.18, 0.13, 0.10, 0.062, 0.02],
-    6,
-    0x888a80,
-    0xf2efe8,
-    2.4,
-    41
-  );
-  pushTaperedLimb(
-    trunkBuf,
-    [
-      [-0.03, 0.15, 0.02],
-      [0.22, 1.8, -0.09],
-      [0.40, 3.9, -0.18],
-      [0.32, 5.7, -0.12],
-    ],
-    [0.11, 0.082, 0.05, 0.02],
-    5,
-    0x9b9c92,
-    0xefece4,
-    2.4,
-    47
-  );
-
-  const crownBuf = createEmptyGeoBuf();
-  for (let i = 0; i < 20; i += 1) {
-    const t = i / 19;
-    const ang = i * 2.39996;
-    const rad = 0.45 + Math.sin(t * Math.PI) * 0.95;
-    pushArchedCluster(crownBuf, {
-      cx: Math.cos(ang) * rad,
-      cy: 3.3 + t * 4.5 + (seededRand(i, 41) - 0.5) * 0.45,
-      cz: Math.sin(ang) * rad,
-      yaw: ang,
-      pitch: (seededRand(i, 43) - 0.5) * 0.72,
-      roll: (seededRand(i, 47) - 0.5) * 0.42,
-      w: 2.02 - t * 0.50,
-      h: 1.92 - t * 0.40,
-      arch: 0.32,
-      crownCenterY: 5.4,
-      crownRadius: 2.65,
-      aoInner: 0.68,
-      aoOuter: 1.09,
-    });
-  }
-
-  return { trunkGeo: finalizeGeoBuf(trunkBuf), crownGeo: finalizeGeoBuf(crownBuf) };
-}
-
-/**
- * Low Undergrowth Scrub Bush: hugs terrain slope (-0.25m root anchor) around trees & clearings.
- */
-function buildBushAssetGeometry() {
-  const buf = createEmptyGeoBuf();
-  for (let i = 0; i < 10; i += 1) {
-    const a = (i / 10) * Math.PI * 2 + seededRand(i, 61) * 0.4;
-    const isTop = i >= 7;
-    const rad = isTop ? 0.25 : 0.65;
-    pushArchedCluster(buf, {
-      cx: Math.cos(a) * rad,
-      cy: isTop ? 0.96 : 0.48 + seededRand(i, 67) * 0.26,
-      cz: Math.sin(a) * rad,
-      yaw: a,
-      pitch: (isTop ? -0.35 : 0.08) + (seededRand(i, 71) - 0.5) * 0.35,
-      roll: (seededRand(i, 73) - 0.5) * 0.35,
-      w: isTop ? 1.65 : 1.95,
-      h: isTop ? 1.25 : 1.48,
-      arch: 0.32,
-      crownCenterY: 0.60,
-      crownRadius: 1.60,
-      aoInner: 0.66,
-      aoOuter: 1.06,
-    });
-  }
-  return finalizeGeoBuf(buf);
-}
-
 /**
  * Stratified angular granite/limestone hillside rock outcrop (replaces faceted soccer-ball dodecahedron).
  */
@@ -1009,15 +530,13 @@ function buildRockAssetGeometry() {
 
   for (let i = 0; i < pos.count; i += 1) {
     v.fromBufferAttribute(pos, i);
-    // Planar rock strata + asymmetrical boulder lobes
     const strata = Math.sin(v.x * 2.6 + v.y * 3.8) * 0.14 + Math.cos(v.z * 3.1 - v.x * 2.2) * 0.11;
     const ridge = Math.abs(Math.sin(v.x * 1.9 - v.z * 2.3)) * 0.12;
     const disp = 0.86 + strata + ridge;
     v.multiplyScalar(disp);
-    if (v.y < -0.18) v.y = -0.18 + (v.y + 0.18) * 0.35; // Embedded ground skirt
+    if (v.y < -0.18) v.y = -0.18 + (v.y + 0.18) * 0.35;
     pos.setXYZ(i, v.x, v.y, v.z);
 
-    // Darker recessed ground contact + subtle olive moss tint on upward crests
     const topBias = Math.max(0, Math.min(1, v.y * 0.75 + 0.45));
     const mossMix = Math.max(0, Math.min(0.35, (v.y - 0.25) * 0.5));
     const baseShade = 0.54 + topBias * 0.44;
@@ -1033,267 +552,38 @@ function buildRockAssetGeometry() {
 }
 
 /**
- * Builds undulating natural landscape props: multi-species Pine, Oak, Birch woodlands with forked trunks,
- * undergrowth scrub bushes, stratified rock outcrops, perimeter service access roads, and distant mountains.
+ * Builds natural landscape environment: realistic multi-species 4-tier LOD forest ecosystem,
+ * understory shrubs & roadside grass, stratified rock outcrops, perimeter service access road, and distant mountains.
  */
 export function buildLandscapeScenery(group, samples, preset) {
-  const validTrees = [];
   const validRocks = [];
-  const totalNeeded = preset?.treeCount ?? 1650;
   const hillAmp = preset?.hillAmplitude ?? 1.05;
   const hasBowl = preset?.hasStadiumBowl ?? true;
+  const dummy = new THREE.Object3D();
 
-  const isTreePlacementValid = (tx, tz) => {
-    if (isExcludedFacilityFootprint(tx, tz, hasBowl)) return null;
-    let minDistSq = Infinity;
-    let nearestY = 0;
-    for (let k = 0; k < samples.length; k += 4) {
-      const sp = samples[k].point;
-      const dx = tx - sp.x;
-      const dz = tz - sp.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < minDistSq) {
-        minDistSq = d2;
-        nearestY = sp.y;
-      }
-    }
-    const minDist = Math.sqrt(minDistSq);
-    if (minDist < 24.5) return null;
-    const ty = sampleTerrainHillHeight(tx, tz, minDist, nearestY, hillAmp, { hasStadiumBowl: hasBowl });
-    return { ty, minDist };
-  };
-
-  // Build lush roadside woodland groves along track sightlines + ridge groves across the 4 km basin
-  const groveCenters = [];
-  const sampleStep = Math.max(1, Math.floor(samples.length / 52));
-  for (let sIdx = 0, g = 0; sIdx < samples.length && g < 36; sIdx += sampleStep, g += 1) {
-    const sp = samples[sIdx];
-    const side = g % 2 === 0 ? 1 : -1;
-    const off = 40 + seededRand(g, 311) * 58;
-    groveCenters.push({
-      x: sp.point.x + sp.right.x * side * off,
-      z: sp.point.z + sp.right.z * side * off,
-      nearRoad: true,
-    });
-  }
-  for (let g = 0; g < 26; g += 1) {
-    const gAng = seededRand(g, 407) * Math.PI * 2;
-    const gRad = 150 + seededRand(g, 411) * 580;
-    groveCenters.push({ x: 40 + Math.cos(gAng) * gRad, z: -300 + Math.sin(gAng) * gRad, nearRoad: false });
-  }
-
-  for (let i = 0; i < totalNeeded * 6 && validTrees.length < totalNeeded; i += 1) {
-    let tx;
-    let tz;
-    if (i % 4 !== 0) {
-      const grove = groveCenters[i % groveCenters.length];
-      const spreadA = seededRand(i, 11) * Math.PI * 2;
-      const spreadR = Math.pow(seededRand(i, 23), 0.78) * (grove.nearRoad ? 42 : 78);
-      tx = grove.x + Math.cos(spreadA) * spreadR;
-      tz = grove.z + Math.sin(spreadA) * spreadR;
-    } else {
-      const ang = seededRand(i, 11) * Math.PI * 2;
-      const rad = 80 + seededRand(i, 23) * 690;
-      tx = 40 + Math.cos(ang) * rad;
-      tz = -300 + Math.sin(ang) * rad;
-    }
-
-    const hit = isTreePlacementValid(tx, tz);
-    if (!hit) continue;
-    const { ty, minDist } = hit;
-
-    const scale = 0.88 + seededRand(i, 41) * 1.02;
-    const kind = seededRand(i, 53);
-    // Higher hills favor Alpine Pines; meadow edges mix Broadleaf Oaks, Silver Birches, Pines & Shrubs
-    let species;
-    if (kind < 0.14) {
-      species = 'bush';
-    } else if (kind < (ty > 7.5 ? 0.64 : 0.54)) {
-      species = 'pine';
-    } else if (kind < 0.86) {
-      species = 'oak';
-    } else {
-      species = 'birch';
-    }
-
-    validTrees.push({
-      x: tx,
-      y: ty,
-      z: tz,
-      scale,
-      sxFactor: 0.90 + seededRand(i, 59) * 0.22,
-      syFactor: 0.88 + seededRand(i, 61) * 0.24,
-      type: species,
-      rot: seededRand(i, 67) * Math.PI * 2,
-      leanX: (seededRand(i, 71) - 0.5) * 0.08,
-      leanZ: (seededRand(i, 73) - 0.5) * 0.08,
-      tintRand: seededRand(i, 103),
-    });
-
-    // Ground prominent roadside trees with tucked companion scrub bushes so trunks nestle into turf
-    if (species !== 'bush' && minDist < 95 && validTrees.length < totalNeeded - 1 && seededRand(i, 107) > 0.58) {
-      const bAng = seededRand(i, 109) * Math.PI * 2;
-      const bDist = 1.9 + seededRand(i, 113) * 1.6;
-      const bx = tx + Math.cos(bAng) * bDist;
-      const bz = tz + Math.sin(bAng) * bDist;
-      const bHit = isTreePlacementValid(bx, bz);
-      if (bHit) {
-        validTrees.push({
-          x: bx,
-          y: bHit.ty,
-          z: bz,
-          scale: 0.72 + seededRand(i, 127) * 0.55,
-          sxFactor: 1.05,
-          syFactor: 0.88,
-          type: 'bush',
-          rot: seededRand(i, 131) * Math.PI * 2,
-          leanX: 0,
-          leanZ: 0,
-          tintRand: seededRand(i, 137),
+  const forestCtrl = buildRealisticForestEnvironment(group, samples, preset, {
+    isExcludedFacilityFootprint,
+    onRockCandidate(tx, ty, tz, minDist, i) {
+      if (validRocks.length < 340 && (ty > 3.2 || minDist < 72) && seededRand(i, 79) > 0.66) {
+        validRocks.push({
+          x: tx + (seededRand(i, 83) - 0.5) * 6,
+          y: ty - 0.35,
+          z: tz + (seededRand(i, 89) - 0.5) * 6,
+          sx: 1.15 + seededRand(i, 91) * 2.3,
+          sy: 0.65 + seededRand(i, 93) * 1.1,
+          sz: 1.05 + seededRand(i, 95) * 2.0,
+          rot: seededRand(i, 97) * Math.PI * 2,
+          tint: seededRand(i, 101),
         });
       }
-    }
-
-    // Scatter natural embedded hillside & trackside stratified granite outcrops
-    if (validRocks.length < 340 && (ty > 3.2 || minDist < 72) && seededRand(i, 79) > 0.66) {
-      validRocks.push({
-        x: tx + (seededRand(i, 83) - 0.5) * 6,
-        y: ty - 0.35,
-        z: tz + (seededRand(i, 89) - 0.5) * 6,
-        sx: 1.15 + seededRand(i, 91) * 2.3,
-        sy: 0.65 + seededRand(i, 93) * 1.1,
-        sz: 1.05 + seededRand(i, 95) * 2.0,
-        rot: seededRand(i, 97) * Math.PI * 2,
-        tint: seededRand(i, 101),
-      });
-    }
-  }
-
-  const barkTex = createBarkTextures(256);
-  const barkMat = new THREE.MeshStandardMaterial({
-    map: barkTex.map,
-    normalMap: barkTex.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
-    vertexColors: true,
-    roughness: 0.92,
-    metalness: 0.0,
-    envMapIntensity: 0.42,
+    },
   });
 
-  const pineTex = createFoliageTexture(512, 'pine');
-  const oakTex = createFoliageTexture(512, 'oak');
-  const birchTex = createFoliageTexture(512, 'birch');
-  const bushTex = createFoliageTexture(512, 'bush');
-
-  const foliageOpts = (map) => ({
-    map,
-    alphaTest: 0.34,
-    side: THREE.FrontSide,
-    vertexColors: true,
-    roughness: 0.88,
-    metalness: 0.0,
-    envMapIntensity: 0.52,
-  });
-
-  const pineMat = new THREE.MeshStandardMaterial(foliageOpts(pineTex));
-  const oakMat = new THREE.MeshStandardMaterial(foliageOpts(oakTex));
-  const birchMat = new THREE.MeshStandardMaterial(foliageOpts(birchTex));
-  const bushMat = new THREE.MeshStandardMaterial(foliageOpts(bushTex));
-
-  const pineAssets = buildPineAssetGeometries();
-  const oakAssets = buildOakAssetGeometries();
-  const birchAssets = buildBirchAssetGeometries();
-  const bushGeo = buildBushAssetGeometry();
-
-  const treeBucketMap = new Map();
-  for (const t of validTrees) {
-    const key = `${Math.round(t.x / 580)},${Math.round(t.z / 580)}`;
-    let list = treeBucketMap.get(key);
-    if (!list) {
-      list = [];
-      treeBucketMap.set(key, list);
-    }
-    list.push(t);
-  }
-  const treeGroups = Array.from(treeBucketMap.values());
-  const sceneryInsts = [];
-  const registerSceneryInst = (inst, mult = 1) => {
-    sceneryInsts.push({ inst, maxCount: inst.count, mult });
-  };
-  const dummy = new THREE.Object3D();
-  const paletteTints = [
-    new THREE.Color(0xffffff),
-    new THREE.Color(0xf0f4df),
-    new THREE.Color(0xe1ebd2),
-    new THREE.Color(0xf5edd4),
-    new THREE.Color(0xd2dfc2),
-  ];
-
-  const emitTreeSpecies = (list, assets, crownMat, hasTrunk = true) => {
-    if (!list.length) return;
-    const trunkInst = hasTrunk ? new THREE.InstancedMesh(assets.trunkGeo, barkMat, list.length) : null;
-    const crownInst = new THREE.InstancedMesh(
-      hasTrunk ? assets.crownGeo : assets,
-      crownMat,
-      list.length
-    );
-
-    list.forEach((p, idx) => {
-      const tint = paletteTints[Math.floor(p.tintRand * paletteTints.length) % paletteTints.length];
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(p.leanX, p.rot, p.leanZ, 'YXZ');
-      dummy.scale.set(p.scale * p.sxFactor, p.scale * p.syFactor, p.scale * p.sxFactor);
-      dummy.updateMatrix();
-      if (trunkInst) trunkInst.setMatrixAt(idx, dummy.matrix);
-      crownInst.setMatrixAt(idx, dummy.matrix);
-      crownInst.setColorAt(idx, tint);
-    });
-
-    if (trunkInst) {
-      trunkInst.instanceMatrix.needsUpdate = true;
-      trunkInst.computeBoundingSphere();
-      registerSceneryInst(trunkInst, 1);
-      group.add(trunkInst);
-    }
-    crownInst.instanceMatrix.needsUpdate = true;
-    crownInst.computeBoundingSphere();
-    if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
-    registerSceneryInst(crownInst, 1);
-    group.add(crownInst);
-  };
-
-  for (const qTrees of treeGroups) {
-    if (!qTrees.length) continue;
-    emitTreeSpecies(
-      qTrees.filter((t) => t.type === 'pine'),
-      pineAssets,
-      pineMat,
-      true
-    );
-    emitTreeSpecies(
-      qTrees.filter((t) => t.type === 'oak'),
-      oakAssets,
-      oakMat,
-      true
-    );
-    emitTreeSpecies(
-      qTrees.filter((t) => t.type === 'birch'),
-      birchAssets,
-      birchMat,
-      true
-    );
-    emitTreeSpecies(
-      qTrees.filter((t) => t.type === 'bush'),
-      bushGeo,
-      bushMat,
-      false
-    );
-  }
-
-  // Stratified Granite / Limestone Hillside Boulder Outcrops (380m cell frustum culled)
+  // Stratified Granite / Limestone Hillside Boulder Outcrops (spatial grid frustum culled)
+  let rockTex = null;
   if (validRocks.length > 0) {
     const rockGeo = buildRockAssetGeometry();
-    const rockTex = createRockTexture(256);
+    rockTex = createRockTexture(256);
     const rockMat = new THREE.MeshStandardMaterial({
       map: rockTex,
       vertexColors: true,
@@ -1421,13 +711,16 @@ export function buildLandscapeScenery(group, samples, preset) {
   );
 
   return {
+    stats: forestCtrl.stats,
+    update(elapsedSeconds, cameraPos) {
+      forestCtrl.update(elapsedSeconds, cameraPos);
+    },
     setQuality(level) {
-      const ratio = level === 'low' ? 0.50 : level === 'medium' || level === 'auto' ? 0.80 : 1.0;
-      for (const entry of sceneryInsts) {
-        const groupCount = Math.max(1, Math.round(entry.maxCount / entry.mult));
-        const keptGroups = Math.max(1, Math.min(groupCount, Math.round(groupCount * ratio)));
-        entry.inst.count = Math.min(entry.maxCount, keptGroups * entry.mult);
-      }
+      forestCtrl.setQuality(level);
+    },
+    dispose() {
+      forestCtrl.dispose();
+      rockTex?.dispose();
     },
   };
 }

@@ -19,6 +19,8 @@ import {
   resolveCameraObstruction,
 } from '../src/cameras/chaseCameraSolver.js';
 import { TRACK_PRESETS, buildCircuitCoreData } from '../src/tracks/circuit.js';
+import { buildLandscapeScenery } from '../src/tracks/environmentScenery.js';
+import { TREE_SPECIES, buildBotanicalAssetLibrary } from '../src/tracks/forestEnvironment.js';
 import { createPhysicsWorld } from '../src/physics/physicsWorld.js';
 
 const FRONTEND_DIR = path.resolve(import.meta.dirname, '..');
@@ -617,3 +619,92 @@ test('Geometry Quality & Visual-Collider Parity: valid finite coordinates, non-d
     pw.destroy();
   }
 });
+
+test('Realistic Forest Scenery: all 6 tree species, bushes & grass have valid 4-tier LODs, track clearance, wind & disposal', () => {
+  const lib = buildBotanicalAssetLibrary();
+  for (const sp of TREE_SPECIES) {
+    const entry = lib.trees[sp];
+    assert.ok(entry && entry.variants.length === 2, `${sp} must provide 2 distinct variants`);
+    assert.ok(entry.impostorGeo.index.count === 6, `${sp} impostor must be single billboard quad (6 indices, zero X-cross crease)`);
+    for (const v of entry.variants) {
+      for (const tier of ['lod0', 'lod1', 'lod2']) {
+        for (const geo of [v[tier].trunkGeo, v[tier].crownGeo]) {
+          const pos = geo.attributes.position.array;
+          assert.ok(pos.length > 0 && geo.index.count > 0, `${sp} ${tier} geometry must be non-empty`);
+          for (let i = 0; i < pos.length; i += 1) {
+            assert.ok(Number.isFinite(pos[i]), `${sp} ${tier} vertex coordinate must be finite`);
+          }
+        }
+      }
+      assert.ok(
+        v.lod0.crownGeo.index.count > v.lod1.crownGeo.index.count &&
+          v.lod1.crownGeo.index.count >= v.lod2.crownGeo.index.count,
+        `${sp} LOD triangle counts must strictly decrease LOD0 > LOD1 >= LOD2`
+      );
+      geoDisposeHelper(v);
+    }
+    entry.impostorGeo.dispose();
+  }
+  for (const bv of lib.bushVariants) {
+    assert.ok(bv.lod0.index.count > bv.lod1.index.count);
+    bv.lod0.dispose();
+    bv.lod1.dispose();
+  }
+  assert.ok(lib.grassGeo.index.count === 36, 'Roadside grass tuft must be 3 crossed blade fans');
+  lib.grassGeo.dispose();
+
+  const core = buildCircuitCoreData('gp-circuit');
+  const group = new THREE.Group();
+  const scenery = buildLandscapeScenery(group, core.samples, core.preset);
+  assert.ok(scenery.stats.treeCount >= 1600, `Expected dense woodland >= 1600 trees (got ${scenery.stats.treeCount})`);
+  assert.ok(scenery.stats.bushCount >= 200, `Expected understory shrubs >= 200 (got ${scenery.stats.bushCount})`);
+  assert.ok(scenery.stats.grassCount >= 500, `Expected roadside grass tufts >= 500 (got ${scenery.stats.grassCount})`);
+
+  // Verify every placed vegetation instance stays outside driving road, kerbs, runoff, gravel, & pit lane
+  const forbiddenSurfaces = new Set(['asphalt', 'pitlane', 'kerb', 'runoff_green', 'gravel']);
+  const mat4 = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  let checkedInstances = 0;
+  for (const obj of group.children) {
+    if (!obj.isInstancedMesh || !obj.instanceColor) continue;
+    for (let i = 0; i < obj.count; i += 1) {
+      obj.getMatrixAt(i, mat4);
+      pos.setFromMatrixPosition(mat4);
+      const sInfo = core.getSurfaceInfoAt(pos.x, pos.z);
+      assert.ok(!forbiddenSurfaces.has(sInfo.surface), `Vegetation placed on ${sInfo.surface} at (${pos.x.toFixed(1)}, ${pos.z.toFixed(1)})`);
+      checkedInstances += 1;
+    }
+  }
+  assert.ok(checkedInstances > 2000);
+
+  // Verify LOD distance switching + quality toggles + full GPU cleanup
+  scenery.update(2.4, new THREE.Vector3(640, 12, -410));
+  scenery.setQuality('low');
+  scenery.setQuality('high');
+  scenery.dispose();
+  for (const obj of group.children) {
+    if (obj.geometry) obj.geometry.dispose();
+    if (obj.material) obj.material.dispose();
+  }
+
+  // Verify bundled Poly Haven CC0 forest GLBs, manifest & impostor atlas on disk
+  const treesDir = path.resolve(import.meta.dirname, '../public/models/trees');
+  const treeManifest = JSON.parse(fs.readFileSync(path.join(treesDir, 'manifest.json'), 'utf8'));
+  assert.ok(fs.existsSync(path.join(treesDir, 'tree_impostor_atlas.png')), 'Missing tree_impostor_atlas.png');
+  for (const sp of TREE_SPECIES) {
+    assert.ok(fs.existsSync(path.join(treesDir, `${sp}.glb`)), `Missing ${sp}.glb`);
+    const meta = treeManifest.trees[sp];
+    assert.ok(meta && meta.tris.lod0 > meta.tris.lod1 && meta.tris.lod1 >= meta.tris.lod2, `${sp} GLB manifest LOD tris must strictly decrease`);
+  }
+  for (const pid of ['shrub_01', 'shrub_02', 'fern_02', 'grass_medium_01']) {
+    assert.ok(fs.existsSync(path.join(treesDir, `${pid}.glb`)), `Missing ${pid}.glb`);
+    assert.ok(treeManifest.plants[pid]?.tris > 0, `Missing plant manifest metadata for ${pid}`);
+  }
+});
+
+function geoDisposeHelper(variant) {
+  for (const tier of ['lod0', 'lod1', 'lod2']) {
+    variant[tier].trunkGeo.dispose();
+    variant[tier].crownGeo.dispose();
+  }
+}

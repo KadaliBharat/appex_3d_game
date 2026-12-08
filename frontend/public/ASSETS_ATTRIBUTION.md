@@ -87,3 +87,16 @@ Each vehicle directory contains 13 telemetry-mapped categories (`idle`, `low`, `
 - **`tyre_screech.ogg`**: Derived from `Car Tire Squeal Skid Loop` by Vertigon (`https://opengameart.org/content/car-tire-squeal-skid-loop`, **CC-BY 3.0**).
 - **`tyre_rolling.ogg`, `kerb_rumble.ogg`, `gravel_loop.ogg`, `brake_rasp.ogg`, `collision_light.ogg`, `collision_heavy.ogg`, `nitro_whoosh.ogg`, `tunnel_ir.ogg`**: Derived from `Stunt Rally Sounds` (`terrain1`, `terrain3`, `gravel`, `bump_front`, `bump_rear`, `boost`, `wind`, `crash/04`, `crash/05`, `crash/10`, `crash/screech`, `https://opengameart.org/content/stunt-rally-sounds`, **CC-BY-SA 3.0**) and `Rumble FX` (`https://opengameart.org/content/rumble-fx`, **CC0 1.0**).
 - **`crowd_ambience.ogg`, `tunnel_ambience.ogg`**: Derived from `Background Rumble Noise` (`https://opengameart.org/content/background-rumble-noise`, **CC-BY 3.0**), `Rumble FX` (**CC0 1.0**), and `Stunt Rally` wind bed (**CC-BY-SA 3.0**).
+
+## 6. Photorealistic Forest Foliage, Tree Models & Bark PBR Assets (`frontend/public/models/trees/`, `tools/build_forest_assets.py`)
+All 6 tree species (with multi-tier `LOD0`/`LOD1`/`LOD2` meshes + baked `tree_impostor_atlas.png` for camera-facing `LOD3` billboards) and 4 woodland/roadside undergrowth assets are exported as Draco-compressed `.glb` files derived from **CC0 1.0 Universal (Public Domain)** Poly Haven 3D botanical photogrammetry models and bark scans:
+
+- **`oak.glb`** (`island_tree_01` + `jolcham_oak_bark_01`) — Broad natural canopy Oak, **CC0 1.0** via Poly Haven (`https://polyhaven.com/a/island_tree_01`, `https://polyhaven.com/a/jolcham_oak_bark_01`).
+- **`maple.glb`** (`tree_small_02` + `trident_maple_bark`) — Irregular dense Maple foliage, **CC0 1.0** via Poly Haven (`https://polyhaven.com/a/tree_small_02`, `https://polyhaven.com/a/trident_maple_bark`).
+- **`pine.glb`** (`pine_tree_01` + `pine_bark`) — Tall conifer layered boughs, **CC0 1.0** via Poly Haven (`https://polyhaven.com/a/pine_tree_01`, `https://polyhaven.com/a/pine_bark`).
+- **`birch.glb`** (`island_tree_03` foliage + multi-stem European Silver Birch white-lenticel bark) — Twin-stem Birch, **CC0 1.0** via Poly Haven (`https://polyhaven.com/a/island_tree_03`, `https://polyhaven.com/a/bark_platanus`).
+- **`acacia.glb`** (`island_tree_02` trunk + `jacaranda_tree` compound foliage + `tree_bark_03`) — Flat-topped umbrella Acacia, **CC0 1.0** via Poly Haven (`https://polyhaven.com/a/island_tree_02`, `https://polyhaven.com/a/jacaranda_tree`, `https://polyhaven.com/a/tree_bark_03`).
+- **`cypress.glb`** (`fir_tree_01` + `japanese_cedar_bark`) — Tall narrow columnar Mediterranean Cypress, **CC0 1.0** via Poly Haven (`https://polyhaven.com/a/fir_tree_01`, `https://polyhaven.com/a/japanese_cedar_bark`).
+- **`shrub_01.glb` & `shrub_02.glb`** — Woodland broadleaf bushes textured with Poly Haven `island_tree_01` & `tree_small_02` botanical sprig bakes, **CC0 1.0**.
+- **`fern_02.glb` & `grass_medium_01.glb`** — Decimated Poly Haven photogrammetry woodland fern rosette (`219` tris) & roadside wild grass clusters (`322` tris), **CC0 1.0** via Poly Haven (`https://polyhaven.com/a/fern_02`, `https://polyhaven.com/a/grass_medium_01`).
+- **`tree_impostor_atlas.png` (`1536x1024`, `3x2`)** — Direct orthographic RGBA renders of the 6 finished `LOD0` `.glb` trees for seamless `LOD3` cylindrical billboards.

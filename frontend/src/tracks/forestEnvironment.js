@@ -1,0 +1,1753 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import {
+  ATLAS_SPECIES_ORDER,
+  createBarkTextures,
+  createFoliageTexture,
+  createTreeImpostorAtlasTexture,
+} from './pbrTextures.js';
+import { sampleTerrainHillHeight, seededRand } from './circuitData.js';
+
+export const TREE_SPECIES = ATLAS_SPECIES_ORDER;
+export const LOD_THRESHOLDS = Object.freeze({
+  lod0Max: 120,
+  lod1Max: 245,
+  lod2Max: 410,
+  shadowMax: 72,
+  bushMax: 210,
+  grassMax: 135,
+  hysteresis: 16,
+});
+
+const _tmpTan = new THREE.Vector3();
+const _tmpRef = new THREE.Vector3();
+const _tmpSide = new THREE.Vector3();
+const _tmpBi = new THREE.Vector3();
+const _tmpColA = new THREE.Color();
+const _tmpColB = new THREE.Color();
+const _tmpColC = new THREE.Color();
+const _clEuler = new THREE.Euler();
+const _clQuat = new THREE.Quaternion();
+const _clVec = new THREE.Vector3();
+
+function createEmptyGeoBuf() {
+  return { pos: [], norm: [], uv: [], col: [], idx: [] };
+}
+
+function finalizeGeoBuf(buf) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.norm, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(buf.uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(buf.col, 3));
+  geo.setIndex(buf.idx);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Extrudes a tapered trunk or branch limb along control points with basal root buttress flare.
+ */
+function pushTaperedLimb(buf, pts, radii, radialSegs, colBaseHex, colTopHex, uvScaleY = 1.6, seed = 1) {
+  const baseVert = buf.pos.length / 3;
+  _tmpColA.setHex(colBaseHex);
+  _tmpColB.setHex(colTopHex);
+
+  let lenAccum = 0;
+  for (let i = 0; i < pts.length; i += 1) {
+    const p = pts[i];
+    const pPrev = pts[Math.max(0, i - 1)];
+    const pNext = pts[Math.min(pts.length - 1, i + 1)];
+    _tmpTan.set(pNext[0] - pPrev[0], pNext[1] - pPrev[1], pNext[2] - pPrev[2]);
+    if (_tmpTan.lengthSq() < 1e-6) _tmpTan.set(0, 1, 0);
+    _tmpTan.normalize();
+
+    if (i > 0) {
+      lenAccum += Math.hypot(p[0] - pPrev[0], p[1] - pPrev[1], p[2] - pPrev[2]);
+    }
+    _tmpRef.set(Math.abs(_tmpTan.y) > 0.92 ? 1 : 0, Math.abs(_tmpTan.y) > 0.92 ? 0 : 1, 0);
+    _tmpSide.crossVectors(_tmpRef, _tmpTan).normalize();
+    _tmpBi.crossVectors(_tmpTan, _tmpSide).normalize();
+
+    const t = i / Math.max(1, pts.length - 1);
+    _tmpColC.copy(_tmpColA).lerp(_tmpColB, t);
+    const rad = radii[i];
+    const isRootRing = i <= 1;
+
+    for (let s = 0; s <= radialSegs; s += 1) {
+      const uFrac = s / radialSegs;
+      const ang = uFrac * Math.PI * 2;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const fluted = isRootRing
+        ? 1.0 + (1 - i * 0.45) * 0.20 * Math.sin(ang * 4 + seed)
+        : 1.0 + 0.05 * Math.cos(ang * 3 + i + seed);
+      const r = rad * fluted;
+
+      const nx = _tmpSide.x * ca + _tmpBi.x * sa;
+      const ny = _tmpSide.y * ca + _tmpBi.y * sa;
+      const nz = _tmpSide.z * ca + _tmpBi.z * sa;
+
+      buf.pos.push(p[0] + nx * r, p[1] + ny * r, p[2] + nz * r);
+      buf.norm.push(nx, ny, nz);
+      buf.uv.push(uFrac * 2.0, lenAccum * uvScaleY * 0.25);
+      buf.col.push(_tmpColC.r, _tmpColC.g, _tmpColC.b);
+    }
+  }
+
+  const ringStride = radialSegs + 1;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    for (let s = 0; s < radialSegs; s += 1) {
+      const a = baseVert + i * ringStride + s;
+      const b = a + 1;
+      const c = a + ringStride;
+      const d = c + 1;
+      buf.idx.push(a, c, b, b, c, d);
+    }
+  }
+}
+
+/**
+ * Appends a cupped front+back botanical foliage spray with spherical crown normals and radial AO.
+ */
+function pushArchedCluster(
+  buf,
+  {
+    cx,
+    cy,
+    cz,
+    yaw = 0,
+    pitch = 0,
+    roll = 0,
+    w = 2.2,
+    h = 2.0,
+    arch = 0.34,
+    crownCenterY = 4.8,
+    crownRadius = 2.8,
+    aoInner = 0.56,
+    aoOuter = 1.08,
+    tintHex = 0xffffff,
+  }
+) {
+  _clEuler.set(pitch, yaw, roll, 'YXZ');
+  _clQuat.setFromEuler(_clEuler);
+  _tmpColA.setHex(tintHex);
+
+  const corners = [
+    [-0.5, -0.5, 0, 0, -0.4],
+    [0.5, -0.5, 1, 0, -0.4],
+    [0.5, 0.5, 1, 1, -0.4],
+    [-0.5, 0.5, 0, 1, -0.4],
+    [0.0, 0.0, 0.5, 0.5, 0.28],
+  ];
+  const verts = [];
+  for (let vi = 0; vi < corners.length; vi += 1) {
+    const [lu, lv, uf, vf, cupScale] = corners[vi];
+    _clVec.set(lu * w, lv * h, cupScale * arch).applyQuaternion(_clQuat);
+
+    const wx = cx + _clVec.x;
+    const wy = cy + _clVec.y;
+    const wz = cz + _clVec.z;
+
+    const dy = wy - crownCenterY;
+    let nx = wx * 0.86;
+    let ny = dy * 1.12 + crownRadius * 0.44;
+    let nz = wz * 0.86;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    nx /= nLen;
+    ny /= nLen;
+    nz /= nLen;
+
+    const radial = Math.min(1, Math.hypot(wx, dy * 0.82, wz) / Math.max(0.5, crownRadius));
+    const skyBias = Math.max(0, Math.min(1, (dy / Math.max(0.5, crownRadius)) * 0.48 + 0.56));
+    const ao = aoInner + (aoOuter - aoInner) * Math.max(0, Math.min(1, radial * 0.56 + skyBias * 0.44));
+
+    verts.push({
+      wx,
+      wy,
+      wz,
+      nx,
+      ny,
+      nz,
+      u: uf,
+      v: vf,
+      r: _tmpColA.r * ao,
+      g: _tmpColA.g * ao,
+      b: _tmpColA.b * ao,
+    });
+  }
+
+  const frontBase = buf.pos.length / 3;
+  for (const v of verts) {
+    buf.pos.push(v.wx, v.wy, v.wz);
+    buf.norm.push(v.nx, v.ny, v.nz);
+    buf.uv.push(v.u, v.v);
+    buf.col.push(v.r, v.g, v.b);
+  }
+  buf.idx.push(
+    frontBase + 0, frontBase + 1, frontBase + 4,
+    frontBase + 1, frontBase + 2, frontBase + 4,
+    frontBase + 2, frontBase + 3, frontBase + 4,
+    frontBase + 3, frontBase + 0, frontBase + 4
+  );
+
+  const backBase = buf.pos.length / 3;
+  for (const v of verts) {
+    buf.pos.push(v.wx, v.wy, v.wz);
+    buf.norm.push(v.nx, v.ny, v.nz);
+    buf.uv.push(v.u, v.v);
+    buf.col.push(v.r * 0.94, v.g * 0.95, v.b * 0.95);
+  }
+  buf.idx.push(
+    backBase + 0, backBase + 4, backBase + 1,
+    backBase + 1, backBase + 4, backBase + 2,
+    backBase + 2, backBase + 4, backBase + 3,
+    backBase + 3, backBase + 4, backBase + 0
+  );
+}
+
+/**
+ * Builds single camera-facing cylindrical billboard unit quad (2 tris = 6 indices, zero X-cross seam).
+ */
+function buildImpostorGeometry(width = 1.0, height = 1.0) {
+  const buf = createEmptyGeoBuf();
+  const hw = width * 0.5;
+  const corners = [
+    [-hw, -height * 0.02, 0, 0],
+    [hw, -height * 0.02, 1, 0],
+    [hw, height * 0.98, 1, 1],
+    [-hw, height * 0.98, 0, 1],
+  ];
+  for (const [lx, y, u, v] of corners) {
+    buf.pos.push(lx, y, 0);
+    buf.norm.push(0, 0.72, 0.69);
+    buf.uv.push(u, v);
+    buf.col.push(1, 1, 1);
+  }
+  buf.idx.push(0, 1, 2, 0, 2, 3);
+  return finalizeGeoBuf(buf);
+}
+
+function buildTrunkBranchHierarchy(trunkPts, trunkRadii, boughs, detailLevel, colBase, colTop, seed) {
+  const trunkBuf = createEmptyGeoBuf();
+  const radialSegs = detailLevel === 0 ? 7 : detailLevel === 1 ? 5 : 4;
+  const pts =
+    detailLevel === 2
+      ? [trunkPts[0], trunkPts[Math.floor(trunkPts.length * 0.5)], trunkPts[trunkPts.length - 1]]
+      : trunkPts;
+  const rads =
+    detailLevel === 2
+      ? [trunkRadii[0], trunkRadii[Math.floor(trunkRadii.length * 0.5)], trunkRadii[trunkRadii.length - 1]]
+      : trunkRadii;
+  pushTaperedLimb(trunkBuf, pts, rads, radialSegs, colBase, colTop, 2.0, seed);
+
+  if (detailLevel <= 1) {
+    const branchSegs = detailLevel === 0 ? 5 : 4;
+    boughs.forEach((bough, bIdx) => {
+      pushTaperedLimb(trunkBuf, bough.pts, bough.radii, branchSegs, colBase, colTop, 1.5, seed + bIdx * 5);
+      if (detailLevel === 0 && bough.twigs) {
+        bough.twigs.forEach((twig, tIdx) => {
+          pushTaperedLimb(trunkBuf, twig.pts, twig.radii, 4, colTop, colTop, 1.2, seed + bIdx * 11 + tIdx);
+        });
+      }
+    });
+  }
+  return finalizeGeoBuf(trunkBuf);
+}
+
+function buildMultiLobeCrown(lobes, crownCenterY, crownRadius, detailLevel, seedShift = 0) {
+  const crownBuf = createEmptyGeoBuf();
+  let seedIdx = seedShift;
+  const countFactor = detailLevel === 0 ? 1.0 : detailLevel === 1 ? 0.45 : 0.22;
+  const sizeBoost = detailLevel === 0 ? 1.0 : detailLevel === 1 ? 1.24 : 1.46;
+
+  for (const lobe of lobes) {
+    const n = Math.max(1, Math.round(lobe.n * countFactor));
+    for (let k = 0; k < n; k += 1) {
+      seedIdx += 1;
+      const a = (k / n) * Math.PI * 2 + seededRand(seedIdx, 7) * 0.7;
+      const rad = lobe.r * (0.45 + seededRand(seedIdx, 11) * 0.65);
+      pushArchedCluster(crownBuf, {
+        cx: lobe.cx + Math.cos(a) * rad,
+        cy: lobe.cy + (seededRand(seedIdx, 13) - 0.45) * (lobe.dy ?? 1.0),
+        cz: lobe.cz + Math.sin(a) * rad,
+        yaw: a + seededRand(seedIdx, 19) * 0.9,
+        pitch: (lobe.pitchBase ?? 0) + (seededRand(seedIdx, 23) - 0.5) * (lobe.pitchVar ?? 0.8),
+        roll: (seededRand(seedIdx, 29) - 0.5) * 0.45,
+        w: lobe.w * sizeBoost * (0.86 + seededRand(seedIdx, 31) * 0.28),
+        h: lobe.h * sizeBoost * (0.86 + seededRand(seedIdx, 37) * 0.28),
+        arch: lobe.arch ?? 0.40,
+        crownCenterY,
+        crownRadius,
+        aoInner: 0.58,
+        aoOuter: 1.08,
+      });
+    }
+  }
+  return finalizeGeoBuf(crownBuf);
+}
+
+function buildOakVariant(variant, detailLevel) {
+  const spread = variant === 0 ? 1.0 : 0.88;
+  const hScale = variant === 0 ? 1.0 : 1.14;
+  const trunkPts = [
+    [0, -0.55, 0],
+    [0.03, 0.35, -0.02],
+    [0.08 * (variant ? -1 : 1), 1.45 * hScale, 0.05],
+    [-0.04, 2.55 * hScale, 0.07],
+  ];
+  const trunkRadii = [0.36, 0.24, 0.19, 0.145];
+  const boughs = [
+    {
+      pts: [[-0.02, 2.3 * hScale, 0.05], [0.58 * spread, 3.2 * hScale, 0.42 * spread], [1.18 * spread, 3.9 * hScale, 0.78 * spread]],
+      radii: [0.115, 0.072, 0.028],
+      twigs: [{ pts: [[0.85 * spread, 3.55 * hScale, 0.58 * spread], [1.35 * spread, 4.35 * hScale, 0.25 * spread]], radii: [0.038, 0.015] }],
+    },
+    {
+      pts: [[-0.02, 2.35 * hScale, 0.04], [-0.62 * spread, 3.3 * hScale, 0.32 * spread], [-1.25 * spread, 4.05 * hScale, 0.52 * spread]],
+      radii: [0.11, 0.068, 0.026],
+      twigs: [{ pts: [[-0.85 * spread, 3.65 * hScale, 0.40 * spread], [-1.15 * spread, 4.55 * hScale, -0.15 * spread]], radii: [0.036, 0.014] }],
+    },
+    {
+      pts: [[-0.02, 2.4 * hScale, 0.02], [0.24 * spread, 3.4 * hScale, -0.64 * spread], [0.52 * spread, 4.25 * hScale, -1.25 * spread]],
+      radii: [0.105, 0.065, 0.025],
+    },
+    {
+      pts: [[-0.03, 2.45 * hScale, 0.02], [-0.32 * spread, 3.7 * hScale, -0.24 * spread], [-0.48 * spread, 4.7 * hScale, -0.45 * spread]],
+      radii: [0.095, 0.058, 0.024],
+    },
+  ];
+  const lobes = [
+    { cx: 0, cy: 5.0 * hScale, cz: 0, w: 2.95 * spread, h: 2.60, n: 8, r: 0.96 },
+    { cx: 1.52 * spread, cy: 4.15 * hScale, cz: 0.92 * spread, w: 2.65 * spread, h: 2.25, n: 7, r: 0.88 },
+    { cx: -1.48 * spread, cy: 4.25 * hScale, cz: 0.62 * spread, w: 2.62 * spread, h: 2.25, n: 7, r: 0.84 },
+    { cx: 0.54 * spread, cy: 4.35 * hScale, cz: -1.38 * spread, w: 2.60 * spread, h: 2.25, n: 7, r: 0.84 },
+    { cx: -0.62 * spread, cy: 4.50 * hScale, cz: -1.08 * spread, w: 2.52 * spread, h: 2.18, n: 6, r: 0.80 },
+    { cx: -0.25, cy: 6.0 * hScale, cz: -0.18, w: 2.50 * spread, h: 2.12, n: 6, r: 0.74 },
+  ];
+  return {
+    trunkGeo: buildTrunkBranchHierarchy(trunkPts, trunkRadii, boughs, detailLevel, 0x9c9d89, 0xb8ad9c, 21 + variant * 13),
+    crownGeo: buildMultiLobeCrown(lobes, 4.7 * hScale, 3.35, detailLevel, variant * 101),
+  };
+}
+
+function buildMapleVariant(variant, detailLevel) {
+  const wScale = variant === 0 ? 1.0 : 0.90;
+  const hScale = variant === 0 ? 1.0 : 1.12;
+  const trunkPts = [
+    [0, -0.55, 0],
+    [-0.02, 0.35, 0.02],
+    [0.04, 1.55 * hScale, -0.02],
+    [0.01, 2.75 * hScale, 0.03],
+  ];
+  const trunkRadii = [0.29, 0.20, 0.155, 0.12];
+  const boughs = [
+    { pts: [[0.01, 2.45 * hScale, 0.02], [0.46, 3.7 * hScale, 0.34], [0.85, 4.8 * hScale, 0.56]], radii: [0.095, 0.056, 0.022] },
+    { pts: [[0.01, 2.50 * hScale, 0.02], [-0.48, 3.8 * hScale, 0.25], [-0.88, 4.9 * hScale, 0.42]], radii: [0.092, 0.054, 0.022] },
+    { pts: [[0.01, 2.55 * hScale, 0.02], [0.16, 3.9 * hScale, -0.50], [0.32, 5.05 * hScale, -0.84]], radii: [0.090, 0.054, 0.022] },
+    { pts: [[0.01, 2.60 * hScale, 0.02], [-0.22, 4.1 * hScale, -0.26], [-0.30, 5.45 * hScale, -0.40]], radii: [0.088, 0.050, 0.020] },
+  ];
+  const lobes = [
+    { cx: 0, cy: 5.35 * hScale, cz: 0, w: 2.85 * wScale, h: 2.52, n: 8, r: 0.88 },
+    { cx: 1.08 * wScale, cy: 4.75 * hScale, cz: 0.74 * wScale, w: 2.45 * wScale, h: 2.22, n: 7, r: 0.76 },
+    { cx: -1.10 * wScale, cy: 4.82 * hScale, cz: 0.50 * wScale, w: 2.42 * wScale, h: 2.20, n: 7, r: 0.76 },
+    { cx: 0.40 * wScale, cy: 4.95 * hScale, cz: -1.04 * wScale, w: 2.42 * wScale, h: 2.20, n: 6, r: 0.74 },
+    { cx: -0.28, cy: 6.45 * hScale, cz: 0.14, w: 2.30 * wScale, h: 2.08, n: 7, r: 0.66 },
+  ];
+  return {
+    trunkGeo: buildTrunkBranchHierarchy(trunkPts, trunkRadii, boughs, detailLevel, 0xa29c8e, 0xbfb4a6, 41 + variant * 17),
+    crownGeo: buildMultiLobeCrown(lobes, 5.25 * hScale, 3.05, detailLevel, 240 + variant * 89),
+  };
+}
+
+function buildPineVariant(variant, detailLevel) {
+  const highCrown = variant === 1;
+  const hScale = highCrown ? 1.14 : 1.0;
+  const trunkPts = [
+    [0, -0.55, 0],
+    [0.02, 0.35, 0.01],
+    [0.04, 2.5 * hScale, 0.03],
+    [-0.03, 5.1 * hScale, 0.05],
+    [-0.05, 7.6 * hScale, -0.02],
+    [0.01, 9.2 * hScale, 0.01],
+  ];
+  const trunkRadii = [0.26, 0.19, 0.14, 0.10, 0.055, 0.018];
+  const boughs = [];
+  for (let k = 0; k < 6; k += 1) {
+    const a = k * 2.25 + variant * 0.9;
+    const by = (highCrown ? 2.8 : 1.7) + k * 0.85 * hScale;
+    const len = 0.88 - k * 0.07;
+    boughs.push({
+      pts: [[0, by, 0], [Math.cos(a) * len * 0.5, by - 0.08, Math.sin(a) * len * 0.5], [Math.cos(a) * len, by - 0.20, Math.sin(a) * len]],
+      radii: [0.055, 0.032, 0.014],
+    });
+  }
+
+  const crownBuf = createEmptyGeoBuf();
+  const baseStartY = highCrown ? 2.65 : 1.80;
+  const tiers = [
+    { y: baseStartY, radius: 1.65, count: 6, sizeW: 2.85, sizeH: 2.02, pitch: 0.42, aoInner: 0.62 },
+    { y: baseStartY + 1.05, radius: 1.48, count: 5, sizeW: 2.62, sizeH: 1.90, pitch: 0.38, aoInner: 0.65 },
+    { y: baseStartY + 2.15, radius: 1.28, count: 5, sizeW: 2.38, sizeH: 1.78, pitch: 0.34, aoInner: 0.69 },
+    { y: baseStartY + 3.25, radius: 1.05, count: 4, sizeW: 2.08, sizeH: 1.64, pitch: 0.30, aoInner: 0.73 },
+    { y: baseStartY + 4.30, radius: 0.82, count: 4, sizeW: 1.78, sizeH: 1.46, pitch: 0.26, aoInner: 0.77 },
+    { y: baseStartY + 5.30, radius: 0.58, count: 3, sizeW: 1.46, sizeH: 1.28, pitch: 0.22, aoInner: 0.81 },
+    { y: baseStartY + 6.20, radius: 0.34, count: 3, sizeW: 1.15, sizeH: 1.08, pitch: 0.16, aoInner: 0.85 },
+  ];
+  const densityMul = detailLevel === 0 ? 1.0 : detailLevel === 1 ? 0.56 : 0.28;
+  const wMul = detailLevel === 0 ? 1.0 : detailLevel === 1 ? 1.22 : 1.46;
+
+  tiers.forEach((tier, tIdx) => {
+    if (detailLevel === 2 && tIdx % 2 === 1) return;
+    const c = Math.max(1, Math.round(tier.count * densityMul));
+    for (let b = 0; b < c; b += 1) {
+      if (detailLevel === 0 && seededRand(tIdx * 19 + b, 31 + variant) < 0.12) continue;
+      const ang = (b / c) * Math.PI * 2 + tIdx * 0.78 + seededRand(tIdx * 13 + b, 3 + variant) * 0.42;
+      const rJit = tier.radius * (0.82 + seededRand(tIdx * 17 + b, 5 + variant) * 0.34);
+      pushArchedCluster(crownBuf, {
+        cx: Math.cos(ang) * rJit,
+        cy: tier.y + (seededRand(b, tIdx + 9 + variant) - 0.5) * 0.32,
+        cz: Math.sin(ang) * rJit,
+        yaw: -ang + Math.PI * 0.5,
+        pitch: -0.60 + tier.pitch,
+        roll: (seededRand(tIdx + b, 19 + variant) - 0.5) * 0.28,
+        w: tier.sizeW * wMul,
+        h: tier.sizeH * wMul,
+        arch: 0.38,
+        crownCenterY: 5.4 * hScale,
+        crownRadius: 3.5,
+        aoInner: tier.aoInner,
+        aoOuter: 1.08,
+      });
+    }
+    const vAng = tIdx * 1.18 + variant;
+    pushArchedCluster(crownBuf, {
+      cx: Math.cos(vAng) * tier.radius * 0.26,
+      cy: tier.y + 0.36,
+      cz: Math.sin(vAng) * tier.radius * 0.26,
+      yaw: vAng,
+      pitch: 0.15,
+      roll: 0.12,
+      w: tier.sizeW * 0.92 * wMul,
+      h: tier.sizeH * 1.02 * wMul,
+      arch: 0.26,
+      crownCenterY: 5.4 * hScale,
+      crownRadius: 3.5,
+      aoInner: tier.aoInner * 0.95,
+      aoOuter: 1.05,
+    });
+  });
+
+  const apexY = highCrown ? 9.1 : 8.4;
+  for (let s = 0; s < (detailLevel === 2 ? 1 : 3); s += 1) {
+    pushArchedCluster(crownBuf, {
+      cx: (seededRand(s, 7 + variant) - 0.5) * 0.12,
+      cy: apexY + s * 0.35,
+      cz: (seededRand(s, 11 + variant) - 0.5) * 0.12,
+      yaw: s * 1.05,
+      pitch: 0.08,
+      roll: (s - 1) * 0.14,
+      w: (0.98 - s * 0.14) * wMul,
+      h: (1.24 - s * 0.16) * wMul,
+      arch: 0.22,
+      crownCenterY: 5.4 * hScale,
+      crownRadius: 3.5,
+      aoInner: 0.84,
+      aoOuter: 1.10,
+    });
+  }
+
+  return {
+    trunkGeo: buildTrunkBranchHierarchy(trunkPts, trunkRadii, boughs, detailLevel, 0xa89b90, 0xc9bdb2, 11 + variant * 19),
+    crownGeo: finalizeGeoBuf(crownBuf),
+  };
+}
+
+function buildBirchVariant(variant, detailLevel) {
+  const trunkBuf = createEmptyGeoBuf();
+  const stemCount = variant === 0 ? 2 : 3;
+  const segs = detailLevel === 0 ? 6 : detailLevel === 1 ? 5 : 4;
+  for (let s = 0; s < stemCount; s += 1) {
+    const a = (s / stemCount) * Math.PI * 2 + 0.4 + variant * 0.7;
+    const ox = Math.cos(a) * (s === 0 ? 0.05 : 0.16);
+    const oz = Math.sin(a) * (s === 0 ? 0.05 : 0.16);
+    const topR = s === 0 ? 0.22 : 0.46;
+    const hMax = s === 0 ? 7.2 : 6.1 - s * 0.4;
+    const pts =
+      detailLevel === 2
+        ? [
+            [0, -0.55, 0],
+            [ox + Math.cos(a) * topR * 0.5, hMax * 0.5, oz + Math.sin(a) * topR * 0.5],
+            [ox + Math.cos(a) * topR * 0.8, hMax, oz + Math.sin(a) * topR * 0.8],
+          ]
+        : [
+            [0, -0.55, 0],
+            [ox * 0.5, 0.4, oz * 0.5],
+            [ox + Math.cos(a) * topR * 0.45, hMax * 0.36, oz + Math.sin(a) * topR * 0.45],
+            [ox + Math.cos(a) * topR, hMax * 0.70, oz + Math.sin(a) * topR],
+            [ox + Math.cos(a) * topR * 0.75, hMax, oz + Math.sin(a) * topR * 0.75],
+          ];
+    const r0 = s === 0 ? 0.175 : 0.115;
+    const rads = detailLevel === 2 ? [r0, r0 * 0.5, 0.02] : [r0, r0 * 0.74, r0 * 0.56, r0 * 0.36, 0.018];
+    pushTaperedLimb(trunkBuf, pts, rads, segs, 0xb8b8ae, 0xf7f5ef, 2.2, 51 + variant * 13 + s * 7);
+  }
+
+  const crownBuf = createEmptyGeoBuf();
+  const total = detailLevel === 0 ? 28 : detailLevel === 1 ? 12 : 4;
+  const wScale = detailLevel === 0 ? 1.0 : detailLevel === 1 ? 1.24 : 1.52;
+  for (let i = 0; i < total; i += 1) {
+    const t = i / Math.max(1, total - 1);
+    const ang = i * 2.39996 + variant * 1.1;
+    const rad = 0.42 + Math.sin(t * Math.PI) * 1.04;
+    pushArchedCluster(crownBuf, {
+      cx: Math.cos(ang) * rad,
+      cy: 3.3 + t * 4.7 + (seededRand(i, 41 + variant) - 0.5) * 0.45,
+      cz: Math.sin(ang) * rad,
+      yaw: ang,
+      pitch: (seededRand(i, 43 + variant) - 0.5) * 0.75,
+      roll: (seededRand(i, 47 + variant) - 0.5) * 0.42,
+      w: (1.92 - t * 0.44) * wScale,
+      h: (1.82 - t * 0.36) * wScale,
+      arch: 0.32,
+      crownCenterY: 5.5,
+      crownRadius: 2.75,
+      aoInner: 0.68,
+      aoOuter: 1.09,
+    });
+  }
+  return { trunkGeo: finalizeGeoBuf(trunkBuf), crownGeo: finalizeGeoBuf(crownBuf) };
+}
+
+function buildAcaciaVariant(variant, detailLevel) {
+  const spread = variant === 0 ? 1.05 : 0.92;
+  const lean = variant === 0 ? 0.32 : -0.28;
+  const trunkPts = [
+    [0, -0.55, 0],
+    [lean * 0.25, 0.65, 0.08],
+    [lean * 0.8, 1.95, -0.10],
+    [lean * 1.1, 3.05, 0.04],
+  ];
+  const trunkRadii = [0.30, 0.21, 0.16, 0.125];
+  const boughs = [
+    { pts: [[lean * 1.05, 2.85, 0.04], [lean + 1.15 * spread, 4.0, 0.65], [lean + 2.25 * spread, 4.7, 1.18]], radii: [0.092, 0.055, 0.02] },
+    { pts: [[lean * 1.05, 2.90, 0.02], [lean - 1.20 * spread, 4.1, 0.45], [lean - 2.35 * spread, 4.75, 0.85]], radii: [0.090, 0.054, 0.02] },
+    { pts: [[lean * 1.05, 2.90, 0.02], [lean + 0.35, 4.15, -1.25 * spread], [lean + 0.62, 4.82, -2.30 * spread]], radii: [0.088, 0.052, 0.02] },
+    { pts: [[lean * 1.05, 2.95, 0.02], [lean - 0.55, 4.25, -1.10 * spread], [lean - 0.92, 4.95, -1.95 * spread]], radii: [0.084, 0.048, 0.018] },
+  ];
+
+  const crownBuf = createEmptyGeoBuf();
+  const count = detailLevel === 0 ? 32 : detailLevel === 1 ? 12 : 4;
+  const wScale = detailLevel === 0 ? 1.0 : detailLevel === 1 ? 1.28 : 1.62;
+  for (let i = 0; i < count; i += 1) {
+    const ringFrac = i / Math.max(1, count - 1);
+    const a = i * 2.39996 + variant * 0.9;
+    const rad = Math.pow(ringFrac, 0.55) * 3.15 * spread;
+    const isOuter = ringFrac > 0.35;
+    pushArchedCluster(crownBuf, {
+      cx: lean + Math.cos(a) * rad,
+      cy: (isOuter ? 4.88 : 5.22) + (seededRand(i, 53 + variant) - 0.5) * 0.36,
+      cz: Math.sin(a) * rad,
+      yaw: a,
+      pitch: Math.PI * 0.42 + (seededRand(i, 59 + variant) - 0.5) * 0.24,
+      roll: (seededRand(i, 61 + variant) - 0.5) * 0.22,
+      w: (2.60 - ringFrac * 0.42) * wScale,
+      h: (2.20 - ringFrac * 0.32) * wScale,
+      arch: 0.22,
+      crownCenterY: 4.95,
+      crownRadius: 3.9,
+      aoInner: 0.62,
+      aoOuter: 1.08,
+    });
+  }
+  return {
+    trunkGeo: buildTrunkBranchHierarchy(trunkPts, trunkRadii, boughs, detailLevel, 0x9b9485, 0xb7af9d, 71 + variant * 11),
+    crownGeo: finalizeGeoBuf(crownBuf),
+  };
+}
+
+function buildCypressVariant(variant, detailLevel) {
+  const hScale = variant === 0 ? 1.0 : 1.15;
+  const trunkPts = [
+    [0, -0.55, 0],
+    [0.01, 1.5 * hScale, 0.01],
+    [-0.02, 5.2 * hScale, -0.01],
+    [0.01, 8.8 * hScale, 0.01],
+  ];
+  const trunkRadii = [0.24, 0.16, 0.09, 0.02];
+  const boughs = [
+    { pts: [[0, 2.2 * hScale, 0], [0.28, 3.8 * hScale, 0.22]], radii: [0.045, 0.014] },
+    { pts: [[0, 3.5 * hScale, 0], [-0.26, 5.1 * hScale, -0.20]], radii: [0.042, 0.012] },
+    { pts: [[0, 4.8 * hScale, 0], [0.22, 6.5 * hScale, -0.22]], radii: [0.038, 0.012] },
+  ];
+
+  const crownBuf = createEmptyGeoBuf();
+  const count = detailLevel === 0 ? 30 : detailLevel === 1 ? 11 : 4;
+  const wScale = detailLevel === 0 ? 1.0 : detailLevel === 1 ? 1.24 : 1.55;
+  for (let i = 0; i < count; i += 1) {
+    const t = i / Math.max(1, count - 1);
+    const a = i * 2.39996 + variant * 1.4;
+    const radEnv = Math.sin(Math.pow(t, 0.72) * Math.PI) * 0.62 + 0.10;
+    const y = (1.55 + t * 7.8) * hScale;
+    pushArchedCluster(crownBuf, {
+      cx: Math.cos(a) * radEnv * 0.75,
+      cy: y,
+      cz: Math.sin(a) * radEnv * 0.75,
+      yaw: a,
+      pitch: (seededRand(i, 83 + variant) - 0.5) * 0.28,
+      roll: (seededRand(i, 89 + variant) - 0.5) * 0.20,
+      w: (1.44 - t * 0.58) * wScale,
+      h: (2.25 - t * 0.65) * wScale,
+      arch: 0.28,
+      crownCenterY: 5.5 * hScale,
+      crownRadius: 1.85,
+      aoInner: 0.64,
+      aoOuter: 1.06,
+    });
+  }
+  return {
+    trunkGeo: buildTrunkBranchHierarchy(trunkPts, trunkRadii, boughs, detailLevel, 0x8d8273, 0xa89c8b, 83 + variant * 13),
+    crownGeo: finalizeGeoBuf(crownBuf),
+  };
+}
+
+function buildBushVariant(variant, detailLevel) {
+  const buf = createEmptyGeoBuf();
+  const count = detailLevel === 0 ? 14 : 5;
+  const wScale = detailLevel === 0 ? 1.0 : 1.32;
+  for (let i = 0; i < count; i += 1) {
+    const a = (i / count) * Math.PI * 2 + seededRand(i, 61 + variant) * 0.45;
+    const isTop = i >= Math.floor(count * 0.65);
+    const rad = isTop ? 0.28 : variant === 0 ? 0.72 : 0.56;
+    pushArchedCluster(buf, {
+      cx: Math.cos(a) * rad,
+      cy: isTop ? 0.98 : 0.48 + seededRand(i, 67 + variant) * 0.26,
+      cz: Math.sin(a) * rad,
+      yaw: a,
+      pitch: (isTop ? -0.35 : 0.08) + (seededRand(i, 71 + variant) - 0.5) * 0.35,
+      roll: (seededRand(i, 73 + variant) - 0.5) * 0.35,
+      w: (isTop ? 1.58 : 1.86) * wScale,
+      h: (isTop ? 1.22 : 1.44) * wScale,
+      arch: 0.32,
+      crownCenterY: 0.62,
+      crownRadius: 1.65,
+      aoInner: 0.64,
+      aoOuter: 1.06,
+    });
+  }
+  return finalizeGeoBuf(buf);
+}
+
+/**
+ * Multi-blade crossed roadside grass/herb tussock anchored slightly below Y=0 so UV v=0 grounds into terrain.
+ */
+function buildRoadsideGrassGeometry() {
+  const buf = createEmptyGeoBuf();
+  for (let k = 0; k < 3; k += 1) {
+    const yaw = (k / 3) * Math.PI + 0.22;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const nx = -s;
+    const nz = c;
+    const hw = 0.85;
+    const h = 0.82;
+    const base = buf.pos.length / 3;
+    const corners = [
+      [-hw, -0.06, 0, 0],
+      [hw, -0.06, 1, 0],
+      [hw * 1.08, h, 1, 1],
+      [-hw * 1.08, h, 0, 1],
+    ];
+    for (const [lx, y, u, v] of corners) {
+      buf.pos.push(lx * c, y, lx * s);
+      buf.norm.push(nx, 0.72, nz);
+      buf.uv.push(u, v);
+      const shade = v > 0.5 ? 1.0 : 0.62;
+      buf.col.push(shade, shade, shade);
+    }
+    buf.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    const rBase = buf.pos.length / 3;
+    for (const [lx, y, u, v] of corners) {
+      buf.pos.push(lx * c, y, lx * s);
+      buf.norm.push(-nx, 0.72, -nz);
+      buf.uv.push(u, v);
+      const shade = v > 0.5 ? 0.96 : 0.60;
+      buf.col.push(shade, shade, shade);
+    }
+    buf.idx.push(rBase, rBase + 2, rBase + 1, rBase, rBase + 3, rBase + 2);
+  }
+  return finalizeGeoBuf(buf);
+}
+
+const SPECIES_BUILDERS = {
+  oak: { fn: buildOakVariant, impSize: [11.5, 9.56], barkGroup: 'oak' },
+  maple: { fn: buildMapleVariant, impSize: [9.91, 9.40], barkGroup: 'oak' },
+  pine: { fn: buildPineVariant, impSize: [7.89, 11.95], barkGroup: 'pine' },
+  birch: { fn: buildBirchVariant, impSize: [9.10, 9.38], barkGroup: 'birch' },
+  acacia: { fn: buildAcaciaVariant, impSize: [15.96, 7.62], barkGroup: 'acacia' },
+  cypress: { fn: buildCypressVariant, impSize: [3.49, 11.58], barkGroup: 'acacia' },
+};
+
+const SHARED_WIND_UNIFORMS = {
+  uWindTime: { value: 0 },
+  uWindStrength: { value: 1.0 },
+};
+
+const _identityMat4 = new THREE.Matrix4();
+let _forestAssetCache = null;
+let _forestPreloadPromise = null;
+
+/**
+ * Attaches GPU vertex wind sway (and soft translucent crown normals on DoubleSide leaves) for InstancedMesh.
+ */
+function applyWindShader(
+  material,
+  windUniforms,
+  { swayAmp = 0.095, flutterAmp = 0.048, isLeafMaterial = false, isDepth = false, key = 'leaf' } = {}
+) {
+  material.customProgramCacheKey = () => `apex-wind-inst-${key}-${isLeafMaterial ? 'l' : 'b'}-${isDepth ? 'd' : 's'}`;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = windUniforms.uWindTime;
+    shader.uniforms.uWindStrength = windUniforms.uWindStrength;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      '#include <common>\nuniform float uWindTime;\nuniform float uWindStrength;'
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+      vec3 _wOrigin = vec3(0.0);
+      #ifdef USE_INSTANCING
+        _wOrigin = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #else
+        _wOrigin = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #endif
+      float _h = max(0.0, transformed.y);
+      float _gust = sin(uWindTime * 0.85 + _wOrigin.x * 0.042 + _wOrigin.z * 0.035);
+      float _lean = (_gust + 0.35 * sin(uWindTime * 1.45 - _wOrigin.z * 0.06)) * ${swayAmp.toFixed(4)} * uWindStrength * pow(_h * 0.14, 1.35);
+      float _flutter = sin(uWindTime * 2.8 + _wOrigin.x * 0.18 + transformed.x * 2.3 + transformed.z * 2.1) * ${flutterAmp.toFixed(4)} * uWindStrength * min(1.0, _h * 0.28);
+      transformed.x += _lean + _flutter;
+      transformed.z += _lean * 0.58 - _flutter * 0.72;
+      `
+    );
+    if (isLeafMaterial && !isDepth && shader.fragmentShader.includes('#include <normal_fragment_begin>')) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <normal_fragment_begin>',
+        `
+        #include <normal_fragment_begin>
+        #ifndef FLAT_SHADED
+          // Preserve spherical outward crown normal on sunlit foliage backfaces (subsurface light transmission)
+          normal = normalize(vNormal);
+        #endif
+        `
+      );
+      if (shader.fragmentShader.includes('#include <map_fragment>')) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `
+          #include <map_fragment>
+          // Subtle sunlit chlorophyll saturation lift without washing out leaf textures
+          float _leafLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          diffuseColor.rgb = clamp(mix(vec3(_leafLum), diffuseColor.rgb, 1.24) * vec3(0.96, 1.06, 0.86), 0.0, 1.0);
+          `
+        );
+      }
+    }
+  };
+  return material;
+}
+
+/**
+ * Configures a single camera-facing Y-axis cylindrical billboard shader for LOD3 distant trees (0 X-cross seams).
+ */
+function applyBillboardImpostorShader(material, windUniforms) {
+  material.customProgramCacheKey = () => 'apex-lod3-billboard-v1';
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = windUniforms.uWindTime;
+    shader.uniforms.uWindStrength = windUniforms.uWindStrength;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `#include <common>
+      attribute vec4 aAtlasRect;
+      attribute vec2 aBillboardSize;
+      uniform float uWindTime;
+      uniform float uWindStrength;`
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <uv_vertex>',
+      `
+      #include <uv_vertex>
+      #ifdef USE_MAP
+        vMapUv = aAtlasRect.xy + vMapUv * aAtlasRect.zw;
+      #endif
+      `
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <beginnormal_vertex>',
+      `
+      vec3 _bFwdXZ = vec3(-viewMatrix[0][2], 0.0, -viewMatrix[2][2]);
+      float _bFwdLen = length(_bFwdXZ);
+      _bFwdXZ = _bFwdLen > 0.001 ? (_bFwdXZ / _bFwdLen) : vec3(0.0, 0.0, -1.0);
+      vec3 objectNormal = normalize(vec3(0.0, 0.78, 0.0) - _bFwdXZ * 0.62);
+      `
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `
+      vec3 _bRightXZ = vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]);
+      float _bRLen = length(_bRightXZ);
+      _bRightXZ = _bRLen > 0.001 ? (_bRightXZ / _bRLen) : vec3(1.0, 0.0, 0.0);
+      vec3 _bCenter = vec3(0.0);
+      #ifdef USE_INSTANCING
+        _bCenter = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #else
+        _bCenter = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      #endif
+      float _bH = max(0.0, position.y);
+      float _bGust = sin(uWindTime * 0.85 + _bCenter.x * 0.042 + _bCenter.z * 0.035) * 0.07 * uWindStrength * _bH;
+      vec3 _bWorld = _bCenter
+        + _bRightXZ * (position.x * aBillboardSize.x + _bGust)
+        + vec3(0.0, position.y * aBillboardSize.y, _bGust * 0.55);
+      vec4 mvPosition = viewMatrix * vec4(_bWorld, 1.0);
+      gl_Position = projectionMatrix * mvPosition;
+      `
+    );
+    if (shader.fragmentShader.includes('#include <map_fragment>')) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+        #include <map_fragment>
+        // Match LOD0-2 sunlit chlorophyll balance on far LOD3 impostor foliage
+        float _impLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        if (diffuseColor.g > diffuseColor.b * 0.96) {
+          diffuseColor.rgb = clamp(mix(vec3(_impLum), diffuseColor.rgb, 1.18) * vec3(0.96, 1.04, 0.88), 0.0, 1.0);
+        }
+        `
+      );
+    }
+  };
+  return material;
+}
+
+function bakeWorldGeo(mesh) {
+  mesh.updateWorldMatrix(true, false);
+  const geo = mesh.geometry.clone();
+  if (!mesh.matrixWorld.equals(_identityMat4)) {
+    geo.applyMatrix4(mesh.matrixWorld);
+  }
+  if (!geo.attributes.normal) {
+    geo.computeVertexNormals();
+  }
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function getTriCount(geo) {
+  return geo.index ? geo.index.count / 3 : geo.attributes.position.count / 3;
+}
+
+function configureTextureQuality(tex, isSrgb = true) {
+  if (!tex) return null;
+  tex.colorSpace = isSrgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.anisotropy = 4;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function parseTreeGlbScene(gltf, sp, manifestMeta) {
+  gltf.scene.updateMatrixWorld(true);
+  const trunks = [];
+  const crowns = [];
+
+  gltf.scene.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry) return;
+    const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+    const tag = `${obj.name || ''} ${obj.parent?.name || ''}`.toLowerCase();
+    const mtag = (mat?.name || '').toLowerCase();
+    const isCrown =
+      tag.includes('crown') ||
+      mtag.includes('leaves') ||
+      Boolean(mat?.map && (mat?.alphaTest > 0 || mat?.transparent));
+    const geo = bakeWorldGeo(obj);
+    const lodMatch = tag.match(/lod([012])/);
+    const entry = {
+      lodIdx: lodMatch ? Number(lodMatch[1]) : -1,
+      tris: getTriCount(geo),
+      geo,
+      mat,
+    };
+    if (isCrown) crowns.push(entry);
+    else trunks.push(entry);
+  });
+
+  const sortLodEntries = (arr) => {
+    if (arr.length === 3 && arr.every((e) => e.lodIdx >= 0)) {
+      return [...arr].sort((a, b) => a.lodIdx - b.lodIdx);
+    }
+    return [...arr].sort((a, b) => b.tris - a.tris);
+  };
+
+  const sortedTrunks = sortLodEntries(trunks);
+  const sortedCrowns = sortLodEntries(crowns);
+  const pickLod = (arr, i) => arr[Math.min(i, arr.length - 1)]?.geo || null;
+
+  const srcBarkMat = sortedTrunks[0]?.mat;
+  const srcCrownMat = sortedCrowns[0]?.mat;
+  const barkMap = configureTextureQuality(srcBarkMat?.map, true);
+  const barkNormal = configureTextureQuality(srcBarkMat?.normalMap, false);
+  const leafMap = configureTextureQuality(srcCrownMat?.map, true);
+
+  const lod0TrunkGeo = pickLod(sortedTrunks, 0);
+  const lod0CrownGeo = pickLod(sortedCrowns, 0);
+
+  const trunkMat = applyWindShader(
+    new THREE.MeshStandardMaterial({
+      map: barkMap,
+      normalMap: barkNormal,
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      color: 0xffffff,
+      roughness: 0.90,
+      metalness: 0.0,
+      vertexColors: Boolean(lod0TrunkGeo?.attributes?.color),
+      envMapIntensity: 0.42,
+    }),
+    SHARED_WIND_UNIFORMS,
+    { swayAmp: 0.085, flutterAmp: 0.0, isLeafMaterial: false, key: `glb-bark-${sp}` }
+  );
+
+  const crownMat = applyWindShader(
+    new THREE.MeshStandardMaterial({
+      map: leafMap,
+      color: 0xf6fde8,
+      alphaTest: 0.42,
+      transparent: false,
+      side: THREE.DoubleSide,
+      roughness: 0.84,
+      metalness: 0.0,
+      vertexColors: Boolean(lod0CrownGeo?.attributes?.color),
+      envMapIntensity: 0.36,
+    }),
+    SHARED_WIND_UNIFORMS,
+    { swayAmp: sp === 'cypress' ? 0.065 : 0.095, flutterAmp: 0.052, isLeafMaterial: true, key: `glb-leaf-${sp}` }
+  );
+
+  const crownDepthMat = applyWindShader(
+    new THREE.MeshDepthMaterial({
+      depthPacking: THREE.RGBADepthPacking,
+      map: leafMap,
+      alphaTest: 0.44,
+      side: THREE.DoubleSide,
+    }),
+    SHARED_WIND_UNIFORMS,
+    { swayAmp: sp === 'cypress' ? 0.065 : 0.095, flutterAmp: 0.052, isLeafMaterial: true, isDepth: true, key: `glb-depth-${sp}` }
+  );
+
+  const lods = [0, 1, 2].map((i) => ({
+    trunkGeo: pickLod(sortedTrunks, i),
+    crownGeo: pickLod(sortedCrowns, i),
+  }));
+
+  return {
+    trunkMat,
+    crownMat,
+    crownDepthMat,
+    lods,
+    impostorSpan: manifestMeta?.impostorSpan || Math.max(SPECIES_BUILDERS[sp].impSize[0], SPECIES_BUILDERS[sp].impSize[1]),
+  };
+}
+
+function parsePlantGlbScene(gltf, id) {
+  gltf.scene.updateMatrixWorld(true);
+  let targetMesh = null;
+  gltf.scene.traverse((obj) => {
+    if (!targetMesh && obj.isMesh && obj.geometry) {
+      targetMesh = obj;
+    }
+  });
+  const geo = bakeWorldGeo(targetMesh);
+  const srcMat = Array.isArray(targetMesh.material) ? targetMesh.material[0] : targetMesh.material;
+  const map = configureTextureQuality(srcMat?.map, true);
+  const normalMap = configureTextureQuality(srcMat?.normalMap, false);
+  const hasAlpha = Boolean(srcMat && (srcMat.transparent || srcMat.alphaTest > 0 || id !== 'grass_medium_01'));
+  const isShrub = id.startsWith('shrub');
+  if (isShrub) {
+    geo.computeBoundingBox();
+    if (geo.boundingBox) {
+      geo.translate(0, -geo.boundingBox.min.y - 0.14, 0);
+      geo.computeBoundingSphere();
+    }
+  }
+
+  const mat = applyWindShader(
+    new THREE.MeshStandardMaterial({
+      map,
+      normalMap,
+      color: srcMat?.color ? srcMat.color.clone() : new THREE.Color(0xf4fbe4),
+      alphaTest: hasAlpha ? 0.36 : 0,
+      transparent: false,
+      side: THREE.DoubleSide,
+      roughness: 0.82,
+      metalness: 0.0,
+      vertexColors: Boolean(geo.attributes.color),
+      envMapIntensity: 0.38,
+    }),
+    SHARED_WIND_UNIFORMS,
+    {
+      swayAmp: id === 'grass_medium_01' ? 0.13 : 0.045,
+      flutterAmp: id === 'grass_medium_01' ? 0.08 : 0.038,
+      isLeafMaterial: isShrub,
+      key: `glb-plant-${id}`,
+    }
+  );
+  return { geo, mat };
+}
+
+export function hasLoadedForestAssets() {
+  return Boolean(_forestAssetCache);
+}
+
+/**
+ * Preloads decoded CC0 Poly Haven botanical Draco GLBs, baked leaf atlas, and foliage materials.
+ * Cached across circuit switches; falls back cleanly in headless Node environments.
+ */
+export async function preloadForestAssets(onProgress = null) {
+  if (_forestAssetCache) return _forestAssetCache;
+  if (_forestPreloadPromise) return _forestPreloadPromise;
+
+  _forestPreloadPromise = (async () => {
+    const base = './models/trees/';
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('./draco/');
+    const gltfLoader = new GLTFLoader();
+    gltfLoader.setDRACOLoader(dracoLoader);
+    const texLoader = new THREE.TextureLoader();
+
+    const plantIds = ['shrub_01', 'shrub_02', 'fern_02', 'grass_medium_01'];
+    const total = TREE_SPECIES.length + plantIds.length + 2;
+    let completed = 0;
+    const tick = () => {
+      completed += 1;
+      if (onProgress) onProgress(completed / total);
+    };
+
+    try {
+      const manifestResp = await fetch(`${base}manifest.json`);
+      if (!manifestResp.ok) throw new Error(`HTTP ${manifestResp.status} loading forest manifest`);
+      const manifest = await manifestResp.json();
+      tick();
+
+      const impostorAtlasTex = await texLoader.loadAsync(`${base}tree_impostor_atlas.png`);
+      configureTextureQuality(impostorAtlasTex, true);
+      tick();
+
+      const species = {};
+      await Promise.all(
+        TREE_SPECIES.map(async (sp) => {
+          const gltf = await gltfLoader.loadAsync(`${base}${sp}.glb`);
+          species[sp] = parseTreeGlbScene(gltf, sp, manifest.trees?.[sp]);
+          tick();
+        })
+      );
+
+      const plants = {};
+      await Promise.all(
+        plantIds.map(async (pid) => {
+          const gltf = await gltfLoader.loadAsync(`${base}${pid}.glb`);
+          plants[pid] = parsePlantGlbScene(gltf, pid);
+          tick();
+        })
+      );
+
+      _forestAssetCache = { species, plants, impostorAtlasTex, manifest, isPreloaded: true };
+      return _forestAssetCache;
+    } catch (err) {
+      console.warn('Forest GLB asset preload failed; using fallback procedural trees:', err);
+      _forestPreloadPromise = null;
+      return null;
+    } finally {
+      dracoLoader.dispose();
+    }
+  })();
+
+  return _forestPreloadPromise;
+}
+
+/**
+ * Generates lightweight procedural botanical geometries for unit tests and headless Node verification.
+ */
+export function buildBotanicalAssetLibrary() {
+  const trees = {};
+  for (const sp of TREE_SPECIES) {
+    const entry = SPECIES_BUILDERS[sp];
+    const variants = [0, 1].map((v) => ({
+      lod0: entry.fn(v, 0),
+      lod1: entry.fn(v, 1),
+      lod2: entry.fn(v, 2),
+    }));
+    const impostorGeo = buildImpostorGeometry(entry.impSize[0], entry.impSize[1]);
+    trees[sp] = { variants, impostorGeo };
+  }
+  const bushVariants = [0, 1].map((v) => ({
+    lod0: buildBushVariant(v, 0),
+    lod1: buildBushVariant(v, 1),
+  }));
+  const grassGeo = buildRoadsideGrassGeometry();
+  return { trees, bushVariants, grassGeo };
+}
+
+function buildFallbackAssetPack(trackedGeos, trackedMats, trackedTexs) {
+  const lib = buildBotanicalAssetLibrary();
+  const trackG = (g) => { trackedGeos.push(g); return g; };
+  const trackM = (m) => { trackedMats.push(m); return m; };
+  const trackT = (t) => { if (t) trackedTexs.push(t); return t; };
+
+  const barkPair = createBarkTextures(128, 'oak');
+  trackT(barkPair.map);
+  trackT(barkPair.normalMap);
+
+  const barkMat = trackM(
+    applyWindShader(
+      new THREE.MeshStandardMaterial({
+        map: barkPair.map,
+        normalMap: barkPair.normalMap,
+        vertexColors: true,
+        roughness: 0.9,
+      }),
+      SHARED_WIND_UNIFORMS,
+      { swayAmp: 0.085, flutterAmp: 0, isLeafMaterial: false, key: 'fb-bark' }
+    )
+  );
+
+  const species = {};
+  for (const sp of TREE_SPECIES) {
+    const leafTex = trackT(createFoliageTexture(256, sp));
+    const crownMat = trackM(
+      applyWindShader(
+        new THREE.MeshStandardMaterial({
+          map: leafTex,
+          alphaTest: 0.38,
+          side: THREE.DoubleSide,
+          vertexColors: true,
+          roughness: 0.84,
+        }),
+        SHARED_WIND_UNIFORMS,
+        { swayAmp: 0.09, flutterAmp: 0.048, isLeafMaterial: true, key: `fb-leaf-${sp}` }
+      )
+    );
+    const crownDepthMat = trackM(
+      new THREE.MeshDepthMaterial({
+        depthPacking: THREE.RGBADepthPacking,
+        map: leafTex,
+        alphaTest: 0.40,
+        side: THREE.DoubleSide,
+      })
+    );
+    const v0 = lib.trees[sp].variants[0];
+    const v1 = lib.trees[sp].variants[1];
+    trackG(lib.trees[sp].impostorGeo);
+    for (const vr of [v0, v1]) {
+      trackG(vr.lod0.trunkGeo); trackG(vr.lod0.crownGeo);
+      trackG(vr.lod1.trunkGeo); trackG(vr.lod1.crownGeo);
+      trackG(vr.lod2.trunkGeo); trackG(vr.lod2.crownGeo);
+    }
+    species[sp] = {
+      trunkMat: barkMat,
+      crownMat,
+      crownDepthMat,
+      lods: [v0.lod0, v0.lod1, v0.lod2],
+      impostorSpan: Math.max(SPECIES_BUILDERS[sp].impSize[0], SPECIES_BUILDERS[sp].impSize[1]),
+    };
+  }
+
+  for (const bv of lib.bushVariants) { trackG(bv.lod0); trackG(bv.lod1); }
+  trackG(lib.grassGeo);
+
+  const bushMat = trackM(
+    new THREE.MeshStandardMaterial({
+      map: trackT(createFoliageTexture(256, 'bush')),
+      alphaTest: 0.36,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+      roughness: 0.82,
+    })
+  );
+  const grassMat = trackM(
+    new THREE.MeshStandardMaterial({
+      map: trackT(createFoliageTexture(256, 'grass')),
+      alphaTest: 0.35,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+      roughness: 0.84,
+    })
+  );
+
+  const plants = {
+    shrub_01: { geo: lib.bushVariants[0].lod0, mat: bushMat },
+    shrub_02: { geo: lib.bushVariants[1].lod0, mat: bushMat },
+    fern_02: { geo: lib.bushVariants[0].lod1, mat: bushMat },
+    grass_medium_01: { geo: lib.grassGeo, mat: grassMat },
+  };
+  const impostorAtlasTex = trackT(createTreeImpostorAtlasTexture(256));
+  return { species, plants, impostorAtlasTex, isPreloaded: false };
+}
+
+function getMinimumTrackClearance(tx, tz, samples) {
+  let minDistSq = Infinity;
+  let nearestIdx = 0;
+  for (let k = 0; k < samples.length; k += 1) {
+    const sp = samples[k].point;
+    const dx = tx - sp.x;
+    const dz = tz - sp.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < minDistSq) {
+      minDistSq = d2;
+      nearestIdx = k;
+    }
+  }
+  const nearest = samples[nearestIdx];
+  const signedSide = (tx - nearest.point.x) * nearest.right.x + (tz - nearest.point.z) * nearest.right.z >= 0 ? 1 : -1;
+  return {
+    minDist: Math.sqrt(minDistSq),
+    nearest,
+    nearestY: nearest.point.y,
+    nearestBarrierHW: nearest.getBarrierHalfWidth(signedSide),
+  };
+}
+
+function isCornerInsideSightline(tx, tz, nearest, minDist) {
+  if (minDist > 42) return false;
+  const signedCurv = nearest.signedCurvature || 0;
+  if (Math.abs(signedCurv) < 0.015) return false;
+  const rx = tx - nearest.point.x;
+  const rz = tz - nearest.point.z;
+  const lat = rx * nearest.right.x + rz * nearest.right.z;
+  return signedCurv * lat < 0;
+}
+
+function createLod3CellInstancedMesh(cellTrees, baseQuadGeo, impostorMat, speciesPack, paletteTints) {
+  const impGeo = new THREE.InstancedBufferGeometry();
+  impGeo.setAttribute('position', baseQuadGeo.attributes.position);
+  impGeo.setAttribute('normal', baseQuadGeo.attributes.normal);
+  impGeo.setAttribute('uv', baseQuadGeo.attributes.uv);
+  if (baseQuadGeo.index) impGeo.setIndex(baseQuadGeo.index);
+
+  const count = cellTrees.length;
+  const rectArr = new Float32Array(count * 4);
+  const sizeArr = new Float32Array(count * 2);
+  const pad = 0.005;
+  const uSpan = 1 / 3 - pad * 2;
+  const vSpan = 0.5 - pad * 2;
+
+  const dummy = new THREE.Object3D();
+  const impInst = new THREE.InstancedMesh(impGeo, impostorMat, count);
+  impInst.visible = false;
+  impInst.castShadow = false;
+  impInst.receiveShadow = false;
+
+  for (let i = 0; i < count; i += 1) {
+    const p = cellTrees[i];
+    const spIdx = Math.max(0, TREE_SPECIES.indexOf(p.species));
+    const uCol = spIdx % 3;
+    const vRow = Math.floor(spIdx / 3);
+    rectArr[i * 4 + 0] = uCol / 3 + pad;
+    rectArr[i * 4 + 1] = (1 - vRow) * 0.5 + pad;
+    rectArr[i * 4 + 2] = uSpan;
+    rectArr[i * 4 + 3] = vSpan;
+
+    const span = speciesPack[p.species].impostorSpan;
+    sizeArr[i * 2 + 0] = span * p.scale * p.sxFactor;
+    sizeArr[i * 2 + 1] = span * p.scale * p.syFactor;
+
+    dummy.position.set(p.x, p.y, p.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    impInst.setMatrixAt(i, dummy.matrix);
+
+    const tint = paletteTints[Math.floor(p.tintRand * paletteTints.length) % paletteTints.length];
+    impInst.setColorAt(i, tint);
+  }
+
+  impGeo.setAttribute('aAtlasRect', new THREE.InstancedBufferAttribute(rectArr, 4));
+  impGeo.setAttribute('aBillboardSize', new THREE.InstancedBufferAttribute(sizeArr, 2));
+  impGeo.instanceCount = count;
+
+  impInst.instanceMatrix.needsUpdate = true;
+  if (impInst.instanceColor) impInst.instanceColor.needsUpdate = true;
+  impInst.computeBoundingSphere();
+  if (impInst.boundingSphere) impInst.boundingSphere.radius += 26;
+
+  return { impInst, impGeo };
+}
+
+/**
+ * Builds natural clustered forests, understory shrubs, ferns, and roadside grass
+ * using decoded Poly Haven CC0 GLBs, 4-tier instanced LOD, single-quad cylindrical LOD3 billboards,
+ * leaf-masked directional shadows, GPU wind animation, and deterministic resource disposal.
+ */
+export function buildRealisticForestEnvironment(
+  group,
+  samples,
+  preset,
+  { isExcludedFacilityFootprint, onRockCandidate } = {}
+) {
+  const hillAmp = preset?.hillAmplitude ?? 1.05;
+  const hasBowl = preset?.hasStadiumBowl ?? true;
+  const targetTreeTotal = Math.round((preset?.treeCount ?? 1650) * 1.15);
+
+  const trackedGeos = [];
+  const trackedMats = [];
+  const trackedTexs = [];
+
+  const assetPack = _forestAssetCache || buildFallbackAssetPack(trackedGeos, trackedMats, trackedTexs);
+
+  const baseQuadGeo = buildImpostorGeometry(1.0, 1.0);
+  trackedGeos.push(baseQuadGeo);
+
+  const impostorMat = applyBillboardImpostorShader(
+    new THREE.MeshStandardMaterial({
+      map: assetPack.impostorAtlasTex,
+      color: 0xf4fce8,
+      alphaTest: 0.34,
+      transparent: false,
+      side: THREE.FrontSide,
+      roughness: 0.86,
+      metalness: 0.0,
+      envMapIntensity: 0.42,
+    }),
+    SHARED_WIND_UNIFORMS
+  );
+  trackedMats.push(impostorMat);
+
+  const evaluatePlacement = (tx, tz, minClear = 24.5, respectBarrier = false) => {
+    if (isExcludedFacilityFootprint?.(tx, tz, hasBowl)) return null;
+    const { minDist, nearest, nearestY, nearestBarrierHW } = getMinimumTrackClearance(tx, tz, samples);
+    const reqDist = respectBarrier ? Math.max(minClear, nearestBarrierHW + 1.55) : minClear;
+    if (minDist < reqDist) return null;
+    const ty = sampleTerrainHillHeight(tx, tz, minDist, nearestY, hillAmp, { hasStadiumBowl: hasBowl });
+    return { ty, minDist, nearest };
+  };
+
+  const groveCenters = [];
+  const sampleStep = Math.max(1, Math.floor(samples.length / 56));
+  for (let sIdx = 0, g = 0; sIdx < samples.length && g < 44; sIdx += sampleStep, g += 1) {
+    const sp = samples[sIdx];
+    const side = g % 2 === 0 ? 1 : -1;
+    const off = 36 + seededRand(g, 311) * 62;
+    groveCenters.push({
+      x: sp.point.x + sp.right.x * side * off,
+      z: sp.point.z + sp.right.z * side * off,
+      nearRoad: true,
+      biome: g % 3 === 0 ? 'pine_birch' : g % 3 === 1 ? 'oak_maple' : 'mediterranean',
+    });
+  }
+  for (let g = 0; g < 32; g += 1) {
+    const gAng = seededRand(g, 407) * Math.PI * 2;
+    const gRad = 155 + seededRand(g, 411) * 600;
+    groveCenters.push({
+      x: 40 + Math.cos(gAng) * gRad,
+      z: -300 + Math.sin(gAng) * gRad,
+      nearRoad: false,
+      biome: g % 2 === 0 ? 'pine_birch' : 'oak_maple',
+    });
+  }
+
+  const validTrees = [];
+  const validBushes = [];
+  const validGrass = [];
+  const underTypes = ['shrub_01', 'shrub_02', 'fern_02'];
+
+  for (let i = 0; i < targetTreeTotal * 6 && validTrees.length < targetTreeTotal; i += 1) {
+    let tx;
+    let tz;
+    let biome = 'mixed';
+    if (i % 5 !== 0) {
+      const grove = groveCenters[i % groveCenters.length];
+      biome = grove.biome;
+      const spreadA = seededRand(i, 11) * Math.PI * 2;
+      const spreadR = Math.pow(seededRand(i, 23), 0.72) * (grove.nearRoad ? 44 : 84);
+      tx = grove.x + Math.cos(spreadA) * spreadR;
+      tz = grove.z + Math.sin(spreadA) * spreadR;
+    } else {
+      const ang = seededRand(i, 11) * Math.PI * 2;
+      const rad = 78 + seededRand(i, 23) * 700;
+      tx = 40 + Math.cos(ang) * rad;
+      tz = -300 + Math.sin(ang) * rad;
+    }
+
+    const hit = evaluatePlacement(tx, tz, 24.5);
+    if (!hit) continue;
+    const { ty, minDist, nearest } = hit;
+
+    const sightlineCut = isCornerInsideSightline(tx, tz, nearest, minDist);
+    const rKind = seededRand(i, 53);
+
+    if (sightlineCut || rKind < 0.14) {
+      const pType = sightlineCut && seededRand(i, 151) > 0.45 ? 'fern_02' : underTypes[i % underTypes.length];
+      validBushes.push({
+        plantId: pType,
+        x: tx,
+        y: ty - 0.04,
+        z: tz,
+        scale: sightlineCut ? 0.65 + seededRand(i, 41) * 0.28 : 0.80 + seededRand(i, 41) * 0.56,
+        sxFactor: 1.04,
+        syFactor: 0.92,
+        rot: seededRand(i, 67) * Math.PI * 2,
+        tintRand: seededRand(i, 103),
+      });
+      continue;
+    }
+
+    let species;
+    if (ty > 8.2 && rKind < 0.68) {
+      species = rKind < 0.50 ? 'pine' : 'birch';
+    } else if (biome === 'pine_birch') {
+      species = rKind < 0.50 ? 'pine' : rKind < 0.78 ? 'birch' : 'maple';
+    } else if (biome === 'mediterranean') {
+      species = rKind < 0.32 ? 'cypress' : rKind < 0.56 ? 'acacia' : rKind < 0.80 ? 'oak' : 'maple';
+    } else {
+      species =
+        rKind < 0.34
+          ? 'oak'
+          : rKind < 0.56
+            ? 'maple'
+            : rKind < 0.74
+              ? 'pine'
+              : rKind < 0.87
+                ? 'birch'
+                : rKind < 0.94
+                  ? 'acacia'
+                  : 'cypress';
+    }
+
+    const baseScale = species === 'cypress' ? 0.88 + seededRand(i, 41) * 0.56 : 0.84 + seededRand(i, 41) * 0.72;
+    validTrees.push({
+      x: tx,
+      y: ty - 0.12 * baseScale,
+      z: tz,
+      species,
+      scale: baseScale,
+      sxFactor: 0.88 + seededRand(i, 59) * 0.24,
+      syFactor: 0.88 + seededRand(i, 61) * 0.24,
+      rot: seededRand(i, 67) * Math.PI * 2,
+      leanX: (seededRand(i, 71) - 0.5) * 0.065,
+      leanZ: (seededRand(i, 73) - 0.5) * 0.065,
+      tintRand: seededRand(i, 103),
+    });
+
+    if (minDist < 125 && seededRand(i, 107) > 0.48) {
+      const bAng = seededRand(i, 109) * Math.PI * 2;
+      const bDist = 2.1 + seededRand(i, 113) * 2.4;
+      const bx = tx + Math.cos(bAng) * bDist;
+      const bz = tz + Math.sin(bAng) * bDist;
+      const bHit = evaluatePlacement(bx, bz, 22.0);
+      if (bHit) {
+        const uType = underTypes[(i + Math.floor(seededRand(i, 127) * 3)) % underTypes.length];
+        validBushes.push({
+          plantId: uType,
+          x: bx,
+          y: bHit.ty - 0.04,
+          z: bz,
+          scale: 0.76 + seededRand(i, 127) * 0.52,
+          sxFactor: 1.05,
+          syFactor: 0.94,
+          rot: seededRand(i, 131) * Math.PI * 2,
+          tintRand: seededRand(i, 137),
+        });
+      }
+    }
+
+    if (onRockCandidate) {
+      onRockCandidate(tx, ty, tz, minDist, i);
+    }
+  }
+
+  for (let i = 0; i < samples.length; i += 1) {
+    const s = samples[i];
+    for (const side of [-1, 1]) {
+      const barrierHW = s.getBarrierHalfWidth(side);
+      for (let c = 0; c < 3; c += 1) {
+        const seedIdx = i * 6 + (side > 0 ? 3 : 0) + c;
+        if (seededRand(seedIdx, 509) < 0.22) continue;
+        const off = barrierHW + 0.95 + seededRand(seedIdx, 521) * 11.5;
+        const gx = s.point.x + s.right.x * side * off + (seededRand(seedIdx, 523) - 0.5) * 2.2;
+        const gz = s.point.z + s.right.z * side * off + (seededRand(seedIdx, 541) - 0.5) * 2.2;
+        const gHit = evaluatePlacement(gx, gz, barrierHW + 1.55, true);
+        if (!gHit) continue;
+        validGrass.push({
+          x: gx,
+          y: gHit.ty - 0.02,
+          z: gz,
+          scale: 0.78 + seededRand(seedIdx, 547) * 0.65,
+          rot: seededRand(seedIdx, 557) * Math.PI * 2,
+          tintRand: seededRand(seedIdx, 563),
+        });
+      }
+    }
+  }
+
+  // Coarse 300m spatial grid keeps total scene draw calls compact (~75-135 DC) while enabling smooth 4-tier LOD + frustum culling
+  const CELL_SIZE = 300;
+  const cellsMap = new Map();
+  const getOrCreateCell = (x, z) => {
+    const cx = Math.round(x / CELL_SIZE);
+    const cz = Math.round(z / CELL_SIZE);
+    const key = `${cx},${cz}`;
+    let cell = cellsMap.get(key);
+    if (!cell) {
+      cell = {
+        cx: cx * CELL_SIZE,
+        cz: cz * CELL_SIZE,
+        trees: [],
+        bushes: [],
+        grass: [],
+        lodGroups: [[], [], [], []],
+        shadowCasters: [],
+        bushInsts: [],
+        grassInsts: [],
+        activeLod: -1,
+        activeShadow: false,
+      };
+      cellsMap.set(key, cell);
+    }
+    return cell;
+  };
+
+  for (const t of validTrees) getOrCreateCell(t.x, t.z).trees.push(t);
+  for (const b of validBushes) getOrCreateCell(b.x, b.z).bushes.push(b);
+  for (const g of validGrass) getOrCreateCell(g.x, g.z).grass.push(g);
+
+  const dummy = new THREE.Object3D();
+  const paletteTints = [
+    new THREE.Color(0xffffff),
+    new THREE.Color(0xf2f8dd),
+    new THREE.Color(0xe4f0cd),
+    new THREE.Color(0xfaf5d8),
+    new THREE.Color(0xdbecc4),
+    new THREE.Color(0xeaf4db),
+  ];
+  const barkTints = [
+    new THREE.Color(0xffffff),
+    new THREE.Color(0xf4efe8),
+    new THREE.Color(0xe8e2d8),
+  ];
+
+  const cells = Array.from(cellsMap.values());
+  const instancedEntries = [];
+
+  for (const cell of cells) {
+    // 1. Trees: LOD0, LOD1, LOD2 InstancedMesh per species (reusing shared decoded GLBs -> zero vertex copies!)
+    for (const sp of TREE_SPECIES) {
+      const list = cell.trees.filter((t) => t.species === sp);
+      if (!list.length) continue;
+      const spData = assetPack.species[sp];
+
+      for (let lod = 0; lod < 3; lod += 1) {
+        const lodGeo = spData.lods[lod];
+        const trunkInst = new THREE.InstancedMesh(lodGeo.trunkGeo, spData.trunkMat, list.length);
+        const crownInst = new THREE.InstancedMesh(lodGeo.crownGeo, spData.crownMat, list.length);
+        trunkInst.visible = false;
+        crownInst.visible = false;
+        trunkInst.receiveShadow = lod <= 1;
+        crownInst.receiveShadow = lod === 0;
+        if (lod === 0 && spData.crownDepthMat) {
+          crownInst.customDepthMaterial = spData.crownDepthMat;
+        }
+
+        for (let idx = 0; idx < list.length; idx += 1) {
+          const p = list[idx];
+          const tint = paletteTints[Math.floor(p.tintRand * paletteTints.length) % paletteTints.length];
+          const bTint = barkTints[idx % barkTints.length];
+          dummy.position.set(p.x, p.y, p.z);
+          dummy.rotation.set(p.leanX, p.rot, p.leanZ, 'YXZ');
+          dummy.scale.set(p.scale * p.sxFactor, p.scale * p.syFactor, p.scale * p.sxFactor);
+          dummy.updateMatrix();
+          trunkInst.setMatrixAt(idx, dummy.matrix);
+          crownInst.setMatrixAt(idx, dummy.matrix);
+          trunkInst.setColorAt(idx, bTint);
+          crownInst.setColorAt(idx, tint);
+        }
+
+        trunkInst.instanceMatrix.needsUpdate = true;
+        crownInst.instanceMatrix.needsUpdate = true;
+        if (trunkInst.instanceColor) trunkInst.instanceColor.needsUpdate = true;
+        if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+        trunkInst.computeBoundingSphere();
+        crownInst.computeBoundingSphere();
+
+        cell.lodGroups[lod].push(trunkInst, crownInst);
+        if (lod === 0) {
+          cell.shadowCasters.push(trunkInst, crownInst);
+        }
+        instancedEntries.push({ inst: trunkInst, maxCount: list.length });
+        instancedEntries.push({ inst: crownInst, maxCount: list.length });
+        group.add(trunkInst, crownInst);
+      }
+    }
+
+    // 2. LOD3: 1 single camera-facing cylindrical billboard InstancedMesh per cell across all species
+    if (cell.trees.length > 0) {
+      const { impInst, impGeo } = createLod3CellInstancedMesh(
+        cell.trees,
+        baseQuadGeo,
+        impostorMat,
+        assetPack.species,
+        paletteTints
+      );
+      trackedGeos.push(impGeo);
+      cell.lodGroups[3].push(impInst);
+      instancedEntries.push({ inst: impInst, impGeo, maxCount: cell.trees.length });
+      group.add(impInst);
+    }
+
+    // 3. Understory Shrubs & Woodland Ferns
+    for (const plantId of underTypes) {
+      const pList = cell.bushes.filter((b) => b.plantId === plantId);
+      if (!pList.length) continue;
+      const pData = assetPack.plants[plantId];
+      const pInst = new THREE.InstancedMesh(pData.geo, pData.mat, pList.length);
+      pInst.visible = false;
+      pInst.castShadow = false;
+      pInst.receiveShadow = true;
+
+      for (let idx = 0; idx < pList.length; idx += 1) {
+        const b = pList[idx];
+        const tint = paletteTints[Math.floor(b.tintRand * paletteTints.length) % paletteTints.length];
+        dummy.position.set(b.x, b.y, b.z);
+        dummy.rotation.set(0, b.rot, 0);
+        dummy.scale.set(b.scale * b.sxFactor, b.scale * b.syFactor, b.scale * b.sxFactor);
+        dummy.updateMatrix();
+        pInst.setMatrixAt(idx, dummy.matrix);
+        pInst.setColorAt(idx, tint);
+      }
+
+      pInst.instanceMatrix.needsUpdate = true;
+      if (pInst.instanceColor) pInst.instanceColor.needsUpdate = true;
+      pInst.computeBoundingSphere();
+      cell.bushInsts.push(pInst);
+      instancedEntries.push({ inst: pInst, maxCount: pList.length });
+      group.add(pInst);
+    }
+
+    // 4. Roadside Wild Grass Embankment Clusters
+    if (cell.grass.length > 0) {
+      const gData = assetPack.plants.grass_medium_01;
+      const gInst = new THREE.InstancedMesh(gData.geo, gData.mat, cell.grass.length);
+      gInst.visible = false;
+      gInst.castShadow = false;
+      gInst.receiveShadow = false;
+
+      for (let idx = 0; idx < cell.grass.length; idx += 1) {
+        const g = cell.grass[idx];
+        const tint = paletteTints[Math.floor(g.tintRand * paletteTints.length) % paletteTints.length];
+        dummy.position.set(g.x, g.y, g.z);
+        dummy.rotation.set(0, g.rot, 0);
+        dummy.scale.set(g.scale, g.scale * 0.92, g.scale);
+        dummy.updateMatrix();
+        gInst.setMatrixAt(idx, dummy.matrix);
+        gInst.setColorAt(idx, tint);
+      }
+
+      gInst.instanceMatrix.needsUpdate = true;
+      if (gInst.instanceColor) gInst.instanceColor.needsUpdate = true;
+      gInst.computeBoundingSphere();
+      cell.grassInsts.push(gInst);
+      instancedEntries.push({ inst: gInst, maxCount: cell.grass.length });
+      group.add(gInst);
+    }
+  }
+
+  let qualityDensity = 1.0;
+  let shadowsAllowed = true;
+  let lastLodCamX = Infinity;
+  let lastLodCamZ = Infinity;
+
+  const updateCellLod = (camX, camZ, force = false) => {
+    if (!force && Math.hypot(camX - lastLodCamX, camZ - lastLodCamZ) < 5.0) return;
+    lastLodCamX = camX;
+    lastLodCamZ = camZ;
+
+    const h = LOD_THRESHOLDS.hysteresis;
+    const t0 = LOD_THRESHOLDS.lod0Max;
+    const t1 = LOD_THRESHOLDS.lod1Max;
+    const t2 = LOD_THRESHOLDS.lod2Max;
+    const tSh = LOD_THRESHOLDS.shadowMax;
+
+    for (const cell of cells) {
+      const half = CELL_SIZE * 0.5;
+      const dx = Math.max(0, Math.abs(cell.cx - camX) - half);
+      const dz = Math.max(0, Math.abs(cell.cz - camZ) - half);
+      const dist = Math.hypot(dx, dz);
+
+      let nextLod = cell.activeLod;
+      if (nextLod < 0) {
+        nextLod = dist < t0 ? 0 : dist < t1 ? 1 : dist < t2 ? 2 : 3;
+      } else if (nextLod === 0) {
+        if (dist > t0 + h) nextLod = dist < t1 ? 1 : dist < t2 ? 2 : 3;
+      } else if (nextLod === 1) {
+        if (dist < t0 - h) nextLod = 0;
+        else if (dist > t1 + h) nextLod = dist < t2 ? 2 : 3;
+      } else if (nextLod === 2) {
+        if (dist < t1 - h) nextLod = dist < t0 ? 0 : 1;
+        else if (dist > t2 + h) nextLod = 3;
+      } else if (dist < t2 - h) {
+        nextLod = dist < t1 ? (dist < t0 ? 0 : 1) : 2;
+      }
+
+      if (nextLod !== cell.activeLod) {
+        cell.activeLod = nextLod;
+        for (let l = 0; l < 4; l += 1) {
+          const vis = l === nextLod;
+          for (const m of cell.lodGroups[l]) m.visible = vis;
+        }
+      }
+
+      const wantShadow = shadowsAllowed && nextLod === 0 && dist < tSh;
+      if (wantShadow !== cell.activeShadow) {
+        cell.activeShadow = wantShadow;
+        for (const m of cell.shadowCasters) m.castShadow = wantShadow;
+      }
+
+      const showBush = dist < LOD_THRESHOLDS.bushMax;
+      for (const m of cell.bushInsts) m.visible = showBush;
+      const showGrass = qualityDensity >= 0.7 && dist < LOD_THRESHOLDS.grassMax;
+      for (const m of cell.grassInsts) m.visible = showGrass;
+    }
+  };
+
+  updateCellLod(0, 108, true);
+
+  return {
+    stats: {
+      treeCount: validTrees.length,
+      bushCount: validBushes.length,
+      grassCount: validGrass.length,
+      cellCount: cells.length,
+    },
+    update(elapsedSeconds, cameraPos) {
+      SHARED_WIND_UNIFORMS.uWindTime.value = elapsedSeconds;
+      if (cameraPos) {
+        updateCellLod(cameraPos.x, cameraPos.z, false);
+      }
+    },
+    setQuality(level) {
+      qualityDensity = level === 'low' ? 0.55 : level === 'medium' || level === 'auto' ? 0.85 : 1.0;
+      shadowsAllowed = level !== 'low';
+      SHARED_WIND_UNIFORMS.uWindStrength.value = level === 'low' ? 0.65 : 1.0;
+      for (const entry of instancedEntries) {
+        const nextCount = Math.max(1, Math.min(entry.maxCount, Math.round(entry.maxCount * qualityDensity)));
+        entry.inst.count = nextCount;
+        if (entry.impGeo) entry.impGeo.instanceCount = nextCount;
+      }
+      updateCellLod(lastLodCamX, lastLodCamZ, true);
+    },
+    dispose() {
+      for (const g of trackedGeos) g.dispose();
+      for (const m of trackedMats) m.dispose();
+      for (const t of trackedTexs) t.dispose();
+    },
+  };
+}

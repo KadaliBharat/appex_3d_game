@@ -503,9 +503,10 @@ function bleedAlphaColor(ctx, size, fallbackR = 46, fallbackG = 66, fallbackB = 
 }
 
 /**
- * Tileable weathered tree bark diffuse + height-derived normal texture pair (natural ash-brown & moss).
+ * Tileable weathered tree bark diffuse + height-derived normal texture pair.
+ * Supports species variants: 'oak' (default/maple), 'birch', 'pine', 'acacia' (also cypress).
  */
-export function createBarkTextures(size = 256) {
+export function createBarkTextures(size = 256, variant = 'oak') {
   if (typeof document === 'undefined') return { map: null, normalMap: null };
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -516,36 +517,83 @@ export function createBarkTextures(size = 256) {
   const img = ctx.createImageData(size, size);
   const out = img.data;
   const heightBuf = new Float32Array(size * size);
+  const isBirch = variant === 'birch';
+  const isPine = variant === 'pine';
+  const isFibrous = variant === 'acacia' || variant === 'cypress';
 
   for (let y = 0; y < size; y += 1) {
     const v = y / size;
     for (let x = 0; x < size; x += 1) {
       const u = x / size;
-      // Seamless vertical bark furrows + fine horizontal lenticel grain
       const angle = u * Math.PI * 2;
       const vAngle = v * Math.PI * 2;
-      const furrow =
-        Math.sin(angle * 7 + Math.sin(vAngle * 2) * 0.9) * 0.45 +
-        Math.sin(angle * 15 - Math.cos(vAngle * 3) * 0.7) * 0.30 +
-        Math.sin(angle * 29 + vAngle * 4) * 0.15;
-      const grain = (hash2d(x, y, 409) - 0.5) * 0.22 + (hash2d(x >> 1, y >> 2, 419) - 0.5) * 0.28;
-      const hVal = Math.max(0, Math.min(1, 0.54 + furrow * 0.34 + grain * 0.32));
-      heightBuf[y * size + x] = hVal;
+      let hVal;
+      let r;
+      let g;
+      let b;
 
-      // Natural sunlit weathered grey-umber bark palette so ridges read clearly against foliage & sky
-      const crevice = Math.pow(hVal, 1.25);
-      let r = 88 + crevice * 94;
-      let g = 78 + crevice * 82;
-      let b = 67 + crevice * 70;
+      if (isBirch) {
+        // Horizontal papery birch layers + dark charcoal lenticel eyes/slashes
+        const paper =
+          Math.sin(vAngle * 9 + Math.sin(angle * 3) * 0.4) * 0.16 +
+          (hash2d(x >> 2, y, 421) - 0.5) * 0.18;
+        const lenticelWave = hash2d((u * 14) | 0, (v * 34) | 0, 433);
+        const stripMask = Math.sin(vAngle * 18 + hash2d(0, y >> 1, 439) * 3.1) > 0.72;
+        const eyeCut = lenticelWave > 0.79 && Math.sin(angle * 5 + lenticelWave * 9.0) > 0.15;
+        const isDarkMark = eyeCut || (stripMask && hash2d(x >> 3, y >> 1, 443) > 0.52);
 
-      // Subtle lichen / moss speckles along bark plates
-      const lichen = hash2d(x >> 2, y >> 2, 503);
-      if (lichen > 0.82 && hVal > 0.48) {
-        r = r * 0.72 + 124 * 0.28;
-        g = g * 0.72 + 132 * 0.28;
-        b = b * 0.72 + 102 * 0.28;
+        hVal = Math.max(0, Math.min(1, 0.72 + paper - (isDarkMark ? 0.42 : 0)));
+        const tone = 206 + (hash2d(x, y, 449) - 0.5) * 26 + Math.sin(vAngle * 6) * 8;
+        if (isDarkMark) {
+          r = 44 + hash2d(x, y, 457) * 22;
+          g = 41 + hash2d(x, y, 461) * 20;
+          b = 38 + hash2d(x, y, 463) * 18;
+        } else {
+          r = tone + 6;
+          g = tone + 3;
+          b = tone - 4;
+        }
+      } else if (isPine) {
+        // Plated reddish-brown Scots/Alpine pine bark scales
+        const plate =
+          Math.sin(angle * 6 + Math.sin(vAngle * 4) * 1.1) * 0.36 +
+          Math.sin(vAngle * 8 + Math.cos(angle * 3) * 0.9) * 0.32 +
+          Math.sin(angle * 19 + vAngle * 5) * 0.14;
+        const grain = (hash2d(x, y, 467) - 0.5) * 0.24;
+        hVal = Math.max(0, Math.min(1, 0.55 + plate * 0.36 + grain * 0.28));
+        const plateHi = Math.pow(hVal, 1.15);
+        r = 68 + plateHi * 88;
+        g = 46 + plateHi * 60;
+        b = 36 + plateHi * 44;
+      } else {
+        // Vertical diamond furrows for Oak/Maple or fine fibrous ridges for Acacia/Cypress
+        const freqA = isFibrous ? 11 : 7;
+        const freqB = isFibrous ? 23 : 15;
+        const furrow =
+          Math.sin(angle * freqA + Math.sin(vAngle * 2) * (isFibrous ? 0.5 : 0.95)) * 0.44 +
+          Math.sin(angle * freqB - Math.cos(vAngle * 3) * 0.65) * 0.30 +
+          Math.sin(angle * 31 + vAngle * 4) * 0.14;
+        const grain = (hash2d(x, y, 409) - 0.5) * 0.22 + (hash2d(x >> 1, y >> 2, 419) - 0.5) * 0.26;
+        hVal = Math.max(0, Math.min(1, 0.54 + furrow * 0.34 + grain * 0.32));
+        const crevice = Math.pow(hVal, 1.25);
+        if (isFibrous) {
+          r = 82 + crevice * 78;
+          g = 75 + crevice * 70;
+          b = 64 + crevice * 60;
+        } else {
+          r = 78 + crevice * 86;
+          g = 67 + crevice * 74;
+          b = 56 + crevice * 62;
+        }
+        const lichen = hash2d(x >> 2, y >> 2, 503);
+        if (lichen > 0.83 && hVal > 0.5) {
+          r = r * 0.72 + 118 * 0.28;
+          g = g * 0.72 + 128 * 0.28;
+          b = b * 0.72 + 96 * 0.28;
+        }
       }
 
+      heightBuf[y * size + x] = hVal;
       const idx = (y * size + x) * 4;
       out[idx] = Math.max(0, Math.min(255, Math.round(r)));
       out[idx + 1] = Math.max(0, Math.min(255, Math.round(g)));
@@ -561,7 +609,7 @@ export function createBarkTextures(size = 256) {
   map.wrapT = THREE.RepeatWrapping;
   map.anisotropy = 4;
 
-  const normalMap = heightBufferToNormalTexture(heightBuf, size, 1.85, 1, 1);
+  const normalMap = heightBufferToNormalTexture(heightBuf, size, isBirch ? 1.15 : 1.95, 1, 1);
   return { map, normalMap };
 }
 
@@ -603,8 +651,373 @@ export function createRockTexture(size = 256) {
   return tex;
 }
 
+const FOLIAGE_PALETTES = {
+  oak: {
+    twig: '#514132',
+    inner: ['#2b451f', '#345225'],
+    leaves: ['#2e4b21', '#456a2c', '#5b8139', '#739848'],
+    bleed: [54, 84, 38],
+  },
+  maple: {
+    twig: '#5a4033',
+    inner: ['#33501f', '#3d5e24'],
+    leaves: ['#355720', '#51792c', '#6c9237', '#89a742'],
+    bleed: [64, 92, 40],
+  },
+  birch: {
+    twig: '#6f695e',
+    inner: ['#3b5929', '#486832'],
+    leaves: ['#3f5d2c', '#5a7e39', '#759946', '#8fb155'],
+    bleed: [70, 102, 46],
+  },
+  acacia: {
+    twig: '#6a5e4d',
+    inner: ['#384f26', '#445e2e'],
+    leaves: ['#3e572a', '#557034', '#6b8640', '#819a4c'],
+    bleed: [62, 84, 42],
+  },
+  cypress: {
+    twig: '#3a3126',
+    inner: ['#1c361e', '#244426'],
+    leaves: ['#1e3920', '#2b4d2b', '#385f35', '#497240'],
+    bleed: [36, 62, 34],
+  },
+  bush: {
+    twig: '#4f4132',
+    inner: ['#2f491f', '#3c5727'],
+    leaves: ['#365023', '#4f6e30', '#67873e', '#7e9c49'],
+    bleed: [58, 86, 40],
+  },
+};
+
+function pickShadeColor(palette, shade) {
+  if (shade < 0.26) return palette[0];
+  if (shade < 0.56) return palette[1];
+  if (shade < 0.84) return palette[2];
+  return palette[3];
+}
+
+function drawOakLeaf(ctx, leafL, leafW) {
+  ctx.beginPath();
+  ctx.moveTo(-leafL, 0);
+  ctx.bezierCurveTo(-leafL * 0.55, -leafW * 1.1, -leafL * 0.2, -leafW * 0.45, 0, -leafW);
+  ctx.bezierCurveTo(leafL * 0.25, -leafW * 0.5, leafL * 0.65, -leafW * 1.05, leafL, 0);
+  ctx.bezierCurveTo(leafL * 0.65, leafW * 1.05, leafL * 0.25, leafW * 0.5, 0, leafW);
+  ctx.bezierCurveTo(-leafL * 0.2, leafW * 0.45, -leafL * 0.55, leafW * 1.1, -leafL, 0);
+  ctx.fill();
+}
+
+function drawMapleLeaf(ctx, radius) {
+  ctx.beginPath();
+  ctx.moveTo(-radius * 0.35, 0);
+  ctx.lineTo(-radius * 0.72, -radius * 0.55);
+  ctx.lineTo(-radius * 0.16, -radius * 0.32);
+  ctx.lineTo(0, -radius * 1.02);
+  ctx.lineTo(radius * 0.16, -radius * 0.32);
+  ctx.lineTo(radius * 0.76, -radius * 0.52);
+  ctx.lineTo(radius * 0.35, 0);
+  ctx.lineTo(radius * 0.76, radius * 0.52);
+  ctx.lineTo(radius * 0.16, radius * 0.32);
+  ctx.lineTo(0, radius * 1.02);
+  ctx.lineTo(-radius * 0.16, radius * 0.32);
+  ctx.lineTo(-radius * 0.72, radius * 0.55);
+  ctx.closePath();
+  ctx.fill();
+}
+
+export const ATLAS_SPECIES_ORDER = Object.freeze(['oak', 'maple', 'pine', 'birch', 'acacia', 'cypress']);
+
+function paintFoliageToContext(ctx, ox, oy, size, species) {
+  const k = size / 512;
+  const cx = ox + size * 0.5;
+  const cy = oy + (species === 'bush' ? size * 0.54 : size * 0.50);
+
+  if (species === 'grass') {
+    const blades = 240;
+    for (let i = 0; i < blades; i += 1) {
+      const bx = ox + size * (0.05 + hash2d(i, 1, 907) * 0.90);
+      const bh = size * (0.36 + hash2d(i, 2, 907) * 0.56);
+      const lean = (hash2d(i, 3, 907) - 0.5) * size * 0.28;
+      const bw = (2.4 + hash2d(i, 4, 907) * 3.0) * k;
+      const shade = hash2d(i, 5, 907);
+
+      const grad = ctx.createLinearGradient(bx, oy + size, bx + lean, oy + size - bh);
+      if (shade < 0.35) {
+        grad.addColorStop(0, '#2a3d1c');
+        grad.addColorStop(1, '#587833');
+      } else if (shade < 0.75) {
+        grad.addColorStop(0, '#334a21');
+        grad.addColorStop(1, '#6f913f');
+      } else {
+        grad.addColorStop(0, '#3e5324');
+        grad.addColorStop(1, '#8ca84d');
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(bx - bw, oy + size * 0.99);
+      ctx.quadraticCurveTo(bx + lean * 0.38 - bw * 0.35, oy + size - bh * 0.55, bx + lean, oy + size - bh);
+      ctx.quadraticCurveTo(bx + lean * 0.38 + bw * 0.45, oy + size - bh * 0.52, bx + bw, oy + size * 0.99);
+      ctx.closePath();
+      ctx.fill();
+    }
+    for (let f = 0; f < 24; f += 1) {
+      const fx = ox + size * (0.12 + hash2d(f, 1, 919) * 0.76);
+      const fy = oy + size * (0.16 + hash2d(f, 2, 919) * 0.40);
+      ctx.fillStyle = hash2d(f, 3, 919) > 0.45 ? '#c4bf74' : '#e5e0c3';
+      ctx.beginPath();
+      ctx.arc(fx, fy, (1.8 + hash2d(f, 4, 919) * 2.0) * k, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return [64, 92, 42];
+  }
+
+  if (species === 'pine') {
+    ctx.strokeStyle = '#4a3527';
+    ctx.lineCap = 'round';
+    for (let b = 0; b < 9; b += 1) {
+      const ang = (b / 9) * Math.PI * 2 + (hash2d(b, 1, 91) - 0.5) * 0.34;
+      const bLen = size * (0.31 + hash2d(b, 2, 91) * 0.11);
+      ctx.lineWidth = Math.max(1.6, (4.8 - b * 0.12) * k);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(ang) * bLen, cy + Math.sin(ang) * bLen);
+      ctx.stroke();
+    }
+
+    // Fine lacy conifer needle fascicles (no flat opaque inner blobs)
+    for (let i = 0; i < 1650; i += 1) {
+      const lobe = Math.floor(hash2d(i, 7, 173) * 9);
+      const lobeAng = (lobe / 9) * Math.PI * 2;
+      const radialT = Math.pow(hash2d(i, 1, 173), 0.78);
+      const r = radialT * size * (0.39 + 0.07 * Math.sin(lobeAng * 5));
+      const ang = lobeAng + (hash2d(i, 2, 173) - 0.5) * 0.75;
+      const lx = cx + Math.cos(ang) * r;
+      const ly = cy + Math.sin(ang) * r;
+      const sprayLen = (10 + (1 - radialT * 0.25) * 13 + hash2d(i, 3, 173) * 7) * k;
+      const dir = ang + (hash2d(i, 4, 173) - 0.5) * 0.52;
+      const shade = hash2d(i, 5, 173) * 0.65 + radialT * 0.35;
+
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(dir);
+      ctx.strokeStyle =
+        shade < 0.28 ? '#233f21' : shade < 0.56 ? '#33572c' : shade < 0.82 ? '#497037' : '#618845';
+      ctx.lineWidth = Math.max(1.0, 1.9 * k);
+      for (let n = -3; n <= 3; n += 1) {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(n * 0.24) * sprayLen, Math.sin(n * 0.24) * sprayLen);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    return [52, 82, 42];
+  }
+
+  const pal = FOLIAGE_PALETTES[species] || FOLIAGE_PALETTES.oak;
+  const isBirch = species === 'birch';
+  const isBush = species === 'bush';
+  const isMaple = species === 'maple';
+  const isAcacia = species === 'acacia';
+  const isCypress = species === 'cypress';
+
+  // Delicate woody twig forks visible through sky perforations inside the spray
+  ctx.strokeStyle = pal.twig;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1.4, (isBirch || isAcacia ? 2.8 : 4.0) * k);
+  const branchCount = isCypress ? 7 : 9;
+  for (let b = 0; b < branchCount; b += 1) {
+    const ang = isCypress
+      ? -Math.PI * 0.5 + (b / (branchCount - 1) - 0.5) * 1.45
+      : (b / branchCount) * Math.PI * 2 + hash2d(b, 3, 73) * 0.38;
+    const len = size * (isBirch ? 0.35 : isAcacia ? 0.38 : 0.31);
+    const mx = cx + Math.cos(ang + 0.16) * len * 0.55;
+    const my = cy + Math.sin(ang + 0.16) * len * 0.55;
+    const ex = cx + Math.cos(ang) * len;
+    const ey = cy + Math.sin(ang) * len;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + size * (isCypress ? 0.24 : 0.04));
+    ctx.quadraticCurveTo(mx, my, ex, ey);
+    ctx.stroke();
+    // Sub-twig fork
+    ctx.lineWidth = Math.max(0.9, 1.8 * k);
+    ctx.beginPath();
+    ctx.moveTo(mx, my);
+    ctx.lineTo(mx + Math.cos(ang - 0.55) * len * 0.42, my + Math.sin(ang - 0.55) * len * 0.42);
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1.4, (isBirch || isAcacia ? 2.8 : 4.0) * k);
+  }
+
+  // Dense multi-scale crisp leaves with jagged natural outer lobes & light sky gaps (zero inner solid blobs)
+  const leafCount = isAcacia ? 1550 : isCypress ? 1280 : isBirch ? 1050 : isMaple ? 1150 : 1320;
+  const radScale = isBush ? 0.43 : 0.45;
+  const lobeCount = isBirch || isMaple ? 6 : 5;
+  for (let i = 0; i < leafCount; i += 1) {
+    const u = hash2d(i, 1, 71);
+    const ang = hash2d(i, 2, 71) * Math.PI * 2;
+    const lobeMod = isCypress ? 0.88 : 0.78 + 0.22 * Math.cos(ang * lobeCount + 0.6);
+    const r = Math.pow(u, 0.62) * size * radScale * lobeMod;
+    const lx = cx + Math.cos(ang) * r * (isCypress ? 0.58 : isAcacia ? 1.06 : 1.0);
+    const ly = cy + Math.sin(ang) * r * (isBush ? 0.82 : isAcacia ? 0.66 : isCypress ? 1.08 : 0.94);
+    const radialT = r / (size * radScale);
+    const shade = hash2d(i, 4, 71) * 0.65 + radialT * 0.35;
+
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(
+      isCypress
+        ? -Math.PI * 0.5 + (hash2d(i, 6, 71) - 0.5) * 0.58
+        : ang + (hash2d(i, 6, 71) - 0.5) * 1.45
+    );
+    ctx.fillStyle = pickShadeColor(pal.leaves, shade);
+
+    if (isAcacia) {
+      const frondLen = (7 + hash2d(i, 3, 71) * 7) * k;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, frondLen, frondLen * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (isCypress) {
+      const plumeL = (9 + hash2d(i, 3, 71) * 8) * k;
+      ctx.beginPath();
+      ctx.moveTo(-plumeL * 0.45, 0);
+      ctx.quadraticCurveTo(0, -plumeL * 0.30, plumeL, 0);
+      ctx.quadraticCurveTo(0, plumeL * 0.30, -plumeL * 0.45, 0);
+      ctx.fill();
+    } else if (isMaple) {
+      const radius = (8 + hash2d(i, 3, 71) * 7.5) * k;
+      drawMapleLeaf(ctx, radius);
+    } else if (species === 'oak') {
+      const leafL = (9.5 + hash2d(i, 3, 71) * 9.5) * k;
+      drawOakLeaf(ctx, leafL, leafL * 0.56);
+    } else {
+      const leafL = (isBirch ? 7.5 : 9.5) * k + hash2d(i, 3, 71) * (isBirch ? 8 : 10) * k;
+      const leafW = leafL * (isBirch ? 0.48 : 0.56);
+      ctx.beginPath();
+      ctx.moveTo(-leafL, 0);
+      ctx.quadraticCurveTo(0, -leafW, leafL, 0);
+      ctx.quadraticCurveTo(0, leafW, -leafL, 0);
+      ctx.fill();
+    }
+
+    if (shade > 0.74 && !isAcacia && !isCypress) {
+      ctx.strokeStyle = 'rgba(215, 232, 165, 0.22)';
+      ctx.lineWidth = Math.max(0.7, 1.0 * k);
+      ctx.beginPath();
+      ctx.moveTo(-5 * k, 0);
+      ctx.lineTo(5 * k, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  return pal.bleed;
+}
+
+function paintImpostorToContext(ctx, ox, oy, size, species) {
+  const k = size / 256;
+  const pal = FOLIAGE_PALETTES[species] || FOLIAGE_PALETTES.oak;
+  const isBirch = species === 'birch';
+  const isAcacia = species === 'acacia';
+  const isCypress = species === 'cypress';
+  const isPine = species === 'pine';
+  const cx = ox + size * 0.5;
+
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = isBirch ? '#dcd8ce' : isPine ? '#543c2e' : '#584b3d';
+  if (isBirch) {
+    for (const dx of [-6 * k, 6 * k]) {
+      ctx.lineWidth = 5.5 * k;
+      ctx.beginPath();
+      ctx.moveTo(cx + dx * 0.35, oy + size * 0.98);
+      ctx.lineTo(cx + dx * 1.6, oy + size * 0.34);
+      ctx.stroke();
+      ctx.strokeStyle = '#312f2c';
+      ctx.lineWidth = 1.5 * k;
+      for (let t = 0; t < 6; t += 1) {
+        const ty = oy + size * (0.42 + t * 0.085);
+        ctx.beginPath();
+        ctx.moveTo(cx + dx - 3 * k, ty);
+        ctx.lineTo(cx + dx + 3 * k, ty);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#dcd8ce';
+    }
+  } else {
+    ctx.lineWidth = (isPine ? 7.5 : isAcacia ? 8.5 : isCypress ? 6.5 : 10) * k;
+    ctx.beginPath();
+    ctx.moveTo(cx, oy + size * 0.98);
+    ctx.lineTo(cx, oy + size * (isAcacia ? 0.38 : 0.34));
+    ctx.stroke();
+    if (isAcacia) {
+      ctx.lineWidth = 4.5 * k;
+      for (const bx of [-42, -14, 18, 42]) {
+        ctx.beginPath();
+        ctx.moveTo(cx, oy + size * 0.44);
+        ctx.lineTo(cx + bx * k, oy + size * 0.25);
+        ctx.stroke();
+      }
+    } else if (!isCypress) {
+      ctx.lineWidth = 4.0 * k;
+      for (const bx of [-28, 28]) {
+        ctx.beginPath();
+        ctx.moveTo(cx, oy + size * 0.52);
+        ctx.lineTo(cx + bx * k, oy + size * 0.32);
+        ctx.stroke();
+      }
+    }
+  }
+
+  const leafColors = isPine ? ['#223e20', '#31542a', '#466c35', '#5a8242'] : pal.leaves;
+  // Crisp botanical stipple clusters (never smooth cartoon circles)
+  const totalDabs = isPine ? 540 : isCypress ? 460 : 620;
+  for (let i = 0; i < totalDabs; i += 1) {
+    let x = 128;
+    let y = 96;
+    let shade = 0.5;
+    if (isPine) {
+      const h = hash2d(i, 1, 701);
+      y = 22 + h * 172;
+      const tierWave = 0.72 + 0.28 * Math.sin(h * Math.PI * 9);
+      const spread = (8 + h * 68) * tierWave;
+      x = 128 + (hash2d(i, 2, 701) - 0.5) * spread * 1.95;
+      shade = (1 - h) * 0.45 + hash2d(i, 4, 701) * 0.55;
+    } else if (isCypress) {
+      const h = hash2d(i, 1, 709);
+      y = 18 + h * 192;
+      const widthEnv = Math.sin(h * Math.PI) * 26 + 6;
+      x = 128 + (hash2d(i, 2, 709) - 0.5) * widthEnv * 1.7;
+      shade = (1 - h) * 0.42 + hash2d(i, 4, 709) * 0.58;
+    } else if (isAcacia) {
+      const a = hash2d(i, 1, 719) * Math.PI * 2;
+      const rad = Math.sqrt(hash2d(i, 2, 719));
+      x = 128 + Math.cos(a) * rad * 102;
+      y = 58 + Math.sin(a) * rad * 24 - hash2d(i, 3, 719) * 14;
+      shade = (1 - (y - 30) / 56) * 0.5 + hash2d(i, 5, 719) * 0.5;
+    } else {
+      const a = hash2d(i, 1, 727) * Math.PI * 2;
+      const lobe = 0.78 + 0.22 * Math.cos(a * 5 + 0.5);
+      const rad = Math.sqrt(hash2d(i, 2, 727)) * lobe;
+      x = 128 + Math.cos(a) * rad * (isBirch ? 62 : 84);
+      y = 92 + Math.sin(a) * rad * (isBirch ? 74 : 68);
+      shade = Math.max(0, (145 - y) / 115) * 0.45 + hash2d(i, 4, 727) * 0.55;
+    }
+
+    const r = (3.6 + hash2d(i, 6, 733) * 5.2) * k;
+    ctx.save();
+    ctx.translate(ox + x * k, oy + y * k);
+    ctx.rotate(hash2d(i, 7, 733) * Math.PI);
+    ctx.fillStyle = pickShadeColor(leafColors, shade);
+    ctx.beginPath();
+    ctx.moveTo(-r * 1.2, 0);
+    ctx.quadraticCurveTo(0, -r * 0.75, r * 1.2, 0);
+    ctx.quadraticCurveTo(0, r * 0.75, -r * 1.2, 0);
+    ctx.fill();
+    ctx.restore();
+  }
+  return isPine ? [48, 76, 38] : pal.bleed;
+}
+
 /**
- * High-detail botanical leaf/needle spray cluster textures (512px) for multi-tier organic 3D foliage cards.
+ * High-detail botanical leaf/needle spray cluster & roadside grass textures (512px) for multi-tier organic 3D foliage cards.
  */
 export function createFoliageTexture(size = 512, species = 'oak') {
   if (typeof document === 'undefined') return null;
@@ -614,161 +1027,74 @@ export function createFoliageTexture(size = 512, species = 'oak') {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  const k = size / 512;
   ctx.clearRect(0, 0, size, size);
-  const cx = size * 0.5;
-  const cy = species === 'bush' ? size * 0.54 : size * 0.50;
-
-  if (species === 'pine') {
-    // Central woody conifer shoot hub + dark needle depth core so bough tufts look dense & full
-    ctx.strokeStyle = '#3b2f24';
-    ctx.lineCap = 'round';
-    for (let b = 0; b < 7; b += 1) {
-      const ang = (b / 7) * Math.PI * 2 + (hash2d(b, 1, 91) - 0.5) * 0.35;
-      const bLen = size * (0.28 + hash2d(b, 2, 91) * 0.11);
-      ctx.lineWidth = Math.max(1.8, (4.8 - b * 0.15) * k);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Math.cos(ang) * bLen, cy + Math.sin(ang) * bLen);
-      ctx.stroke();
-    }
-
-    // Soft scalloped inner spruce silhouette cushion (natural forest tone, avoids ink-black ACES crush)
-    for (let i = 0; i < 190; i += 1) {
-      const r = Math.sqrt(hash2d(i, 1, 161)) * size * 0.30;
-      const ang = hash2d(i, 2, 161) * Math.PI * 2;
-      const tx = cx + Math.cos(ang) * r;
-      const ty = cy + Math.sin(ang) * r * 0.92;
-      const tr = (12 + hash2d(i, 3, 161) * 14) * k;
-      ctx.fillStyle = hash2d(i, 4, 161) > 0.45 ? '#2f4926' : '#3a572d';
-      ctx.beginPath();
-      ctx.arc(tx, ty, tr, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Rich radiating spruce needle fans from shadowed inner green to warm alpine olive needle tips
-    for (let i = 0; i < 920; i += 1) {
-      const lobe = Math.floor(hash2d(i, 7, 173) * 7);
-      const lobeAng = (lobe / 7) * Math.PI * 2;
-      const radialT = Math.pow(hash2d(i, 1, 173), 0.72);
-      const r = radialT * size * (0.37 + 0.06 * Math.sin(lobeAng * 5));
-      const ang = lobeAng + (hash2d(i, 2, 173) - 0.5) * 0.85;
-      const lx = cx + Math.cos(ang) * r;
-      const ly = cy + Math.sin(ang) * r;
-      const sprayLen = (11 + (1 - radialT * 0.3) * 14 + hash2d(i, 3, 173) * 8) * k;
-      const dir = ang + (hash2d(i, 4, 173) - 0.5) * 0.55;
-      const shade = hash2d(i, 5, 173) * 0.65 + radialT * 0.35;
-
-      ctx.save();
-      ctx.translate(lx, ly);
-      ctx.rotate(dir);
-      ctx.strokeStyle =
-        shade < 0.28
-          ? '#2d4725'
-          : shade < 0.56
-            ? '#3e5e31'
-            : shade < 0.82
-              ? '#52753d'
-              : '#698d4b';
-      ctx.lineWidth = Math.max(1.2, 2.3 * k);
-      for (let n = -2; n <= 2; n += 1) {
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(n * 0.28) * sprayLen, Math.sin(n * 0.28) * sprayLen);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-    bleedAlphaColor(ctx, size, 62, 92, 48);
-  } else {
-    const isBirch = species === 'birch';
-    const isBush = species === 'bush';
-    // Branching woody twig armature radiating from bouquet center
-    ctx.strokeStyle = isBirch ? '#6e685c' : '#574839';
-    ctx.lineCap = 'round';
-    ctx.lineWidth = Math.max(1.5, (isBirch ? 3.2 : 4.5) * k);
-    const branchCount = isBirch ? 8 : 7;
-    for (let b = 0; b < branchCount; b += 1) {
-      const ang = (b / branchCount) * Math.PI * 2 + hash2d(b, 3, 73) * 0.35;
-      const len = size * (isBirch ? 0.32 : 0.28);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy + size * 0.06);
-      ctx.quadraticCurveTo(
-        cx + Math.cos(ang + 0.18) * len * 0.55,
-        cy + Math.sin(ang + 0.18) * len * 0.55,
-        cx + Math.cos(ang) * len,
-        cy + Math.sin(ang) * len
-      );
-      ctx.stroke();
-    }
-
-    // Inner organic sub-clump depth leaves (natural shaded moss-olive backdrop)
-    const innerCount = isBirch ? 130 : isBush ? 180 : 210;
-    for (let i = 0; i < innerCount; i += 1) {
-      const r = Math.sqrt(hash2d(i, 1, 79)) * size * (isBirch ? 0.28 : 0.31);
-      const ang = hash2d(i, 2, 79) * Math.PI * 2;
-      const lx = cx + Math.cos(ang) * r;
-      const ly = cy + Math.sin(ang) * r * (isBush ? 0.82 : 0.94);
-      const lr = (11 + hash2d(i, 3, 79) * 14) * k;
-      ctx.fillStyle = isBirch ? '#3c582b' : isBush ? '#3b5626' : '#324d23';
-      ctx.beginPath();
-      ctx.arc(lx, ly, lr, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Scalloped multi-lobe leaf cluster sprays with natural midrib detail
-    const leafCount = isBirch ? 780 : isBush ? 820 : 980;
-    const radScale = isBush ? 0.41 : 0.43;
-    const lobeCount = isBirch ? 6 : 5;
-    for (let i = 0; i < leafCount; i += 1) {
-      const u = hash2d(i, 1, 71);
-      const ang = hash2d(i, 2, 71) * Math.PI * 2;
-      const lobeMod = 0.84 + 0.16 * Math.cos(ang * lobeCount + 0.6);
-      const r = Math.pow(u, 0.58) * size * radScale * lobeMod;
-      const lx = cx + Math.cos(ang) * r;
-      const ly = cy + Math.sin(ang) * r * (isBush ? 0.82 : 0.94);
-      const leafL = (isBirch ? 9 : 11) * k + hash2d(i, 3, 71) * (isBirch ? 9 : 12) * k;
-      const leafW = leafL * (isBirch ? 0.48 : 0.58);
-      const radialT = r / (size * radScale);
-      const shade = hash2d(i, 4, 71) * 0.65 + radialT * 0.35;
-
-      ctx.save();
-      ctx.translate(lx, ly);
-      ctx.rotate(ang + (hash2d(i, 6, 71) - 0.5) * 1.3);
-      if (isBirch) {
-        ctx.fillStyle =
-          shade < 0.25 ? '#3f5d2c' : shade < 0.56 ? '#5a7b38' : shade < 0.84 ? '#749646' : '#8cab53';
-      } else if (isBush) {
-        ctx.fillStyle =
-          shade < 0.25 ? '#3a5425' : shade < 0.58 ? '#537032' : shade < 0.85 ? '#6b8940' : '#809b4b';
-      } else {
-        ctx.fillStyle =
-          shade < 0.25 ? '#335023' : shade < 0.56 ? '#496c30' : shade < 0.85 ? '#60853d' : '#789b4b';
-      }
-      ctx.beginPath();
-      ctx.moveTo(-leafL, 0);
-      ctx.quadraticCurveTo(0, -leafW, leafL, 0);
-      ctx.quadraticCurveTo(0, leafW, -leafL, 0);
-      ctx.fill();
-
-      // Subtle central leaf midrib highlight on outer sunlit leaves
-      if (shade > 0.72) {
-        ctx.strokeStyle = 'rgba(205, 224, 150, 0.22)';
-        ctx.lineWidth = Math.max(0.8, 1.2 * k);
-        ctx.beginPath();
-        ctx.moveTo(-leafL * 0.65, 0);
-        ctx.lineTo(leafL * 0.65, 0);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-    bleedAlphaColor(ctx, size, isBirch ? 70 : 54, isBirch ? 102 : 84, isBirch ? 46 : 38);
-  }
+  const bleed = paintFoliageToContext(ctx, 0, 0, size, species);
+  bleedAlphaColor(ctx, size, bleed[0], bleed[1], bleed[2]);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
   return tex;
+}
+
+function buildAtlasFromTiles(tileSize, drawTileFn) {
+  if (typeof document === 'undefined') return null;
+  const atlas = document.createElement('canvas');
+  atlas.width = tileSize * 3;
+  atlas.height = tileSize * 2;
+  const actx = atlas.getContext('2d');
+  const tile = document.createElement('canvas');
+  tile.width = tileSize;
+  tile.height = tileSize;
+  const tctx = tile.getContext('2d');
+  if (!actx || !tctx) return null;
+
+  ATLAS_SPECIES_ORDER.forEach((sp, idx) => {
+    tctx.clearRect(0, 0, tileSize, tileSize);
+    const bleed = drawTileFn(tctx, 0, 0, tileSize, sp);
+    bleedAlphaColor(tctx, tileSize, bleed[0], bleed[1], bleed[2]);
+    actx.drawImage(tile, (idx % 3) * tileSize, Math.floor(idx / 3) * tileSize);
+  });
+
+  const tex = new THREE.CanvasTexture(atlas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Packs all 6 tree species' foliage sprays into a single 3x2 texture atlas for merged low-draw-call LOD1/LOD2 batches.
+ */
+export function createFoliageAtlasTexture(tileSize = 384) {
+  return buildAtlasFromTiles(tileSize, paintFoliageToContext);
+}
+
+/**
+ * Generates species-matched alpha-cutout billboard impostor textures (256px) for distant horizon forests.
+ */
+export function createTreeImpostorTexture(size = 256, species = 'oak') {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, size, size);
+  const bleed = paintImpostorToContext(ctx, 0, 0, size, species);
+  bleedAlphaColor(ctx, size, bleed[0], bleed[1], bleed[2]);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Packs all 6 tree species' impostor billboards into one 3x2 atlas for single-draw-call distant terrain forests.
+ */
+export function createTreeImpostorAtlasTexture(tileSize = 256) {
+  return buildAtlasFromTiles(tileSize, paintImpostorToContext);
 }
 
 /**

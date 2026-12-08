@@ -6,6 +6,7 @@ import { InputController } from './core/input.js';
 import { RaceAudioEngine } from './audio/audioEngine.js';
 import { CameraRig } from './cameras/cameraRig.js';
 import { createCircuit, getTrackPreset } from './tracks/circuit.js';
+import { preloadForestAssets } from './tracks/forestEnvironment.js';
 import { createCarPaintFlakeNormalMap, loadCircuitPBRTextures } from './tracks/pbrTextures.js';
 import {
   createSportsCar,
@@ -286,9 +287,15 @@ async function bootstrap() {
       new Promise((r) => setTimeout(r, 32)),
     ]);
 
-  hud.setLoadingProgress(0.18, 'Loading PBR Circuit Textures...');
+  hud.setLoadingProgress(0.18, 'Loading Circuit Textures & Forest GLBs...');
   await nextFrame();
-  pbrTextures = await loadCircuitPBRTextures();
+  const [loadedPbr] = await Promise.all([
+    loadCircuitPBRTextures(),
+    preloadForestAssets((frac) => {
+      hud.setLoadingProgress(0.18 + frac * 0.18, 'Loading Circuit Textures & Forest GLBs...');
+    }),
+  ]);
+  pbrTextures = loadedPbr;
 
   hud.setLoadingProgress(0.38, 'Building Grand Prix Circuit & Scenery...');
   await nextFrame();
@@ -1072,7 +1079,7 @@ async function bootstrap() {
         const standProx = Math.max(0, 1 - Math.min(dBowl, dMain) / 110);
         const crowdExcite = standProx * 0.85 + (hud.toastTimer > 0 ? 0.65 : 0.2);
         audio.updateCrowdAmbience({ active: !mpPaused, excitement: crowdExcite });
-        circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite);
+        circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite, engine.camera.position);
       }
 
       hud.updateRaceTelemetry(snapshot, circuit, visualDt, { inTunnel });
@@ -1098,7 +1105,7 @@ async function bootstrap() {
         obscuredMenuAcc = 0;
       }
       engine.updateSky(elapsed);
-      circuit.updateEnvironment?.(elapsed, 0.8);
+      circuit.updateEnvironment?.(elapsed, 0.8, engine.camera.position);
       if (isShowcase) {
         const fz = circuit.finishLine.z;
         if (engine.camera.fov !== 50) {

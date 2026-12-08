@@ -402,8 +402,9 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
         startLightMats[i].emissiveIntensity = i < countLit ? 4.5 : 0.0;
       }
     },
-    updateEnvironment(elapsedSeconds, crowdExcitement = 1.0) {
+    updateEnvironment(elapsedSeconds, crowdExcitement = 1.0, cameraPos = null) {
       stadiumCtrl.update(elapsedSeconds, crowdExcitement);
+      landscapeCtrl?.update?.(elapsedSeconds, cameraPos);
     },
     setQuality(level) {
       stadiumCtrl.setQuality(level);
@@ -456,6 +457,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
       }
     },
     dispose() {
+      landscapeCtrl?.dispose?.();
       defaultTerrainMat.dispose();
       debugTerrainMat?.dispose();
       group.traverse((obj) => {
