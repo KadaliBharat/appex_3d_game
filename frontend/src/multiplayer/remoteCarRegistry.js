@@ -126,7 +126,7 @@ export class RemoteCarRegistry {
       flakeNormalMap: this.flakeNormalMap,
       useLod: true,
       allowShadows: true,
-      lodDistances: [0, 16, 40],
+      lodDistances: [0, 18, 44],
       setup,
     });
     mesh.traverse((obj) => {

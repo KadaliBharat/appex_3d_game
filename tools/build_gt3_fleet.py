@@ -127,21 +127,183 @@ def bake_world_transforms_and_flatten() -> None:
             bpy.data.objects.remove(obj, do_unlink=True)
 
 
-def clean_mesh_geometry(obj: bpy.types.Object) -> None:
-    """Remove loose verts/edges and degenerate faces so glTF exporter reports zero mesh warnings."""
-    if not obj or obj.type != "MESH":
+def clear_stale_custom_normals(obj: bpy.types.Object) -> None:
+    if not obj or obj.type != "MESH" or not obj.data:
         return
+    if obj.data.has_custom_normals:
+        set_active(obj)
+        try:
+            bpy.ops.mesh.customdata_custom_splitnormals_clear()
+        except Exception:
+            pass
+
+
+def ensure_valid_uvs(obj: bpy.types.Object, tex_scale: float = 0.65) -> None:
+    """Guarantee a valid non-degenerate UVMap via triplanar box projection if missing or collapsed."""
+    if not obj or obj.type != "MESH" or not obj.data or len(obj.data.polygons) == 0:
+        return
+    mesh = obj.data
+    needs_uv = len(mesh.uv_layers) == 0
+    if not needs_uv:
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        uvl = bm.loops.layers.uv.active
+        zero_uv = 0
+        total = max(1, len(bm.faces))
+        for f in bm.faces:
+            if len(f.loops) >= 3:
+                u0, u1, u2 = f.loops[0][uvl].uv, f.loops[1][uvl].uv, f.loops[2][uvl].uv
+                area = abs((u1.x - u0.x) * (u2.y - u0.y) - (u2.x - u0.x) * (u1.y - u0.y))
+                if area < 1e-8:
+                    zero_uv += 1
+        bm.free()
+        if zero_uv > total * 0.08:
+            needs_uv = True
+
+    if not needs_uv:
+        return
+
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.normal_update()
+    uvl = bm.loops.layers.uv.active or bm.loops.layers.uv.new("UVMap")
+    for f in bm.faces:
+        n = f.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for lp in f.loops:
+            co = lp.vert.co
+            if az >= ax and az >= ay:
+                u, v = co.x * tex_scale, co.y * tex_scale
+            elif ax >= ay and ax >= az:
+                u, v = co.y * tex_scale, co.z * tex_scale
+            else:
+                u, v = co.x * tex_scale, co.z * tex_scale
+            lp[uvl].uv = (u, v)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
+
+
+def remove_flipped_duplicate_shells(obj: bpy.types.Object) -> None:
+    """
+    On dual-sided exports (e.g. Ferrari source) where exterior and interior copies occupy identical
+    coordinates with opposite winding as separate topological islands, prune only the inward twin shells.
+    """
+    if not obj or obj.type != "MESH" or not obj.data or len(obj.data.polygons) < 4:
+        return
+    clear_stale_custom_normals(obj)
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.normal_update()
+    bm.faces.ensure_lookup_table()
+
+    visited = set()
+    comps = []
+    for f in bm.faces:
+        if f.index in visited:
+            continue
+        stack = [f]
+        comp = []
+        visited.add(f.index)
+        while stack:
+            cf = stack.pop()
+            comp.append(cf)
+            for e in cf.edges:
+                for nf in e.link_faces:
+                    if nf.index not in visited:
+                        visited.add(nf.index)
+                        stack.append(nf)
+        center = sum((cf.calc_center_median() for cf in comp), mathutils.Vector()) / float(len(comp))
+        car_mid = mathutils.Vector((0.0, 0.0, 0.45))
+        area_score = sum(
+            (cf.calc_center_median() - car_mid).normalized().dot(cf.normal) * cf.calc_area()
+            for cf in comp
+        )
+        comps.append({"faces": comp, "count": len(comp), "center": center, "score": area_score})
+
+    used = set()
+    drop_faces = []
+    for i in range(len(comps)):
+        if i in used:
+            continue
+        ci = comps[i]
+        best_j = -1
+        for j in range(i + 1, len(comps)):
+            if j in used:
+                continue
+            cj = comps[j]
+            if ci["count"] == cj["count"] and (ci["center"] - cj["center"]).length < 0.02:
+                if (ci["score"] > 0) != (cj["score"] > 0) or abs(ci["score"] + cj["score"]) < abs(ci["score"]) * 0.5:
+                    best_j = j
+                    break
+        if best_j >= 0:
+            cj = comps[best_j]
+            used.add(i)
+            used.add(best_j)
+            drop = cj if ci["score"] >= cj["score"] else ci
+            drop_faces.extend(drop["faces"])
+
+    if drop_faces:
+        bmesh.ops.delete(bm, geom=drop_faces, context="FACES")
+        loose_v = [v for v in bm.verts if len(v.link_faces) == 0]
+        if loose_v:
+            bmesh.ops.delete(bm, geom=loose_v, context="VERTS")
+        bm.normal_update()
+        bm.to_mesh(obj.data)
+        obj.data.update()
+        print(f"  Pruned {len(drop_faces)} flipped duplicate shell faces from {obj.name}")
+    bm.free()
+
+
+def clean_mesh_geometry(
+    obj: bpy.types.Object,
+    weld_dist: float = 0.00020,
+    dedup_faces: bool = True,
+) -> None:
+    """Weld split seams, remove zero-area triangles, and delete same-winding duplicate faces safely."""
+    if not obj or obj.type != "MESH" or not obj.data:
+        return
+    clear_stale_custom_normals(obj)
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     bm.verts.ensure_lookup_table()
     bm.edges.ensure_lookup_table()
-    # Delete degenerate zero-area faces
-    deg = [f for f in bm.faces if f.calc_area() < 1e-10]
+    bm.faces.ensure_lookup_table()
+
+    if weld_dist > 0.0 and len(bm.verts) > 0:
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=weld_dist)
+
+    bm.faces.ensure_lookup_table()
+    deg = [f for f in bm.faces if f.calc_area() < 1e-8]
     if deg:
         bmesh.ops.delete(bm, geom=deg, context="FACES")
+
+    if dedup_faces and len(bm.faces) > 1:
+        bm.normal_update()
+        groups: Dict[tuple, List[bmesh.types.BMFace]] = {}
+        for f in bm.faces:
+            key = tuple(sorted(v.index for v in f.verts))
+            groups.setdefault(key, []).append(f)
+
+        to_delete = []
+        for f_list in groups.values():
+            if len(f_list) <= 1:
+                continue
+            kept = [f_list[0]]
+            for f in f_list[1:]:
+                # Only drop same-direction coplanar duplicate triangles; never poke holes in opposite walls
+                if any(f.normal.dot(k.normal) > 0.72 for k in kept):
+                    to_delete.append(f)
+                else:
+                    kept.append(f)
+
+        if to_delete:
+            bmesh.ops.delete(bm, geom=to_delete, context="FACES")
+
     loose_v = [v for v in bm.verts if len(v.link_faces) == 0]
     if loose_v:
         bmesh.ops.delete(bm, geom=loose_v, context="VERTS")
+    bm.normal_update()
     bm.to_mesh(obj.data)
     bm.free()
     obj.data.update()
@@ -229,24 +391,45 @@ def ensure_in_collection(obj: bpy.types.Object, col: bpy.types.Collection) -> No
     col.objects.link(obj)
 
 
-def set_smooth_with_sharp_edges(obj: bpy.types.Object, angle_deg: float = 42.0) -> None:
-    if not obj or obj.type != "MESH":
+def set_smooth_with_sharp_edges(
+    obj: bpy.types.Object,
+    angle_deg: float = 36.0,
+    weighted: bool = True,
+) -> None:
+    """Apply smooth automotive surface shading with sharp crease preservation and area-weighted normals."""
+    if not obj or obj.type != "MESH" or not obj.data or len(obj.data.polygons) == 0:
         return
+    clear_stale_custom_normals(obj)
     mesh = obj.data
     bm = bmesh.new()
     bm.from_mesh(mesh)
+    bm.normal_update()
     rad = math.radians(angle_deg)
+    mat_seam_rad = math.radians(15.0)
     for f in bm.faces:
         f.smooth = True
     for e in bm.edges:
         if len(e.link_faces) == 2:
             ang = e.link_faces[0].normal.angle(e.link_faces[1].normal, 0.0)
-            e.smooth = ang <= rad
+            diff_mat = e.link_faces[0].material_index != e.link_faces[1].material_index
+            e.smooth = (ang <= rad) and not (diff_mat and ang > mat_seam_rad)
         else:
             e.smooth = False
     bm.to_mesh(mesh)
     bm.free()
     mesh.update()
+
+    if weighted and len(mesh.polygons) >= 12:
+        set_active(obj)
+        mod = obj.modifiers.new(name="_GT3_WeightedNormal", type="WEIGHTED_NORMAL")
+        mod.mode = "FACE_AREA"
+        mod.weight = 50
+        mod.keep_sharp = True
+        try:
+            bpy.ops.object.modifier_apply(modifier=mod.name)
+        except Exception:
+            if mod.name in obj.modifiers:
+                obj.modifiers.remove(mod)
 
 
 def recenter_mesh_to_point(obj: bpy.types.Object, pivot_world: mathutils.Vector) -> None:
@@ -262,13 +445,14 @@ def recenter_mesh_to_point(obj: bpy.types.Object, pivot_world: mathutils.Vector)
 def decimate_object(obj: bpy.types.Object, ratio: float) -> None:
     if not obj or obj.type != "MESH" or ratio >= 0.99 or len(obj.data.polygons) < 80:
         return
+    clear_stale_custom_normals(obj)
     set_active(obj)
     mod = obj.modifiers.new(name="DecimateGT3", type="DECIMATE")
     mod.decimate_type = "COLLAPSE"
     mod.ratio = max(0.08, min(1.0, ratio))
-    mod.use_collapse_triangulate = False
+    mod.use_collapse_triangulate = True
     bpy.ops.object.modifier_apply(modifier=mod.name)
-    set_smooth_with_sharp_edges(obj, 42.0)
+    set_smooth_with_sharp_edges(obj, 36.0, weighted=True)
 
 
 def resize_packed_images(max_dim: int = 512) -> None:
@@ -365,10 +549,10 @@ def make_carbon_fiber_material(name: str = "CarbonFiber") -> bpy.types.Material:
     bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
     tex_coord = nt.nodes.new("ShaderNodeTexCoord")
     mapping = nt.nodes.new("ShaderNodeMapping")
-    mapping.inputs["Scale"].default_value = (18.0, 18.0, 18.0)
+    mapping.inputs["Scale"].default_value = (10.0, 10.0, 10.0)
     tex = nt.nodes.new("ShaderNodeTexImage")
     tex.image = img
-    nt.links.new(tex_coord.outputs["Generated"], mapping.inputs["Vector"])
+    nt.links.new(tex_coord.outputs["UV"], mapping.inputs["Vector"])
     nt.links.new(mapping.outputs["Vector"], tex.inputs["Vector"])
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
     return mat
@@ -874,28 +1058,24 @@ def _strip_unused_attributes(obj: bpy.types.Object) -> None:
             mesh.color_attributes.remove(attr)
 
 
-def _weld_split_vertices(obj: bpy.types.Object, merge_dist: float = 0.00012, sharp_deg: float = 44.0) -> None:
+def _weld_split_vertices(obj: bpy.types.Object, merge_dist: float = 0.00020, sharp_deg: float = 36.0) -> None:
     if obj.type != "MESH" or not obj.data or len(obj.data.vertices) < 32:
         return
     mesh = obj.data
+    clear_stale_custom_normals(obj)
     bm = bmesh.new()
     bm.from_mesh(mesh)
-    before_v = len(bm.verts)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=merge_dist)
-    if len(bm.verts) < before_v:
-        sharp_rad = math.radians(sharp_deg)
-        for f in bm.faces:
-            f.smooth = True
-        for e in bm.edges:
-            if len(e.link_faces) == 2:
-                ang = e.link_faces[0].normal.angle(e.link_faces[1].normal, 0.0)
-                mats = {f.material_index for f in e.link_faces}
-                if ang > sharp_rad or len(mats) > 1:
-                    e.smooth = False
-        bm.normal_update()
-        bm.to_mesh(mesh)
-        mesh.update()
+    deg = [f for f in bm.faces if f.calc_area() < 1e-8]
+    if deg:
+        bmesh.ops.delete(bm, geom=deg, context="FACES")
+    if len(bm.edges) > 0:
+        bmesh.ops.dissolve_degenerate(bm, dist=0.00010, edges=bm.edges[:])
+    bm.normal_update()
+    bm.to_mesh(mesh)
     bm.free()
+    mesh.update()
+    set_smooth_with_sharp_edges(obj, sharp_deg, weighted=True)
 
 
 def _pin_material_seams(obj: bpy.types.Object, include_open_bounds: bool = False) -> str | None:
@@ -925,6 +1105,7 @@ def _pin_material_seams(obj: bpy.types.Object, include_open_bounds: bool = False
 def _decimate_with_seams(obj: bpy.types.Object, ratio: float, pin_seams: bool = False) -> None:
     if obj.type != "MESH" or not obj.data or len(obj.data.polygons) < 40:
         return
+    clear_stale_custom_normals(obj)
     vg_name = _pin_material_seams(obj) if pin_seams else None
     bpy.context.view_layer.objects.active = obj
     mod = obj.modifiers.new(name="_GT3_LODDecimate", type="DECIMATE")
@@ -941,6 +1122,46 @@ def _decimate_with_seams(obj: bpy.types.Object, ratio: float, pin_seams: bool = 
             obj.modifiers.remove(mod)
     if vg_name and vg_name in obj.vertex_groups:
         obj.vertex_groups.remove(obj.vertex_groups[vg_name])
+    set_smooth_with_sharp_edges(obj, 36.0, weighted=True)
+
+
+def _export_with_sharp_splits(
+    car_root: bpy.types.Object,
+    out_path: pathlib.Path,
+    common_kwargs: dict,
+) -> None:
+    """Snapshot welded mesh data, split sharp edges cleanly so glTF preserves panel creases & mirrors, export, and restore."""
+    subtree: List[bpy.types.Object] = []
+    stack = [car_root]
+    while stack:
+        o = stack.pop()
+        subtree.append(o)
+        stack.extend(list(o.children))
+
+    backups: Dict[bpy.types.Object, bpy.types.Mesh] = {}
+    for o in subtree:
+        if o.type == "MESH" and o.data and len(o.data.polygons) > 0:
+            backups[o] = o.data.copy()
+            set_active(o)
+            mod = o.modifiers.new(name="_GT3_EdgeSplit", type="EDGE_SPLIT")
+            mod.use_edge_angle = False
+            mod.use_edge_sharp = True
+            try:
+                bpy.ops.object.modifier_apply(modifier=mod.name)
+            except Exception:
+                if mod.name in o.modifiers:
+                    o.modifiers.remove(mod)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in subtree:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = car_root
+    bpy.ops.export_scene.gltf(filepath=str(out_path), **common_kwargs)
+
+    for o, orig_mesh in backups.items():
+        split_mesh = o.data
+        o.data = orig_mesh
+        bpy.data.meshes.remove(split_mesh, do_unlink=True)
 
 
 def export_car_glbs(
@@ -948,20 +1169,13 @@ def export_car_glbs(
     car_root: bpy.types.Object,
     decimate_targets: List[bpy.types.Object],
 ) -> None:
-    def select_subtree(root: bpy.types.Object):
-        bpy.ops.object.select_all(action="DESELECT")
-        stack = [root]
-        while stack:
-            o = stack.pop()
-            o.select_set(True)
-            stack.extend(list(o.children))
-        bpy.context.view_layer.objects.active = root
-
     for o in bpy.data.objects:
-        if o.type == "MESH":
+        if o.type == "MESH" and o.data and len(o.data.polygons) > 0:
             _strip_unused_attributes(o)
-            if len(o.data.vertices) > len(o.data.polygons) * 1.35:
-                _weld_split_vertices(o)
+            is_glass = o.name == "Glass"
+            clean_mesh_geometry(o, weld_dist=0.00020, dedup_faces=(o.name in {"Body", "Glass", "Headlights", "Mirrors", "RearWing"}))
+            ensure_valid_uvs(o, tex_scale=0.65)
+            set_smooth_with_sharp_edges(o, 48.0 if is_glass else 36.0, weighted=True)
 
     common_kwargs = dict(
         export_format="GLB",
@@ -969,45 +1183,43 @@ def export_car_glbs(
         use_selection=True,
         export_apply=True,
         export_materials="EXPORT",
+        export_normals=True,
         export_draco_mesh_compression_enable=True,
         export_draco_mesh_compression_level=7,
-        export_draco_position_quantization=13,
-        export_draco_normal_quantization=9,
-        export_draco_texcoord_quantization=11,
+        export_draco_position_quantization=14,
+        export_draco_normal_quantization=11,
+        export_draco_texcoord_quantization=12,
     )
 
     # LOD0
-    select_subtree(car_root)
     lod0_path = OUT_MODELS / f"{car_id}.glb"
-    bpy.ops.export_scene.gltf(filepath=str(lod0_path), **common_kwargs)
+    _export_with_sharp_splits(car_root, lod0_path, common_kwargs)
 
-    # LOD1 (~42-45% silhouette + wheels)
+    # LOD1 (~44-52% silhouette + wheels)
     for o in decimate_targets:
         if o.type != "MESH":
             continue
         if o.name in {"Interior", "Chassis"} or "SteeringWheel" in o.name:
-            _decimate_with_seams(o, 0.34, pin_seams=True)
+            _decimate_with_seams(o, 0.36, pin_seams=True)
         elif o.name.startswith("Wheel_"):
-            _decimate_with_seams(o, 0.42, pin_seams=False)
+            _decimate_with_seams(o, 0.48, pin_seams=False)
         else:
-            _decimate_with_seams(o, 0.44, pin_seams=True)
-    select_subtree(car_root)
+            _decimate_with_seams(o, 0.50, pin_seams=True)
     lod1_path = OUT_MODELS / f"{car_id}_lod1.glb"
-    bpy.ops.export_scene.gltf(filepath=str(lod1_path), **common_kwargs)
+    _export_with_sharp_splits(car_root, lod1_path, common_kwargs)
 
-    # LOD2 (~34% of LOD1 -> ~10-15k total triangles for distant vehicles)
+    # LOD2 (~38% of LOD1 -> compact distant geometry with crisp normals)
     for o in decimate_targets:
         if o.type != "MESH":
             continue
         if o.name in {"Interior", "Chassis"} or "SteeringWheel" in o.name:
-            _decimate_with_seams(o, 0.28, pin_seams=False)
+            _decimate_with_seams(o, 0.32, pin_seams=False)
         elif o.name.startswith("Wheel_"):
-            _decimate_with_seams(o, 0.36, pin_seams=False)
+            _decimate_with_seams(o, 0.40, pin_seams=False)
         else:
-            _decimate_with_seams(o, 0.34, pin_seams=True)
-    select_subtree(car_root)
+            _decimate_with_seams(o, 0.38, pin_seams=True)
     lod2_path = OUT_MODELS / f"{car_id}_lod2.glb"
-    bpy.ops.export_scene.gltf(filepath=str(lod2_path), **common_kwargs)
+    _export_with_sharp_splits(car_root, lod2_path, common_kwargs)
 
     for p in (lod0_path, lod1_path, lod2_path):
         print(f"EXPORTED {p.name}: {p.stat().st_size / 1024:.1f} KB")
@@ -1472,6 +1684,19 @@ def add_gt3_aero_package(
         front_aero_obj = bpy.data.objects.new("_GT3AeroKit", am)
         col.objects.link(front_aero_obj)
         assign_single_material(front_aero_obj, mat_carbon)
+        set_active(front_aero_obj)
+        bev = front_aero_obj.modifiers.new("_AeroBevel", type="BEVEL")
+        bev.width = 0.0045
+        bev.segments = 2
+        bev.limit_method = "ANGLE"
+        bev.angle_limit = math.radians(32)
+        try:
+            bpy.ops.object.modifier_apply(modifier=bev.name)
+        except Exception:
+            if bev.name in front_aero_obj.modifiers:
+                front_aero_obj.modifiers.remove(bev)
+        clean_mesh_geometry(front_aero_obj, weld_dist=0.0001)
+        set_smooth_with_sharp_edges(front_aero_obj, 36.0, weighted=True)
     aero_bm.free()
 
     # Swan-Neck GT3 Rear Wing (Foil=Carbon, Swan-Neck Pylons=MetalDark, Endplates=mat_endplate)
@@ -1527,7 +1752,19 @@ def add_gt3_aero_package(
     wing_obj.data.materials.append(mat_carbon)
     wing_obj.data.materials.append(mat_metal)
     wing_obj.data.materials.append(mat_endplate)
-    set_smooth_with_sharp_edges(wing_obj, 38.0)
+    set_active(wing_obj)
+    w_bev = wing_obj.modifiers.new("_WingBevel", type="BEVEL")
+    w_bev.width = 0.0055
+    w_bev.segments = 2
+    w_bev.limit_method = "ANGLE"
+    w_bev.angle_limit = math.radians(32)
+    try:
+        bpy.ops.object.modifier_apply(modifier=w_bev.name)
+    except Exception:
+        if w_bev.name in wing_obj.modifiers:
+            wing_obj.modifiers.remove(w_bev)
+    clean_mesh_geometry(wing_obj, weld_dist=0.0001)
+    set_smooth_with_sharp_edges(wing_obj, 36.0, weighted=True)
     return front_aero_obj, wing_obj
 
 
@@ -1652,6 +1889,19 @@ def finalize_export_and_render(
     purge_orphans()
     bpy.context.view_layer.update()
 
+    # Repair normals, weld split panels, remove coplanar internal backfaces, and build clean UVs BEFORE poly check & render
+    for o in list(bpy.data.objects):
+        if o.type == "MESH" and o.data and len(o.data.polygons) > 0:
+            _strip_unused_attributes(o)
+            is_glass = o.name == "Glass"
+            clean_mesh_geometry(
+                o,
+                weld_dist=0.00020,
+                dedup_faces=(o.name in {"Body", "Glass", "Headlights", "Mirrors", "RearWing"}),
+            )
+            ensure_valid_uvs(o, tex_scale=0.65)
+            set_smooth_with_sharp_edges(o, 48.0 if is_glass else 36.0, weighted=True)
+
     # Enforce polycount budget cleanly: trim dense Chassis/Interior/Lights first so wheels stay round!
     for _pass in range(5):
         total_polys = sum(len(o.data.polygons) for o in bpy.data.objects if o.type == "MESH")
@@ -1661,7 +1911,8 @@ def finalize_export_and_render(
             o for o in bpy.data.objects
             if o.type == "MESH"
             and (
-                (o.name in {"Chassis", "Interior", "Headlights", "Taillights", "Glass", "RearWing"} and len(o.data.polygons) > 1600)
+                (o.name in {"Interior", "Headlights", "Taillights", "Glass", "RearWing"} and len(o.data.polygons) > 2200)
+                or (o.name == "Chassis" and len(o.data.polygons) > 4800)
                 or (o.name.startswith("Wheel_") and len(o.data.polygons) > 4800)
             )
         ]
@@ -1671,6 +1922,9 @@ def finalize_export_and_render(
         for o in reducible:
             decimate_object(o, factor)
             clean_mesh_geometry(o)
+            ensure_valid_uvs(o, tex_scale=0.65)
+            is_trans = o.name in {"Glass", "Headlights", "Taillights"}
+            set_smooth_with_sharp_edges(o, 48.0 if is_trans else 36.0, weighted=True)
 
     bpy.context.view_layer.update()
     total_polys = sum(len(o.data.polygons) for o in bpy.data.objects if o.type == "MESH")
@@ -1742,7 +1996,11 @@ def build_ferrari_296_gt3() -> dict:
     )
 
     body_src = bpy.data.objects["body"]
-    decimate_object(body_src, 0.34)
+    # Prune exact flipped twin components FIRST before welding or decimating (eliminates 15k internal Z-fighting)
+    remove_flipped_duplicate_shells(body_src)
+    clean_mesh_geometry(body_src, weld_dist=0.00020, dedup_faces=True)
+    if len(body_src.data.polygons) > 22000:
+        decimate_object(body_src, 20000.0 / float(len(body_src.data.polygons)))
     assign_single_material(body_src, mats["BodyPaint"])
 
     # Sculpt enclosed GT3 Coupe Roof & Flying Buttresses right over Ferrari open top before stripe cuts!
@@ -1776,11 +2034,16 @@ def build_ferrari_296_gt3() -> dict:
     set_smooth_with_sharp_edges(body_obj, 42.0)
     claim_done([body_obj])
 
-    glass_obj = join_objects([bpy.data.objects["glass"], side_glass], "Glass", col)
+    f_glass = bpy.data.objects["glass"]
+    remove_flipped_duplicate_shells(f_glass)
+    glass_obj = join_objects([f_glass, side_glass], "Glass", col)
     assign_single_material(glass_obj, mats["Glass"])
     glass_obj.parent = car_root
     claim_done([glass_obj])
 
+    for hn in ("lights", "leds"):
+        if hn in bpy.data.objects:
+            remove_flipped_duplicate_shells(bpy.data.objects[hn])
     hl_obj = join_objects([bpy.data.objects[n] for n in ("lights", "leds") if n in bpy.data.objects], "Headlights", col)
     assign_single_material(hl_obj, mats["Headlights"])
     hl_obj.parent = car_root
@@ -1838,6 +2101,7 @@ def build_ferrari_296_gt3() -> dict:
 
     ch_parts = [o for o in bpy.data.objects if o.type == "MESH" and not o.get("gt3_done")]
     for o in ch_parts:
+        remove_flipped_duplicate_shells(o)
         def map_ferrari_ch(mn, on):
             ml = mn.lower()
             if "carbon" in ml or "aero" in on.lower():
@@ -1849,7 +2113,8 @@ def build_ferrari_296_gt3() -> dict:
             return mats["GrilleDark"]
         replace_material_slot_map(o, map_ferrari_ch)
     chassis_obj = join_objects(ch_parts, "Chassis", col)
-    decimate_object(chassis_obj, 0.55)
+    clean_mesh_geometry(chassis_obj, weld_dist=0.00020, dedup_faces=True)
+    decimate_object(chassis_obj, 0.72)
     clean_mesh_geometry(chassis_obj)
     chassis_obj.data.validate(clean_customdata=True)
     chassis_obj.parent = car_root
@@ -1865,11 +2130,13 @@ def build_ferrari_296_gt3() -> dict:
         return mats["Rim"]
 
     for o in wheel_objs_live + caliper_objs_live:
+        remove_flipped_duplicate_shells(o)
+        clean_mesh_geometry(o, weld_dist=0.00018, dedup_faces=True)
         replace_material_slot_map(o, map_f_wheel)
     paired = auto_pair_wheels_and_brakes(wheel_objs_live, caliper_objs_live)
     wheel_specs = [(s, paired[s][0], paired[s][1], 0.0) for s in ("FrontLeft", "FrontRight", "RearLeft", "RearRight")]
-    # Leave Ferrari 1200-poly tires undecimated (ratio 0.85) & clamp <= 62K via Chassis/Interior
-    measured_wheels = finalize_wheel_groups(col, car_root, wheel_specs, wheel_decimate_ratio=0.75)
+    # Leave Ferrari undecimated after removing inner twin shell so tires/rims stay crisp & round
+    measured_wheels = finalize_wheel_groups(col, car_root, wheel_specs, wheel_decimate_ratio=0.92)
 
     return finalize_export_and_render(car_id, car_root, measured_wheels, mats, max_lod0_polys=62000)
 
@@ -2115,8 +2382,8 @@ def build_mercedes_amg_gt3() -> dict:
             return mats["CarbonFiber"]
         replace_material_slot_map(o, map_amg_body)
     body_obj = join_objects(body_objs, "Body", col)
-    if len(body_obj.data.polygons) > 16000:
-        decimate_object(body_obj, 15000.0 / float(len(body_obj.data.polygons)))
+    if len(body_obj.data.polygons) > 18000:
+        decimate_object(body_obj, 17500.0 / float(len(body_obj.data.polygons)))
     body_obj.parent = car_root
 
     # Sleek Petronas AMG Silver + Charcoal Spine/Lower-Flank Wedge + Turquoise diagonal stripe (no vertical wall)
@@ -2234,7 +2501,7 @@ def build_mercedes_amg_gt3() -> dict:
             decimate_object(o, 0.14)
     chassis_obj = join_objects(ch_objs, "Chassis", col)
     decimate_object(chassis_obj, 0.35)
-    clean_mesh_geometry(chassis_obj)
+    clean_mesh_geometry(chassis_obj, weld_dist=0.00010, dedup_faces=False)
     chassis_obj.parent = car_root
 
     def map_amg_wheel(mn, on):
@@ -2477,7 +2744,8 @@ def build_ford_mustang_gt3() -> dict:
     )
 
     body_obj = bpy.data.objects["Body-Body"]
-    decimate_object(body_obj, 0.44)
+    clean_mesh_geometry(body_obj, weld_dist=0.00020, dedup_faces=True)
+    decimate_object(body_obj, 0.62)
     assign_single_material(body_obj, mats["BodyPaint"])
     body_obj.name = "Body"
     body_obj.parent = car_root
@@ -2571,6 +2839,11 @@ def build_ford_mustang_gt3() -> dict:
     int_obj = join_objects(int_parts, "Interior", col)
     assign_single_material(int_obj, mats["Interior"])
     decimate_object(int_obj, 0.14)
+    # Tuck upper Interior cage/headliner vertices cleanly beneath roof skin so cage never pokes through roof paint
+    for v in int_obj.data.vertices:
+        if v.co.z > 1.13:
+            v.co.z = 1.13 + (v.co.z - 1.13) * 0.15
+    int_obj.data.update()
     clean_mesh_geometry(int_obj)
     int_obj.parent = car_root
     claim_done([int_obj])

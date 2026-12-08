@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 export const QUALITY_PRESETS = Object.freeze({
-  auto: { label: 'AUTO', maxDpr: 1.05, shadowSize: 1024, shadows: true, envIntensity: 1.15, fogDensity: 0.00072, cameraFar: 980, shadowInterval: 3 },
+  auto: { label: 'AUTO', maxDpr: 1.15, shadowSize: 1024, shadows: true, envIntensity: 1.12, fogDensity: 0.00072, cameraFar: 980, shadowInterval: 1 },
   low: { label: 'LOW', maxDpr: 0.85, shadowSize: 512, shadows: false, envIntensity: 0.72, fogDensity: 0.00095, cameraFar: 750, shadowInterval: 0 },
-  medium: { label: 'MEDIUM', maxDpr: 1.0, shadowSize: 1024, shadows: true, envIntensity: 1.15, fogDensity: 0.00072, cameraFar: 980, shadowInterval: 3 },
-  high: { label: 'HIGH', maxDpr: 1.25, shadowSize: 2048, shadows: true, envIntensity: 1.28, fogDensity: 0.00062, cameraFar: 1180, shadowInterval: 2 },
+  medium: { label: 'MEDIUM', maxDpr: 1.05, shadowSize: 1024, shadows: true, envIntensity: 1.12, fogDensity: 0.00072, cameraFar: 980, shadowInterval: 1 },
+  high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 2048, shadows: true, envIntensity: 1.2, fogDensity: 0.00062, cameraFar: 1180, shadowInterval: 1 },
 });
 
 export const LIGHTING_THEMES = Object.freeze({
@@ -113,7 +113,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   const resolveTargetDpr = () => {
     const rawDpr = window.devicePixelRatio || 1;
     if (currentQuality === 'auto') {
-      const cap = adaptiveTier >= 3 ? 0.68 : adaptiveTier === 2 ? 0.75 : adaptiveTier === 1 ? 0.86 : preset.maxDpr;
+      const cap = adaptiveTier >= 3 ? 0.85 : adaptiveTier === 2 ? 0.92 : adaptiveTier === 1 ? 1.0 : preset.maxDpr;
       return Math.min(rawDpr, cap);
     }
     return Math.min(rawDpr, preset.maxDpr);
@@ -124,7 +124,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.04;
   renderer.shadowMap.enabled = Boolean(preset.shadows);
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = Boolean(preset.shadows);
 
@@ -163,13 +163,13 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   sunLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
   sunLight.shadow.camera.near = 10;
   sunLight.shadow.camera.far = 200;
-  const span = 44;
+  const span = 34;
   sunLight.shadow.camera.left = -span;
   sunLight.shadow.camera.right = span;
   sunLight.shadow.camera.top = span;
   sunLight.shadow.camera.bottom = -span;
-  sunLight.shadow.bias = -0.00035;
-  sunLight.shadow.normalBias = 0.025;
+  sunLight.shadow.bias = -0.00022;
+  sunLight.shadow.normalBias = 0.036;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -183,10 +183,10 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   const updateSunTarget = (x, z) => {
     lastShadowX = x;
     lastShadowZ = z;
-    const snap = 8.0;
-    const sx = Math.round(x / snap) * snap;
-    const sz = Math.round(z / snap) * snap;
-    if (sunLight.target.position.x !== sx || sunLight.target.position.z !== sz) {
+    const texelWorldSize = (span * 2) / Math.max(512, preset.shadowSize || 1024);
+    const sx = Math.round(x / texelWorldSize) * texelWorldSize;
+    const sz = Math.round(z / texelWorldSize) * texelWorldSize;
+    if (Math.abs(sunLight.target.position.x - sx) > 1e-4 || Math.abs(sunLight.target.position.z - sz) > 1e-4) {
       sunLight.target.position.set(sx, 0, sz);
       sunLight.position.set(sx + sunDir.x * 130, sunDir.y * 130, sz + sunDir.z * 130);
       sunLight.target.updateMatrixWorld();
@@ -379,7 +379,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
       const baseInterval = preset.shadowInterval;
       const interval =
         currentQuality === 'auto' && baseInterval > 0
-          ? baseInterval + (adaptiveTier >= 3 ? 6 : adaptiveTier >= 2 ? 3 : adaptiveTier === 1 ? 1 : 0)
+          ? baseInterval + (adaptiveTier >= 3 ? 2 : adaptiveTier >= 2 ? 1 : 0)
           : baseInterval;
       const shadowsOn = Boolean(preset.shadows);
       if (shadowsOn && (shadowDirty || (periodicShadow && interval > 0 && shadowFrame % interval === 0))) {

@@ -11,12 +11,12 @@ import { sampleTerrainHillHeight, seededRand } from './circuitData.js';
 
 export const TREE_SPECIES = ATLAS_SPECIES_ORDER;
 export const LOD_THRESHOLDS = Object.freeze({
-  lod0Max: 120,
-  lod1Max: 245,
-  lod2Max: 410,
+  lod0Max: 135,
+  lod1Max: 270,
+  lod2Max: 440,
   shadowMax: 72,
-  bushMax: 210,
-  grassMax: 135,
+  bushMax: 220,
+  grassMax: 145,
   hysteresis: 16,
 });
 
@@ -747,9 +747,10 @@ function applyWindShader(
           '#include <map_fragment>',
           `
           #include <map_fragment>
-          // Subtle sunlit chlorophyll saturation lift without washing out leaf textures
+          // Preserve mipmapped foliage cutout silhouette and healthy chlorophyll richness without highlight wash
+          diffuseColor.a = clamp(diffuseColor.a * 1.18, 0.0, 1.0);
           float _leafLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          diffuseColor.rgb = clamp(mix(vec3(_leafLum), diffuseColor.rgb, 1.24) * vec3(0.96, 1.06, 0.86), 0.0, 1.0);
+          diffuseColor.rgb = clamp(mix(vec3(_leafLum), diffuseColor.rgb, 1.32) * vec3(0.88, 1.02, 0.72), 0.0, 1.0);
           `
         );
       }
@@ -762,7 +763,7 @@ function applyWindShader(
  * Configures a single camera-facing Y-axis cylindrical billboard shader for LOD3 distant trees (0 X-cross seams).
  */
 function applyBillboardImpostorShader(material, windUniforms) {
-  material.customProgramCacheKey = () => 'apex-lod3-billboard-v1';
+  material.customProgramCacheKey = () => 'apex-lod3-billboard-v2';
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniforms.uWindTime;
     shader.uniforms.uWindStrength = windUniforms.uWindStrength;
@@ -789,7 +790,7 @@ function applyBillboardImpostorShader(material, windUniforms) {
       vec3 _bFwdXZ = vec3(-viewMatrix[0][2], 0.0, -viewMatrix[2][2]);
       float _bFwdLen = length(_bFwdXZ);
       _bFwdXZ = _bFwdLen > 0.001 ? (_bFwdXZ / _bFwdLen) : vec3(0.0, 0.0, -1.0);
-      vec3 objectNormal = normalize(vec3(0.0, 0.78, 0.0) - _bFwdXZ * 0.62);
+      vec3 objectNormal = normalize(vec3(0.0, 0.44, 0.0) - _bFwdXZ * 0.44);
       `
     );
     shader.vertexShader = shader.vertexShader.replace(
@@ -818,11 +819,12 @@ function applyBillboardImpostorShader(material, windUniforms) {
         '#include <map_fragment>',
         `
         #include <map_fragment>
-        // Match LOD0-2 sunlit chlorophyll balance on far LOD3 impostor foliage
-        float _impLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        if (diffuseColor.g > diffuseColor.b * 0.96) {
-          diffuseColor.rgb = clamp(mix(vec3(_impLum), diffuseColor.rgb, 1.18) * vec3(0.96, 1.04, 0.88), 0.0, 1.0);
-        }
+        // Counteract studio-baked grey wash in tree_impostor_atlas so distant LOD3 matches LOD0-2 woodland foliage & bark
+        diffuseColor.a = clamp(diffuseColor.a * 1.14, 0.0, 1.0);
+        float _isLeaf = smoothstep(-0.012, 0.020, diffuseColor.g - diffuseColor.r) * smoothstep(0.008, 0.038, diffuseColor.g - diffuseColor.b);
+        vec3 _impBark = pow(max(diffuseColor.rgb, vec3(0.001)), vec3(1.30)) * 0.44;
+        vec3 _impLeaf = pow(max(diffuseColor.rgb, vec3(0.001)), vec3(1.42)) * vec3(0.24, 0.42, 0.095);
+        diffuseColor.rgb = mix(_impBark, _impLeaf, _isLeaf);
         `
       );
     }
@@ -857,6 +859,31 @@ function configureTextureQuality(tex, isSrgb = true) {
   return tex;
 }
 
+const SPECIES_LEAF_TINT = {
+  oak: 0x9ab878,
+  maple: 0x92b470,
+  pine: 0xcbe2aa,
+  birch: 0xa6c67c,
+  acacia: 0x8eae68,
+  cypress: 0xbcd694,
+};
+
+const SPECIES_BARK_TINT = {
+  oak: 0xd8cfc4,
+  maple: 0xdcd2c6,
+  pine: 0xcfc2b4,
+  birch: 0xa8a096,
+  acacia: 0xa69c8a,
+  cypress: 0xdfd4c6,
+};
+
+const PLANT_LEAF_TINT = {
+  shrub_01: 0x90b66c,
+  shrub_02: 0x8cb268,
+  fern_02: 0x7ca658,
+  grass_medium_01: 0xd2ec98,
+};
+
 function parseTreeGlbScene(gltf, sp, manifestMeta) {
   gltf.scene.updateMatrixWorld(true);
   const trunks = [];
@@ -872,6 +899,10 @@ function parseTreeGlbScene(gltf, sp, manifestMeta) {
       mtag.includes('leaves') ||
       Boolean(mat?.map && (mat?.alphaTest > 0 || mat?.transparent));
     const geo = bakeWorldGeo(obj);
+    // Promote real spherical crown AO stored in COLOR_1 (color_1) over flat white COLOR_0 (color)
+    if (isCrown && geo.attributes.color_1 && geo.attributes.color_1.count === geo.attributes.position.count) {
+      geo.setAttribute('color', geo.attributes.color_1);
+    }
     const lodMatch = tag.match(/lod([012])/);
     const entry = {
       lodIdx: lodMatch ? Number(lodMatch[1]) : -1,
@@ -908,27 +939,28 @@ function parseTreeGlbScene(gltf, sp, manifestMeta) {
       map: barkMap,
       normalMap: barkNormal,
       normalScale: new THREE.Vector2(1.05, 1.05),
-      color: 0xffffff,
-      roughness: 0.90,
+      color: SPECIES_BARK_TINT[sp] ?? 0xd8cfc4,
+      roughness: 0.94,
       metalness: 0.0,
       vertexColors: Boolean(lod0TrunkGeo?.attributes?.color),
-      envMapIntensity: 0.42,
+      envMapIntensity: 0.16,
     }),
     SHARED_WIND_UNIFORMS,
     { swayAmp: 0.085, flutterAmp: 0.0, isLeafMaterial: false, key: `glb-bark-${sp}` }
   );
 
   const crownMat = applyWindShader(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       map: leafMap,
-      color: 0xf6fde8,
-      alphaTest: 0.42,
+      color: SPECIES_LEAF_TINT[sp] ?? 0x9ab878,
+      alphaTest: 0.32,
       transparent: false,
       side: THREE.DoubleSide,
-      roughness: 0.84,
+      roughness: 0.94,
       metalness: 0.0,
+      specularIntensity: 0.06,
       vertexColors: Boolean(lod0CrownGeo?.attributes?.color),
-      envMapIntensity: 0.36,
+      envMapIntensity: 0.12,
     }),
     SHARED_WIND_UNIFORMS,
     { swayAmp: sp === 'cypress' ? 0.065 : 0.095, flutterAmp: 0.052, isLeafMaterial: true, key: `glb-leaf-${sp}` }
@@ -938,7 +970,7 @@ function parseTreeGlbScene(gltf, sp, manifestMeta) {
     new THREE.MeshDepthMaterial({
       depthPacking: THREE.RGBADepthPacking,
       map: leafMap,
-      alphaTest: 0.44,
+      alphaTest: 0.34,
       side: THREE.DoubleSide,
     }),
     SHARED_WIND_UNIFORMS,
@@ -968,6 +1000,9 @@ function parsePlantGlbScene(gltf, id) {
     }
   });
   const geo = bakeWorldGeo(targetMesh);
+  if (geo.attributes.color_1 && geo.attributes.color_1.count === geo.attributes.position.count) {
+    geo.setAttribute('color', geo.attributes.color_1);
+  }
   const srcMat = Array.isArray(targetMesh.material) ? targetMesh.material[0] : targetMesh.material;
   const map = configureTextureQuality(srcMat?.map, true);
   const normalMap = configureTextureQuality(srcMat?.normalMap, false);
@@ -982,17 +1017,18 @@ function parsePlantGlbScene(gltf, id) {
   }
 
   const mat = applyWindShader(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       map,
       normalMap,
-      color: srcMat?.color ? srcMat.color.clone() : new THREE.Color(0xf4fbe4),
-      alphaTest: hasAlpha ? 0.36 : 0,
+      color: new THREE.Color(PLANT_LEAF_TINT[id] ?? 0x90b66c),
+      alphaTest: hasAlpha ? 0.34 : 0,
       transparent: false,
       side: THREE.DoubleSide,
-      roughness: 0.82,
+      roughness: 0.90,
       metalness: 0.0,
+      specularIntensity: 0.06,
       vertexColors: Boolean(geo.attributes.color),
-      envMapIntensity: 0.38,
+      envMapIntensity: 0.14,
     }),
     SHARED_WIND_UNIFORMS,
     {
@@ -1296,7 +1332,7 @@ export function buildRealisticForestEnvironment(
 ) {
   const hillAmp = preset?.hillAmplitude ?? 1.05;
   const hasBowl = preset?.hasStadiumBowl ?? true;
-  const targetTreeTotal = Math.round((preset?.treeCount ?? 1650) * 1.15);
+  const targetTreeTotal = Math.round((preset?.treeCount ?? 1650) * 1.48);
 
   const trackedGeos = [];
   const trackedMats = [];
@@ -1308,15 +1344,16 @@ export function buildRealisticForestEnvironment(
   trackedGeos.push(baseQuadGeo);
 
   const impostorMat = applyBillboardImpostorShader(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       map: assetPack.impostorAtlasTex,
-      color: 0xf4fce8,
-      alphaTest: 0.34,
+      color: 0xffffff,
+      alphaTest: 0.38,
       transparent: false,
       side: THREE.FrontSide,
-      roughness: 0.86,
+      roughness: 0.96,
       metalness: 0.0,
-      envMapIntensity: 0.42,
+      specularIntensity: 0.04,
+      envMapIntensity: 0.06,
     }),
     SHARED_WIND_UNIFORMS
   );
@@ -1332,11 +1369,11 @@ export function buildRealisticForestEnvironment(
   };
 
   const groveCenters = [];
-  const sampleStep = Math.max(1, Math.floor(samples.length / 56));
-  for (let sIdx = 0, g = 0; sIdx < samples.length && g < 44; sIdx += sampleStep, g += 1) {
+  const sampleStep = Math.max(1, Math.floor(samples.length / 64));
+  for (let sIdx = 0, g = 0; sIdx < samples.length && g < 56; sIdx += sampleStep, g += 1) {
     const sp = samples[sIdx];
     const side = g % 2 === 0 ? 1 : -1;
-    const off = 36 + seededRand(g, 311) * 62;
+    const off = 32 + seededRand(g, 311) * 58;
     groveCenters.push({
       x: sp.point.x + sp.right.x * side * off,
       z: sp.point.z + sp.right.z * side * off,
@@ -1344,14 +1381,14 @@ export function buildRealisticForestEnvironment(
       biome: g % 3 === 0 ? 'pine_birch' : g % 3 === 1 ? 'oak_maple' : 'mediterranean',
     });
   }
-  for (let g = 0; g < 32; g += 1) {
+  for (let g = 0; g < 42; g += 1) {
     const gAng = seededRand(g, 407) * Math.PI * 2;
-    const gRad = 155 + seededRand(g, 411) * 600;
+    const gRad = 135 + seededRand(g, 411) * 615;
     groveCenters.push({
       x: 40 + Math.cos(gAng) * gRad,
       z: -300 + Math.sin(gAng) * gRad,
       nearRoad: false,
-      biome: g % 2 === 0 ? 'pine_birch' : 'oak_maple',
+      biome: g % 3 === 0 ? 'pine_birch' : g % 3 === 1 ? 'oak_maple' : 'mixed',
     });
   }
 
@@ -1423,7 +1460,7 @@ export function buildRealisticForestEnvironment(
                   : 'cypress';
     }
 
-    const baseScale = species === 'cypress' ? 0.88 + seededRand(i, 41) * 0.56 : 0.84 + seededRand(i, 41) * 0.72;
+    const baseScale = species === 'cypress' ? 0.88 + seededRand(i, 41) * 0.60 : 0.84 + seededRand(i, 41) * 0.78;
     validTrees.push({
       x: tx,
       y: ty - 0.12 * baseScale,
@@ -1522,17 +1559,17 @@ export function buildRealisticForestEnvironment(
 
   const dummy = new THREE.Object3D();
   const paletteTints = [
-    new THREE.Color(0xffffff),
-    new THREE.Color(0xf2f8dd),
-    new THREE.Color(0xe4f0cd),
-    new THREE.Color(0xfaf5d8),
-    new THREE.Color(0xdbecc4),
-    new THREE.Color(0xeaf4db),
+    new THREE.Color(0xeff6dc),
+    new THREE.Color(0xdcecc0),
+    new THREE.Color(0xcce2ae),
+    new THREE.Color(0xf0efc2),
+    new THREE.Color(0xd6e6b8),
+    new THREE.Color(0xe3efd0),
   ];
   const barkTints = [
-    new THREE.Color(0xffffff),
-    new THREE.Color(0xf4efe8),
-    new THREE.Color(0xe8e2d8),
+    new THREE.Color(0xf2ece4),
+    new THREE.Color(0xe6ded4),
+    new THREE.Color(0xdcd2c6),
   ];
 
   const cells = Array.from(cellsMap.values());
