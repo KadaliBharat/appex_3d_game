@@ -64,8 +64,8 @@ export const SPORTS_CARS = Object.freeze([
     finalDrive: 4.74,
     gearRatios: [0, 3.16, 2.24, 1.68, 1.31, 1.04, 0.84],
     exhaustOutlets: [
-      { x: -0.17, y: 0.25, z: -2.43, dirZ: -1 },
-      { x: 0.17, y: 0.25, z: -2.43, dirZ: -1 },
+      { x: -0.31, y: 0.35, z: -2.41, dirZ: -1 },
+      { x: 0.31, y: 0.35, z: -2.41, dirZ: -1 },
     ],
     headlightBeamColor: 0xf4f8ff,
     cameraMounts: {
@@ -142,8 +142,8 @@ export const SPORTS_CARS = Object.freeze([
     finalDrive: 4.86,
     gearRatios: [0, 3.18, 2.26, 1.69, 1.32, 1.05, 0.83],
     exhaustOutlets: [
-      { x: -0.14, y: 0.36, z: -2.14, dirZ: -1 },
-      { x: 0.14, y: 0.36, z: -2.14, dirZ: -1 },
+      { x: -0.08, y: 0.42, z: -2.14, dirZ: -1 },
+      { x: 0.08, y: 0.42, z: -2.14, dirZ: -1 },
     ],
     headlightBeamColor: 0xfefefe,
     cameraMounts: {
@@ -373,8 +373,8 @@ export const SPORTS_CARS = Object.freeze([
     finalDrive: 5.31,
     gearRatios: [0, 3.04, 2.15, 1.61, 1.25, 0.99, 0.79],
     exhaustOutlets: [
-      { x: -0.60, y: 0.28, z: -2.28, dirZ: -1 },
-      { x: 0.60, y: 0.28, z: -2.28, dirZ: -1 },
+      { x: -0.60, y: 0.29, z: -2.34, dirZ: -1 },
+      { x: 0.60, y: 0.29, z: -2.34, dirZ: -1 },
     ],
     headlightBeamColor: 0xfff9ea,
     cameraMounts: {

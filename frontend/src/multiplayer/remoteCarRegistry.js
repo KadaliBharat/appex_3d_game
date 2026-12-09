@@ -211,6 +211,7 @@ export class RemoteCarRegistry {
       offTrack: false,
       brakeTemp: 0,
       exhaustFlash: 0,
+      boosting: false,
       damage: 0,
     };
   }
@@ -288,6 +289,7 @@ export class RemoteCarRegistry {
             offTrack: Boolean(p.offTrack),
             brakeTemp: p.brakeTemp || 0,
             exhaustFlash: p.exhaustFlash || 0,
+            boosting: Boolean(p.boosting),
             damage: p.damage || 0,
             surfaceType: 'asphalt',
             wheelSlip: p.drifting ? 1.1 : 0,
@@ -376,6 +378,7 @@ export class RemoteCarRegistry {
       snap.offTrack = Boolean(p.offTrack);
       snap.brakeTemp = p.brakeTemp || 0;
       snap.exhaustFlash = p.exhaustFlash || 0;
+      snap.boosting = Boolean(p.boosting);
       snap.damage = p.damage || 0;
       entry.snapshots.push(snap);
 
@@ -436,6 +439,7 @@ export class RemoteCarRegistry {
           v.offTrack = s0.offTrack;
           v.brakeTemp = s0.brakeTemp;
           v.exhaustFlash = s0.exhaustFlash;
+          v.boosting = s0.boosting;
           v.damage = s0.damage;
         } else if (renderTime <= s1.t) {
           const span = Math.max(1, s1.t - s0.t);
@@ -455,6 +459,7 @@ export class RemoteCarRegistry {
           v.offTrack = s1.offTrack;
           v.brakeTemp = s0.brakeTemp + (s1.brakeTemp - s0.brakeTemp) * alpha;
           v.exhaustFlash = s1.exhaustFlash;
+          v.boosting = s1.boosting;
           v.damage = s1.damage;
         } else {
           // Bounded damped extrapolation to bridge short packet stalls without overshooting corners
@@ -476,6 +481,7 @@ export class RemoteCarRegistry {
           v.offTrack = s1.offTrack;
           v.brakeTemp = s1.brakeTemp;
           v.exhaustFlash = s1.exhaustFlash;
+          v.boosting = s1.boosting;
           v.damage = s1.damage;
         }
 
@@ -517,6 +523,7 @@ export class RemoteCarRegistry {
           sunsetMode: this.sunsetMode,
           brakeTemp: v.brakeTemp || 0,
           exhaustFlash: v.exhaustFlash || 0,
+          boosting: Boolean(v.boosting),
           damage: v.damage || 0,
         });
       }

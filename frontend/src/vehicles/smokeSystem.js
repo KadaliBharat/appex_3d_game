@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 
-const MAX_PUFFS = 72;
+const MAX_PUFFS = 112;
 const _tmpQuat = new THREE.Quaternion();
 const _tmpMat = new THREE.Matrix4();
 const _tmpPos = new THREE.Vector3();
 const _tmpScale = new THREE.Vector3();
 const _tmpCol = new THREE.Color();
 const _rearOffset = new THREE.Vector3();
+const _exhaustDir = new THREE.Vector3();
 
 function createSmokeTexture() {
   if (typeof document === 'undefined') return null;
@@ -90,7 +91,11 @@ export function createTireSmokeSystem(scene) {
     p.vz = vz;
     p.age = 0;
     p.kind = kind;
-    if (kind === 'spark') {
+    if (kind === 'nitro_spark') {
+      p.life = 0.14 + Math.random() * 0.12;
+      p.size0 = 0.14;
+      p.size1 = 0.02;
+    } else if (kind === 'spark') {
       p.life = 0.24 + Math.random() * 0.14;
       p.size0 = 0.24;
       p.size1 = 0.07;
@@ -136,6 +141,26 @@ export function createTireSmokeSystem(scene) {
             vel.z * 0.22 + (Math.random() - 0.5) * 0.45,
             'damage'
           );
+        }
+
+        // Emit fast glowing incandescent sparks along active Nitro exhaust outlets
+        if (v.boosting && Array.isArray(v.spec?.exhaustOutlets) && (r.isPlayer || Math.random() < 0.65)) {
+          for (let oi = 0; oi < v.spec.exhaustOutlets.length; oi += 1) {
+            if (Math.random() > 0.68) continue;
+            const out = v.spec.exhaustOutlets[oi];
+            _rearOffset.set(out.x, out.y, out.z).applyQuaternion(q);
+            _exhaustDir.set(out.dirX || 0, out.dirY || 0, out.dirZ ?? -1).normalize().applyQuaternion(q);
+            const sparkSpd = 9.5 + Math.random() * 7.5;
+            spawnAt(
+              r.mesh.position.x + _rearOffset.x + _exhaustDir.x * 0.14,
+              r.mesh.position.y + _rearOffset.y + _exhaustDir.y * 0.14,
+              r.mesh.position.z + _rearOffset.z + _exhaustDir.z * 0.14,
+              vel.x * 0.45 + _exhaustDir.x * sparkSpd + (Math.random() - 0.5) * 1.4,
+              vel.y * 0.45 + _exhaustDir.y * sparkSpd + (Math.random() - 0.35) * 1.1,
+              vel.z * 0.45 + _exhaustDir.z * sparkSpd + (Math.random() - 0.5) * 1.4,
+              'nitro_spark'
+            );
+          }
         }
 
         if (v.actualSpeedMs < 5.5) continue;
@@ -194,18 +219,22 @@ export function createTireSmokeSystem(scene) {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.z += p.vz * dt;
-        p.vy += (p.kind === 'spark' ? -9.5 : 0) * dt;
+        p.vy += (p.kind === 'spark' || p.kind === 'nitro_spark' ? -7.5 : 0) * dt;
         p.vy *= 1 - Math.min(1, dt * 1.4);
 
         const t = p.age / p.life;
         const fade = Math.sin((1 - t) * Math.PI * 0.5);
-        const s = (p.size0 + (p.size1 - p.size0) * Math.sqrt(t)) * (0.4 + 0.6 * fade);
+        const s = p.kind === 'nitro_spark'
+          ? p.size0 + (p.size1 - p.size0) * t
+          : (p.size0 + (p.size1 - p.size0) * Math.sqrt(t)) * (0.4 + 0.6 * fade);
 
         _tmpPos.set(p.x, p.y, p.z);
         _tmpScale.set(s, s, s);
         _tmpMat.compose(_tmpPos, _tmpQuat, _tmpScale);
         mesh.setMatrixAt(activeIdx, _tmpMat);
-        if (p.kind === 'spark') {
+        if (p.kind === 'nitro_spark') {
+          _tmpCol.setRGB(1.0, 0.72 + (1 - t) * 0.24, 0.22 + (1 - t) * 0.25);
+        } else if (p.kind === 'spark') {
           _tmpCol.setRGB(1.0 * fade, 0.72 * fade, 0.22 * fade);
         } else if (p.kind === 'damage') {
           _tmpCol.setRGB(0.32 * fade, 0.34 * fade, 0.38 * fade);

@@ -818,10 +818,10 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
     daytonaSign.position.set(28, 18.8, -778);
     group.add(daytonaSign);
 
-    // East Banked Bowl Super-Stand overlooking Turns 3 & 4 high banking
+    // East Banked Bowl Super-Stand perched cleanly on outer berm overlooking Turns 3 & 4 high banking
     buildGrandstandArchitecture(group, {
-      x: 848,
-      y: 2.0,
+      x: 856,
+      y: 4.45,
       z: -155,
       rotY: -Math.PI * 0.5,
       width: 122,

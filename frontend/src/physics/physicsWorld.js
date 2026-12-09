@@ -790,8 +790,8 @@ export async function createPhysicsWorld(circuit) {
     if (entry.exhaustFlash > 0) entry.exhaustFlash = Math.max(0, entry.exhaustFlash - dt);
     if (dtOut.shiftEvent === 'up' || dtOut.shiftEvent === 'down') {
       entry.exhaustFlash = 0.09;
-    } else if (canBoost && Math.abs(forwardSpeed) > 15) {
-      entry.exhaustFlash = Math.max(entry.exhaustFlash, 0.04);
+    } else if (canBoost) {
+      entry.exhaustFlash = Math.max(entry.exhaustFlash, 0.05);
     }
 
     const gearIdx = typeof dtOut.gear === 'number' ? dtOut.gear : 1;

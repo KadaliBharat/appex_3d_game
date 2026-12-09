@@ -1374,10 +1374,14 @@ export function createScratchDecalTexture(size = 128) {
 }
 
 let _cachedFlameTex = null;
+let _cachedFlameCoreTex = null;
+
 /**
- * Crisp blue-orange exhaust backfire pop flash sprite texture.
+ * Directional tapered racing-car afterfire outer flame plume texture.
+ * Bottom of canvas (v = 0, z = 0) sits at the exhaust nozzle; top (v = 1, z > 0)
+ * shoots outward into fragmented orange-amber tongues.
  */
-export function createExhaustFlameTexture(size = 64) {
+export function createExhaustFlameTexture(size = 128) {
   if (_cachedFlameTex || typeof document === 'undefined') return _cachedFlameTex;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -1386,16 +1390,171 @@ export function createExhaustFlameTexture(size = 64) {
   if (!ctx) return null;
 
   ctx.clearRect(0, 0, size, size);
-  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.03, size * 0.5, size * 0.5, size * 0.48);
-  grad.addColorStop(0.0, 'rgba(255, 250, 235, 1.0)');
-  grad.addColorStop(0.28, 'rgba(255, 165, 55, 0.92)');
-  grad.addColorStop(0.58, 'rgba(95, 165, 255, 0.52)');
-  grad.addColorStop(1.0, 'rgba(40, 80, 220, 0.0)');
-  ctx.fillStyle = grad;
+
+  // Outer tapered orange-red-amber jet plume silhouette
+  const cx = size * 0.5;
+  const jetGrad = ctx.createLinearGradient(cx, size * 0.98, cx, size * 0.02);
+  jetGrad.addColorStop(0.0, 'rgba(255, 220, 140, 0.0)');
+  jetGrad.addColorStop(0.08, 'rgba(255, 245, 200, 0.96)');
+  jetGrad.addColorStop(0.24, 'rgba(255, 190, 65, 0.92)');
+  jetGrad.addColorStop(0.55, 'rgba(255, 110, 22, 0.72)');
+  jetGrad.addColorStop(0.82, 'rgba(220, 58, 12, 0.28)');
+  jetGrad.addColorStop(1.0, 'rgba(180, 35, 8, 0.0)');
+
+  // Overlapping turbulent flame tongues to avoid flat geometric cones
+  const tongues = [
+    { dx: 0.0, topY: 0.04, width: 0.26, alpha: 0.95 },
+    { dx: -0.09, topY: 0.14, width: 0.19, alpha: 0.68 },
+    { dx: 0.1, topY: 0.12, width: 0.18, alpha: 0.7 },
+    { dx: -0.04, topY: 0.22, width: 0.22, alpha: 0.55 },
+    { dx: 0.05, topY: 0.26, width: 0.2, alpha: 0.52 },
+  ];
+
+  for (const t of tongues) {
+    ctx.save();
+    ctx.globalAlpha = t.alpha;
+    ctx.beginPath();
+    const baseY = size * 0.95;
+    const tipY = size * t.topY;
+    const tipX = cx + size * t.dx;
+    const halfW = size * t.width;
+    ctx.moveTo(cx - halfW * 0.48, baseY);
+    ctx.bezierCurveTo(
+      cx - halfW * 1.05,
+      size * 0.74,
+      tipX - halfW * 0.55,
+      size * 0.36,
+      tipX,
+      tipY
+    );
+    ctx.bezierCurveTo(
+      tipX + halfW * 0.55,
+      size * 0.36,
+      cx + halfW * 1.05,
+      size * 0.74,
+      cx + halfW * 0.48,
+      baseY
+    );
+    ctx.closePath();
+    ctx.fillStyle = jetGrad;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Soft golden hot core near nozzle mouth
+  const rootGlow = ctx.createRadialGradient(
+    cx,
+    size * 0.84,
+    size * 0.02,
+    cx,
+    size * 0.82,
+    size * 0.28
+  );
+  rootGlow.addColorStop(0.0, 'rgba(255, 252, 230, 0.95)');
+  rootGlow.addColorStop(0.45, 'rgba(255, 200, 95, 0.52)');
+  rootGlow.addColorStop(1.0, 'rgba(255, 120, 30, 0.0)');
+  ctx.fillStyle = rootGlow;
   ctx.fillRect(0, 0, size, size);
+
+  // Subtle separated tip embers so tail end breaks up organically
+  const embers = [
+    [0.44, 0.14, 0.032],
+    [0.56, 0.18, 0.028],
+    [0.49, 0.08, 0.025],
+    [0.39, 0.25, 0.026],
+    [0.61, 0.24, 0.024],
+  ];
+  for (const [ex, ey, er] of embers) {
+    const eg = ctx.createRadialGradient(
+      size * ex,
+      size * ey,
+      0,
+      size * ex,
+      size * ey,
+      size * er
+    );
+    eg.addColorStop(0.0, 'rgba(255, 215, 110, 0.85)');
+    eg.addColorStop(0.55, 'rgba(255, 110, 28, 0.38)');
+    eg.addColorStop(1.0, 'rgba(255, 80, 15, 0.0)');
+    ctx.fillStyle = eg;
+    ctx.beginPath();
+    ctx.arc(size * ex, size * ey, size * er, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   _cachedFlameTex = tex;
   return _cachedFlameTex;
+}
+
+/**
+ * High-velocity electric-blue inner afterfire core with Mach shock-diamond nodes.
+ */
+export function createExhaustCoreTexture(size = 128) {
+  if (_cachedFlameCoreTex || typeof document === 'undefined') return _cachedFlameCoreTex;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, size, size);
+  const cx = size * 0.5;
+
+  const coreGrad = ctx.createLinearGradient(cx, size * 0.98, cx, size * 0.12);
+  coreGrad.addColorStop(0.0, 'rgba(170, 225, 255, 0.0)');
+  coreGrad.addColorStop(0.1, 'rgba(235, 250, 255, 1.0)');
+  coreGrad.addColorStop(0.35, 'rgba(120, 205, 255, 0.95)');
+  coreGrad.addColorStop(0.7, 'rgba(55, 140, 255, 0.65)');
+  coreGrad.addColorStop(1.0, 'rgba(30, 85, 240, 0.0)');
+
+  // Tight inner spear
+  ctx.beginPath();
+  ctx.moveTo(cx - size * 0.14, size * 0.96);
+  ctx.bezierCurveTo(
+    cx - size * 0.24,
+    size * 0.78,
+    cx - size * 0.12,
+    size * 0.35,
+    cx,
+    size * 0.12
+  );
+  ctx.bezierCurveTo(
+    cx + size * 0.12,
+    size * 0.35,
+    cx + size * 0.24,
+    size * 0.78,
+    cx + size * 0.14,
+    size * 0.96
+  );
+  ctx.closePath();
+  ctx.fillStyle = coreGrad;
+  ctx.fill();
+
+  // Mach shock-diamond pressure nodes along the supersonic jet axis
+  const diamonds = [
+    { y: 0.84, rx: 0.11, ry: 0.075, alpha: 0.95 },
+    { y: 0.65, rx: 0.085, ry: 0.068, alpha: 0.8 },
+    { y: 0.46, rx: 0.06, ry: 0.055, alpha: 0.58 },
+  ];
+  for (const d of diamonds) {
+    ctx.save();
+    ctx.translate(cx, size * d.y);
+    ctx.scale(1, d.ry / d.rx);
+    const dg = ctx.createRadialGradient(0, 0, 0, 0, 0, size * d.rx);
+    dg.addColorStop(0.0, `rgba(255, 255, 255, ${d.alpha})`);
+    dg.addColorStop(0.42, `rgba(145, 225, 255, ${d.alpha * 0.78})`);
+    dg.addColorStop(1.0, 'rgba(55, 135, 255, 0.0)');
+    ctx.fillStyle = dg;
+    ctx.beginPath();
+    ctx.arc(0, 0, size * d.rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  _cachedFlameCoreTex = tex;
+  return _cachedFlameCoreTex;
 }

@@ -259,7 +259,7 @@ const STD_TERRACE_PADS = [
 ];
 
 const DAYTONA_TERRACE_PADS = [
-  { x: 848, z: -155, y: 1.8, rx: 56, rz: 74 },    // East Banked Bowl Super-Stand pad
+  { x: 856, z: -155, y: 4.35, rx: 58, rz: 76 },   // East Banked Bowl Super-Stand berm pad
   { x: 145, z: -425, y: 0.25, rx: 46, rz: 48 },   // International Horseshoe Infield Stand pad
   { x: 295, z: -268, y: -0.45, rx: 144, rz: 130 }, // Smoothly graded Lake Lloyd basin
 ];
@@ -390,12 +390,26 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
     const cand = segMap.get(key);
     let bestD2 = Infinity;
     let bestY = 0;
+    let bestSideEdgeY = 0;
     let bestMinNeighborY = 0;
     let bestBarrierHW = BARRIER_HALF_WIDTH;
 
     const lowEdgeY = (seg) =>
       seg.point.y -
       Math.abs(seg.bankedRight.y) * Math.max(ROAD_HALF_WIDTH + 3.0, seg.getBarrierHalfWidth(1), seg.getBarrierHalfWidth(-1));
+
+    const computeSegSideEdgeY = (seg, tSeg, s0, s1) => {
+      const cx = s0.point.x + (s1.point.x - s0.point.x) * tSeg;
+      const cz = s0.point.z + (s1.point.z - s0.point.z) * tSeg;
+      const cy = s0.point.y + (s1.point.y - s0.point.y) * tSeg;
+      const rx = s0.bankedRight.x + (s1.bankedRight.x - s0.bankedRight.x) * tSeg;
+      const ry = s0.bankedRight.y + (s1.bankedRight.y - s0.bankedRight.y) * tSeg;
+      const rz = s0.bankedRight.z + (s1.bankedRight.z - s0.bankedRight.z) * tSeg;
+      const hwSide = Math.max(seg.getBarrierHalfWidth(-1), seg.getBarrierHalfWidth(1));
+      const signedLat = (x - cx) * rx + (z - cz) * rz;
+      const clampedLat = Math.max(-hwSide, Math.min(hwSide, signedLat));
+      return cy + ry * clampedLat;
+    };
 
     if (cand) {
       for (let m = 0; m < cand.length; m += 1) {
@@ -406,6 +420,7 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
         if (distSq < bestD2) {
           bestD2 = distSq;
           bestY = s0.point.y + (s1.point.y - s0.point.y) * t;
+          bestSideEdgeY = computeSegSideEdgeY(t < 0.5 ? s0 : s1, t, s0, s1);
           bestMinNeighborY = Math.min(lowEdgeY(s0), lowEdgeY(s1));
           bestBarrierHW = Math.max(s0.getBarrierHalfWidth(-1), s0.getBarrierHalfWidth(1), s1.getBarrierHalfWidth(-1), s1.getBarrierHalfWidth(1));
         }
@@ -419,6 +434,7 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
         if (distSq < bestD2) {
           bestD2 = distSq;
           bestY = s0.point.y + (s1.point.y - s0.point.y) * t;
+          bestSideEdgeY = computeSegSideEdgeY(t < 0.5 ? s0 : s1, t, s0, s1);
           bestMinNeighborY = Math.min(lowEdgeY(s0), lowEdgeY(s1));
           bestBarrierHW = Math.max(s0.getBarrierHalfWidth(-1), s0.getBarrierHalfWidth(1));
         }
@@ -446,6 +462,7 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
     return {
       roadDist: Math.sqrt(bestD2),
       roadY: bestY,
+      sideEdgeY: bestSideEdgeY,
       minRoadY: bestMinNeighborY,
       barrierHW: bestBarrierHW,
       pitDist: Math.sqrt(bestPitD2),
@@ -482,9 +499,14 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
           hasDaytonaComplex: isDaytona,
         });
 
-    // Strictly depress terrain grid near road, banked low-side edges, flared gravel traps, and pit lane exit
-    if (m.roadDist <= m.barrierHW + 4.5) {
-      h = Math.min(h, m.minRoadY - 0.55);
+    // Depress coarse terrain vertices cleanly beneath asphalt cutouts and gently blend under banked embankments (zero 7m cliff steps or terrain spikes poking through)
+    if (m.roadDist <= ROAD_HALF_WIDTH + 1.8) {
+      h = Math.min(h, Math.min(m.minRoadY, m.sideEdgeY) - 0.68);
+    } else if (m.roadDist <= m.barrierHW + 21.0) {
+      const embT = Math.max(0, Math.min(1, (m.roadDist - m.barrierHW) / 21.0));
+      const embW = embT * embT * (3 - 2 * embT);
+      const embH = m.sideEdgeY * (1 - embW) + h * embW - 0.14 * (1 - embW);
+      h = Math.min(h, Math.max(embH, m.minRoadY - 0.55));
     }
     if (m.pitDist <= 6.2) {
       h = Math.min(h, m.pitY - 0.45);
@@ -551,25 +573,51 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
     keptIndices.push(i0, i1, i2);
   }
 
-  // Append left & right outer perimeter terrain embankment skirts bridging cleanly outside barrier shoulders into hillside terrain
+  // Append left & right outer perimeter terrain embankment skirts with concave-safe lateral reach and smooth berm slopes
   const skirtPos = [];
   const skirtCol = [];
   const skirtUv = [];
   const skirtIdx = [];
   let skirtVertOffset = vCount;
 
-  const skirtOffsets = [0.22, 4.6, 16.5];
+  const skirtOffsets = [0.16, 4.8, 12.0, 21.0];
+  const maxSkirtReach = skirtOffsets[skirtOffsets.length - 1];
   for (const side of [-1, 1]) {
     const cols = skirtOffsets.length;
     const baseVert = skirtVertOffset;
-    for (let i = 0; i <= samples.length; i += 1) {
-      const s = samples[i % samples.length];
+    // Clamp concave inside corners cleanly so outer embankment rings never fold inside-out past curvature centers
+    const outerLatPerSample = new Float32Array(samples.length);
+    for (let i = 0; i < samples.length; i += 1) {
+      const s = samples[i];
       const hw = s.getBarrierHalfWidth(side);
+      const desired = hw + maxSkirtReach;
+      if (s.signedCurvature * side < -0.008) {
+        const radiusLimit = (1 / Math.abs(s.signedCurvature)) * 0.72;
+        outerLatPerSample[i] = Math.max(hw + 0.55, Math.min(desired, radiusLimit));
+      } else {
+        outerLatPerSample[i] = desired;
+      }
+    }
+    for (let pass = 0; pass < 3; pass += 1) {
+      for (let i = 0; i < samples.length; i += 1) {
+        const prev = outerLatPerSample[(i - 1 + samples.length) % samples.length];
+        const next = outerLatPerSample[(i + 1) % samples.length];
+        outerLatPerSample[i] = Math.min(outerLatPerSample[i], prev + 1.8, next + 1.8);
+      }
+    }
+
+    for (let i = 0; i <= samples.length; i += 1) {
+      const sIdx = i % samples.length;
+      const s = samples[sIdx];
+      const hw = s.getBarrierHalfWidth(side);
+      const clampedMaxOffset = Math.max(0.55, outerLatPerSample[sIdx] - hw);
+      const offsetScale = clampedMaxOffset / maxSkirtReach;
       for (let j = 0; j < cols; j += 1) {
-        const lat = side * (hw + skirtOffsets[j]);
+        const effOffset = skirtOffsets[j] * (j === 0 ? 1 : offsetScale);
+        const lat = side * (hw + effOffset);
         const sx = s.point.x + s.bankedRight.x * lat;
         const sz = s.point.z + s.bankedRight.z * lat;
-        const edgeY = s.point.y + s.bankedRight.y * (side * hw) - 0.04;
+        const edgeY = s.point.y + s.bankedRight.y * (side * hw) - 0.025;
         const m = measureCorridor(sx, sz);
         const hillY = isFlatPitOrBowlZone(sx, sz, preset.hasStadiumBowl, Boolean(preset?.hasDaytonaComplex))
           ? (preset?.hasDaytonaComplex
@@ -579,8 +627,9 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
               hasStadiumBowl: preset.hasStadiumBowl,
               hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex),
             });
-        // Keep skirt tucked strictly beneath track/pit level if bending near neighboring track loop
-        let sy = j === 0 ? edgeY : hillY;
+        const tSlope = Math.max(0, Math.min(1, effOffset / Math.max(0.5, clampedMaxOffset)));
+        const wSlope = tSlope * tSlope * (3 - 2 * tSlope);
+        let sy = j === 0 ? edgeY : edgeY * (1 - wSlope) + hillY * wSlope;
         if (m.roadDist < ROAD_HALF_WIDTH + 3.2) {
           sy = Math.min(sy, m.minRoadY - 0.55);
         }
@@ -1891,6 +1940,8 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
       proj.barrierHW
     );
     const lowEdge = proj.pointY - Math.abs(proj.sample.bankedRight.y) * Math.max(ROAD_HALF_WIDTH + 3.0, maxB);
+    const clampedLat = Math.max(-maxB, Math.min(maxB, proj.signedLat));
+    const sideEdgeY = proj.pointY + proj.bankedRightY * clampedLat;
     let h = sampleTerrainHillHeight(
       x,
       z,
@@ -1899,8 +1950,12 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
       preset.hillAmplitude,
       { hasStadiumBowl: preset.hasStadiumBowl, hasDaytonaComplex: isDaytona }
     );
-    if (minDist <= maxB + 4.5) {
-      h = Math.min(h, lowEdge - 0.55);
+    if (minDist <= ROAD_HALF_WIDTH + 1.8) {
+      h = Math.min(h, lowEdge - 0.68);
+    } else if (minDist <= maxB + 21.0) {
+      const embT = Math.max(0, Math.min(1, (minDist - maxB) / 21.0));
+      const embW = embT * embT * (3 - 2 * embT);
+      h = sideEdgeY * (1 - embW) + h * embW;
     }
     return h;
   }

@@ -346,3 +346,85 @@ test('All 6 GT3 Cars: realistic ~120 km/h speed progression & speedometer displa
     phys.destroy();
   }
 });
+
+test('Nitro Exhaust Flames: all 6 cars ignite immediately on Nitro, flicker, and extinguish cleanly on release/depletion', async () => {
+  for (const spec of SPORTS_CARS) {
+    const car = createSportsCar(spec.id, { setup: getPresetSetup('balanced') });
+    const outlets = car.userData?.exhaustMeshes || [];
+    assert.equal(outlets.length, spec.exhaustOutlets.length, `${spec.id} must build an exhaust emitter per pipe`);
+
+    // Inactive at idle
+    updateCarVisual(car, { dt: 1 / 60, speed: 0, boosting: false, exhaustFlash: 0 });
+    for (const ex of outlets) {
+      assert.equal(ex.visible, false, `${spec.id} exhaust flame must stay hidden when Nitro is inactive`);
+      assert.ok(ex.userData?.outerGrp && ex.userData?.coreGrp && ex.userData?.haloMesh, `${spec.id} emitter requires outer, core, and heat-halo layers`);
+    }
+
+    // Immediate ignition on Nitro activation
+    updateCarVisual(car, { dt: 0.05, speed: 5, boosting: true, exhaustFlash: 0.05 });
+    const scales = [];
+    for (let f = 0; f < 4; f += 1) {
+      updateCarVisual(car, { dt: 0.025, speed: 25 + f * 5, boosting: true, exhaustFlash: 0.05 });
+      scales.push(outlets[0].scale.z);
+      for (const ex of outlets) {
+        assert.equal(ex.visible, true, `${spec.id} exhaust flame must ignite while boosting`);
+        assert.ok(ex.scale.z > 0.7, `${spec.id} exhaust flame scale.z expected > 0.7 (got ${ex.scale.z})`);
+        assert.ok((ex.userData.coreMat?.opacity || 0) > 0.65, `${spec.id} bright blue Mach core must glow while boosting`);
+      }
+    }
+    const maxS = Math.max(...scales);
+    const minS = Math.min(...scales);
+    assert.ok(maxS > minS, `${spec.id} flame length must flicker naturally across frames (${minS.toFixed(3)}..${maxS.toFixed(3)})`);
+
+    // Clean shutoff on release
+    for (let f = 0; f < 8; f += 1) {
+      updateCarVisual(car, { dt: 0.02, speed: 30, boosting: false, exhaustFlash: 0 });
+    }
+    for (const ex of outlets) {
+      assert.equal(ex.visible, false, `${spec.id} exhaust flame must extinguish completely after Nitro release`);
+    }
+  }
+
+  // Verify physicsWorld triggers immediate low-speed ignition and stops cleanly on release/depletion
+  const baseSample = {
+    point: { x: 0, y: 0, z: 0 },
+    flatTangent: { x: 0, y: 0, z: 1 },
+    right: { x: 1, y: 0, z: 0 },
+    bankedRight: { x: 1, y: 0, z: 0 },
+    bankAngle: 0,
+    curvature: 0,
+    getBarrierHalfWidth: () => 50,
+    isBarrierSuppressed: () => true,
+  };
+  const flatCircuit = {
+    samples: [baseSample],
+    roadHalfWidth: 40,
+    barrierHalfWidth: 50,
+    getNearestSample: (x, z) => ({ index: 0, sample: { ...baseSample, point: { x: 0, y: 0, z } } }),
+    getTrackSurfaceGeometryData: () => ({
+      roadPos: [-100, 0, -50, 100, 0, -50, -100, 0, 5000, 100, 0, 5000],
+      roadIdx: [0, 2, 1, 1, 2, 3],
+    }),
+  };
+  const phys = await createPhysicsWorld(flatCircuit);
+  try {
+    const v = phys.addVehicle(SPORTS_CARS[0], { x: 0, y: 0.05, z: 0, yaw: 0 });
+    v.setControls({ throttle: 1, steer: 0, handbrake: false, nitro: true });
+    phys.stepFixed(1 / 60);
+    assert.equal(v.boosting, true, 'Nitro must activate immediately even from low/zero speed');
+    assert.ok(v.exhaustFlash >= 0.04, 'exhaustFlash must fire immediately on Nitro');
+
+    v.setControls({ throttle: 1, steer: 0, handbrake: false, nitro: false });
+    phys.stepFixed(1 / 60);
+    assert.equal(v.boosting, false, 'Nitro must deactivate immediately on release');
+
+    // Step until exhausted
+    v.nitro = 1.1;
+    v.setControls({ throttle: 1, steer: 0, handbrake: false, nitro: true });
+    for (let i = 0; i < 6; i += 1) phys.stepFixed(1 / 60);
+    assert.equal(v.boosting, false, 'Nitro must stop cleanly when gauge is depleted');
+    phys.removeVehicle(v);
+  } finally {
+    phys.destroy();
+  }
+});

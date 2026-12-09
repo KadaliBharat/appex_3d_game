@@ -25,7 +25,7 @@ function buildTerrainMesh(terrainGeo, pbr) {
   const mat = new THREE.MeshStandardMaterial({
     map: pbr?.grass?.map || null,
     normalMap: pbr?.grass?.normalMap || null,
-    normalScale: new THREE.Vector2(1.45, 1.45),
+    normalScale: new THREE.Vector2(0.85, 0.85),
     vertexColors: true,
     color: 0xffffff,
     roughness: 0.90,
@@ -391,7 +391,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   }
 
   // 7. Variable Safety Barriers, Concrete Walls, Catch Fencing, Tyre Stacks, Marshal Posts & Braking Signs
-  const infra = buildSafetyInfrastructure(group, samples, preset, pbrTextures, pitSamples);
+  const infra = buildSafetyInfrastructure(group, samples, preset, pbrTextures, pitSamples, core.getTerrainOnlyHeightAt);
 
   // 8. Mega Grandstands, Pit Complex, Foro Sol Stadium Bowl & 6,000+ GPU-Animated Spectators
   const sponsorTextures = [
@@ -406,7 +406,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   buildTunnels(group, samples, tunnelSegments, pbrTextures);
 
   // 10. Natural Multi-Species Trees, Shrubs, Rocks, Perimeter Roads & Horizon Mountains
-  const landscapeCtrl = buildLandscapeScenery(group, samples, preset);
+  const landscapeCtrl = buildLandscapeScenery(group, samples, preset, core.getTerrainOnlyHeightAt);
 
   return {
     ...core,

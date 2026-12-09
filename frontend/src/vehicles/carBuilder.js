@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { SPORTS_CARS, getCarSpec } from './carSpecs.js';
 import {
   createBrakeRotorTextures,
+  createExhaustCoreTexture,
   createExhaustFlameTexture,
   createHeadlightBeamTexture,
   createScratchDecalTexture,
@@ -649,34 +650,8 @@ function wireVehicleRig(spec, templateScene, { color, lodIndex = 0, allowShadows
       bodyPivot.add(rLed);
     }
 
-    // Twin Exhaust Flame Cones anchored at each car's exact tailpipe/sidepipe coordinates
-    const flameTex = createExhaustFlameTexture(64);
-    if (flameTex && Array.isArray(spec.exhaustOutlets)) {
-      const flameMat = new THREE.MeshBasicMaterial({
-        map: flameTex,
-        transparent: true,
-        opacity: 0.9,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      const flameGeo = new THREE.PlaneGeometry(0.24, 0.42);
-      flameGeo.rotateX(Math.PI * 0.5);
-      for (const out of spec.exhaustOutlets) {
-        const exGrp = new THREE.Group();
-        exGrp.position.set(out.x, out.y, out.z);
-        exGrp.lookAt(out.x + (out.dirX || 0), out.y, out.z + (out.dirZ ?? -1));
-        const p1 = new THREE.Mesh(flameGeo, flameMat);
-        p1.position.z = 0.18;
-        const p2 = new THREE.Mesh(flameGeo, flameMat);
-        p2.rotation.z = Math.PI * 0.5;
-        p2.position.z = 0.18;
-        exGrp.add(p1, p2);
-        exGrp.visible = false;
-        bodyPivot.add(exGrp);
-        exhaustMeshes.push(exGrp);
-      }
-    }
+    // Multi-layer GT3 Exhaust Afterfire Emitters anchored at each tailpipe/sidepipe
+    attachExhaustEmitters(spec, bodyPivot, exhaustMeshes);
 
     // Reversible clearcoat scrape patches (hidden when undamaged)
     const scratchTex = createScratchDecalTexture(128);
@@ -820,6 +795,99 @@ function mergeStaticBodyMeshes(bodyPivot, dynamicPivots) {
 }
 
 /**
+ * Attaches multi-layer afterfire emitters (outer plume, electric-blue Mach core,
+ * and nozzle heat halo) directly at each outlet defined in `spec.exhaustOutlets`.
+ */
+function attachExhaustEmitters(spec, bodyPivot, exhaustMeshes) {
+  if (!Array.isArray(spec.exhaustOutlets) || spec.exhaustOutlets.length === 0) return;
+
+  const flameTex = createExhaustFlameTexture(128);
+  const coreTex = createExhaustCoreTexture(128);
+  const outerMat = new THREE.MeshBasicMaterial({
+    map: flameTex || null,
+    color: 0xffdfb0,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  const coreMat = new THREE.MeshBasicMaterial({
+    map: coreTex || null,
+    color: 0xbfeaff,
+    transparent: true,
+    opacity: 0.96,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  const haloMat = new THREE.MeshBasicMaterial({
+    map: coreTex || flameTex || null,
+    color: 0xffaa55,
+    transparent: true,
+    opacity: 0.38,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+
+  const outerGeo = new THREE.PlaneGeometry(0.28, 0.72);
+  outerGeo.rotateX(Math.PI * 0.5);
+  outerGeo.translate(0, 0, 0.36);
+
+  const coreGeo = new THREE.PlaneGeometry(0.17, 0.44);
+  coreGeo.rotateX(Math.PI * 0.5);
+  coreGeo.translate(0, 0, 0.22);
+
+  const haloGeo = new THREE.PlaneGeometry(0.22, 0.22);
+
+  spec.exhaustOutlets.forEach((out, idx) => {
+    const exGrp = new THREE.Group();
+    exGrp.name = `exhaust_flame_${idx}`;
+    exGrp.position.set(out.x, out.y, out.z);
+    exGrp.lookAt(
+      out.x + (out.dirX || 0),
+      out.y + (out.dirY || 0),
+      out.z + (out.dirZ ?? -1)
+    );
+
+    const outerGrp = new THREE.Group();
+    for (let k = 0; k < 3; k++) {
+      const p = new THREE.Mesh(outerGeo, outerMat);
+      p.rotation.z = (k * Math.PI) / 3;
+      outerGrp.add(p);
+    }
+
+    const coreGrp = new THREE.Group();
+    for (let k = 0; k < 2; k++) {
+      const c = new THREE.Mesh(coreGeo, coreMat);
+      c.rotation.z = k * (Math.PI * 0.5) + 0.4;
+      coreGrp.add(c);
+    }
+
+    const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+    haloMesh.position.z = 0.04;
+
+    exGrp.add(outerGrp, coreGrp, haloMesh);
+    exGrp.userData = {
+      outerGrp,
+      coreGrp,
+      haloMesh,
+      outerMat,
+      coreMat,
+      haloMat,
+      phaseOffset: idx * 2.31,
+    };
+    exGrp.visible = false;
+    bodyPivot.add(exGrp);
+    exhaustMeshes.push(exGrp);
+  });
+}
+
+/**
  * Configures a complete vehicle instance (optionally backed by THREE.LOD for AI & remote cars)
  * with contact shadow and decoupled sprung-body / wheel / lighting / damage animation controls.
  */
@@ -923,6 +991,7 @@ function configureCarInstance(spec, templates, { color, allowShadows = true, lod
     pitch: 0,
     spinAngle: 0,
     flickerClock: 0,
+    nitroLevel: 0,
     _cockpitGlassMode: false,
     setCockpitGlassMode(enabled) {
       const next = Boolean(enabled);
@@ -999,6 +1068,8 @@ function buildFallbackGroup(spec, color) {
   const body = new THREE.Mesh(new THREE.BoxGeometry(spec.width, 0.72, spec.length), paintMat);
   body.position.set(0, 0.56, spec.chassisCenterZ || 0);
   bodyPivot.add(body);
+  const exhaustMeshes = [];
+  attachExhaustEmitters(spec, bodyPivot, exhaustMeshes);
   car.userData = {
     spec,
     bodyPivot,
@@ -1020,13 +1091,14 @@ function buildFallbackGroup(spec, color) {
     headlightMats: [],
     brakeDiscMats: [],
     reverseMats: [],
-    exhaustMeshes: [],
+    exhaustMeshes,
     damageScuffs: [],
     headlightBeamPool: null,
     roll: 0,
     pitch: 0,
     spinAngle: 0,
     flickerClock: 0,
+    nitroLevel: 0,
     setPaintColor(hexColor) {
       paintMat.color.setHex(hexColor);
     },
@@ -1092,6 +1164,7 @@ export function updateCarVisual(
     sunsetMode = false,
     brakeTemp = 0,
     exhaustFlash = 0,
+    boosting = false,
     damage = 0,
     wheelRotations = null,
     wheelSuspensionOffsets = null,
@@ -1185,14 +1258,71 @@ export function updateCarVisual(
     dmat.emissiveIntensity = heatGlow;
   }
 
-  // Exhaust overrun & upshift pop flash cones
-  const showFlame = exhaustFlash > 0.005;
+  // Nitro continuous multi-stage afterfire + brief gearshift overrun pops
+  if (boosting) {
+    d.nitroLevel = Math.min(1, (d.nitroLevel || 0) + dt * 24);
+  } else {
+    d.nitroLevel = Math.max(0, (d.nitroLevel || 0) - dt * 18);
+  }
+
+  const nitroLevel = d.nitroLevel;
+  const popLevel = Math.min(1, Math.max(0, exhaustFlash * 10));
+  const showFlame = nitroLevel > 0.02 || exhaustFlash > 0.005;
+
   if (d.exhaustMeshes?.length) {
-    const flameScale = showFlame ? 0.65 + (exhaustFlash * 6.5) * (0.8 + (Math.sin(d.flickerClock * 90) * 0.25)) : 0;
+    const speedStretch = 1 + Math.min(0.28, Math.abs(speed) * 0.0045);
+    const t = d.flickerClock;
     for (const ex of d.exhaustMeshes) {
       ex.visible = showFlame;
-      if (showFlame) {
-        ex.scale.set(Math.min(1.4, flameScale), 1.0, Math.min(1.5, flameScale));
+      if (!showFlame) continue;
+
+      const ud = ex.userData;
+      const ph = ud?.phaseOffset || 0;
+      // Rapid multi-harmonic racing afterfire flicker
+      const waveA = Math.sin(t * 94 + ph);
+      const waveB = Math.sin(t * 157 + ph * 1.7);
+      const waveC = Math.sin(t * 233 + ph * 0.6);
+      const pulse = 0.86 + waveA * 0.12 + waveB * 0.08 + waveC * 0.05;
+
+      if (nitroLevel > 0.02) {
+        const lenScale = (0.85 + nitroLevel * 0.5) * speedStretch * pulse;
+        const radScale = (0.78 + nitroLevel * 0.34) * (0.92 + waveB * 0.1);
+        ex.scale.set(radScale, radScale, lenScale);
+
+        if (ud?.outerGrp) {
+          ud.outerGrp.rotation.z = t * 14 + ph + waveA * 0.25;
+          ud.outerGrp.scale.set(1, 1, 0.94 + waveC * 0.14);
+        }
+        if (ud?.coreGrp) {
+          ud.coreGrp.rotation.z = -t * 18 + ph;
+          ud.coreGrp.scale.set(
+            0.9 + waveA * 0.12,
+            0.9 + waveA * 0.12,
+            0.92 + waveB * 0.16
+          );
+        }
+        if (ud?.haloMesh) {
+          const haloPulse = 0.9 + waveC * 0.22;
+          ud.haloMesh.scale.set(haloPulse, haloPulse, 1);
+          ud.haloMesh.rotation.z = t * 7 + ph;
+        }
+        if (ud?.outerMat) ud.outerMat.opacity = (0.76 + waveA * 0.14) * nitroLevel;
+        if (ud?.coreMat) ud.coreMat.opacity = (0.88 + waveB * 0.1) * nitroLevel;
+        if (ud?.haloMat) ud.haloMat.opacity = (0.28 + waveC * 0.08) * nitroLevel;
+      } else {
+        // Brief upshift / downshift overrun pop (amber flash, shorter plume)
+        const popScale = (0.42 + popLevel * 0.42) * (0.88 + waveA * 0.14);
+        ex.scale.set(0.68, 0.68, popScale);
+        if (ud?.outerGrp) {
+          ud.outerGrp.rotation.z = t * 11 + ph;
+          ud.outerGrp.scale.set(1, 1, 1);
+        }
+        if (ud?.coreGrp) {
+          ud.coreGrp.scale.set(0.65, 0.65, 0.65);
+        }
+        if (ud?.outerMat) ud.outerMat.opacity = Math.min(0.88, 0.35 + popLevel * 0.55);
+        if (ud?.coreMat) ud.coreMat.opacity = Math.min(0.55, popLevel * 0.5);
+        if (ud?.haloMat) ud.haloMat.opacity = Math.min(0.24, popLevel * 0.22);
       }
     }
   }

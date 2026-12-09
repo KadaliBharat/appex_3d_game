@@ -70,7 +70,7 @@ function isExcludedFacilityFootprint(x, z, presetOrBowl) {
  * multi-row tyre stacks, spectator catch fencing, FIA corner chevron boards, circuit sector bridges,
  * braking distance boards, marshal posts, and overhead lighting towers.
  */
-export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSamples = []) {
+export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSamples = [], getTerrainOnlyHeightAt = null) {
   const armcoTex = createArmcoTexture(128);
   const railMat = new THREE.MeshStandardMaterial({
     map: armcoTex,
@@ -109,6 +109,7 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
   const distanceBoards = [];
 
   const dummy = new THREE.Object3D();
+  dummy.rotation.order = 'YXZ';
   const n = samples.length;
 
   for (let i = 0; i < n; i += 1) {
@@ -174,7 +175,11 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       const segDy = p1y - p0y;
       const segDz = p1z - p0z;
       const yaw = Math.atan2(segDx, segDz);
+      const horizLen = Math.hypot(segDx, segDz);
+      const pitch = -Math.atan2(segDy, Math.max(0.01, horizLen));
       const segLen = Math.hypot(segDx, segDy, segDz) + 0.16;
+      const avgBank = (s.bankAngle + sNext.bankAngle) * 0.5;
+      const bankTilt = avgBank * 0.45;
 
       const isDaytona = Boolean(preset?.hasDaytonaComplex);
       const pb = preset?.pitWallBounds;
@@ -203,39 +208,39 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       const nearConcreteZone = onMainStraight || wideOuterStadiumWall || daytonaBankedWall;
 
       if (nearConcreteZone) {
-        dummy.position.set(midX, midY + 0.54, midZ);
-        dummy.rotation.set(0, yaw, 0);
-        dummy.scale.set(0.46, 1.12, segLen);
+        dummy.position.set(midX, midY + 0.48, midZ);
+        dummy.rotation.set(pitch, yaw, bankTilt);
+        dummy.scale.set(0.46, 1.24, segLen);
         dummy.updateMatrix();
         wallTransforms.push(dummy.matrix.clone());
 
-        // Tall Catch Fencing above concrete barrier on high-crowd outer walls only
+        // Tall Catch Fencing above concrete barrier on high-crowd outer walls only (plane pre-rotated along local Z)
         const fenceLen = Math.hypot(segDx, segDy, segDz);
-        dummy.position.set(midX, midY + 2.3, midZ);
-        dummy.rotation.set(0, yaw + Math.PI * 0.5, 0);
-        dummy.scale.set(fenceLen, 2.5, 1);
+        dummy.position.set(midX, midY + 2.28, midZ);
+        dummy.rotation.set(pitch, yaw, bankTilt * 0.65);
+        dummy.scale.set(1, 2.5, fenceLen);
         dummy.updateMatrix();
         fenceTransforms.push(dummy.matrix.clone());
 
         if (i % 3 === 0) {
-          dummy.position.set(p0x, p0y + 1.85, p0z);
-          dummy.rotation.set(0, yaw, 0);
+          dummy.position.set(p0x, p0y + 1.78, p0z);
+          dummy.rotation.set(0, yaw, bankTilt * 0.65);
           dummy.scale.set(0.14, 3.6, 0.14);
           dummy.updateMatrix();
           fencePostTransforms.push(dummy.matrix.clone());
         }
       } else {
-        for (const railY of [0.36, 0.72]) {
+        for (const railY of [0.34, 0.70]) {
           dummy.position.set(midX, midY + railY, midZ);
-          dummy.rotation.set(0, yaw, 0);
+          dummy.rotation.set(pitch, yaw, bankTilt);
           dummy.scale.set(0.18, 0.24, segLen);
           dummy.updateMatrix();
           railTransforms.push(dummy.matrix.clone());
         }
         if (i % 3 === 0) {
-          dummy.position.set(p0x + s.right.x * side * 0.18, p0y + 0.48, p0z + s.right.z * side * 0.18);
-          dummy.rotation.set(0, yaw, 0);
-          dummy.scale.set(0.16, 0.96, 0.16);
+          dummy.position.set(p0x + s.right.x * side * 0.18, p0y + 0.44, p0z + s.right.z * side * 0.18);
+          dummy.rotation.set(0, yaw, bankTilt);
+          dummy.scale.set(0.16, 1.04, 0.16);
           dummy.updateMatrix();
           postTransforms.push(dummy.matrix.clone());
         }
@@ -262,17 +267,18 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       }
     }
 
-    // Trackside Marshal Observation Posts every ~48 samples on a clear outer perimeter
+    // Trackside Marshal Observation Posts every ~48 samples on a clear outer perimeter grounded on rendered embankment
     if (i % 48 === 20) {
       const side = s.signedCurvature <= 0 ? -1 : 1;
       const hw = s.getBarrierHalfWidth(side);
       const mx = s.point.x + s.right.x * side * (hw + 2.4);
       const mz = s.point.z + s.right.z * side * (hw + 2.4);
-      const baseY = s.point.y + Math.max(0, s.bankedRight.y * side * hw);
+      const edgeY = s.point.y + s.bankedRight.y * side * hw;
+      const baseY = getTerrainOnlyHeightAt ? Math.min(edgeY, getTerrainOnlyHeightAt(mx, mz, i)) : edgeY;
       if (isPointClearOfOtherSegments(mx, mz, i, samples, 22) && !isExcludedFacilityFootprint(mx, mz, preset)) {
         marshalPositions.push({
           x: mx,
-          y: baseY,
+          y: baseY - 0.12,
           z: mz,
           yaw: Math.atan2(s.flatTangent.x, s.flatTangent.z),
           side,
@@ -349,10 +355,12 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     return lastInst;
   }
 
+  const fencePlaneGeo = new THREE.PlaneGeometry(1, 1);
+  fencePlaneGeo.rotateY(Math.PI * 0.5);
   addInstanced(new THREE.BoxGeometry(1, 1, 1), railMat, railTransforms, false);
   addInstanced(new THREE.BoxGeometry(1, 1, 1), wallMat, wallTransforms, false);
   addInstanced(new THREE.BoxGeometry(1, 1, 1), postMat, postTransforms, false);
-  addInstanced(new THREE.PlaneGeometry(1, 1), fenceMat, fenceTransforms, false);
+  addInstanced(fencePlaneGeo, fenceMat, fenceTransforms, false);
   addInstanced(new THREE.BoxGeometry(1, 1, 1), postMat, fencePostTransforms, false);
 
   if (tyreTransforms.length > 0) {
@@ -421,13 +429,15 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       new THREE.BoxGeometry(1.15, 1.15, 0.08),
       new THREE.MeshStandardMaterial({ map: bTex, roughness: 0.45 })
     );
-    const boardY = sample.point.y + Math.max(0, sample.bankedRight.y * outerSide * hw) + 1.45;
+    const edgeY = sample.point.y + sample.bankedRight.y * outerSide * hw;
+    const terrainY = getTerrainOnlyHeightAt ? getTerrainOnlyHeightAt(bx, bz, sample.index) : edgeY;
+    const boardY = Math.min(edgeY, terrainY) + 1.35;
     board.position.set(bx, boardY, bz);
     board.rotation.y = yaw;
     group.add(board);
   });
 
-  // Track Lighting Towers & Stadium Masts (strictly outside clear outer edge & grounded cleanly)
+  // Track Lighting Towers & Stadium Masts (strictly outside clear outer edge & grounded cleanly on rendered embankment)
   const poleSpots = [];
   for (let i = 0; i < n; i += 28) {
     const s = samples[i];
@@ -437,7 +447,9 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     const pz = s.point.z + s.right.z * side * (hw + 1.8);
     if (isExcludedFacilityFootprint(px, pz, preset)) continue;
     if (isPointClearOfOtherSegments(px, pz, i, samples, 22)) {
-      poleSpots.push({ s, side, hw, px, pz, baseY: s.point.y + Math.max(0, s.bankedRight.y * side * hw) });
+      const edgeY = s.point.y + s.bankedRight.y * side * hw;
+      const groundY = getTerrainOnlyHeightAt ? Math.min(edgeY, getTerrainOnlyHeightAt(px, pz, i)) : edgeY;
+      poleSpots.push({ s, side, hw, px, pz, baseY: groundY - 0.15 });
     }
   }
   const lampHeadMat = new THREE.MeshStandardMaterial({
@@ -493,7 +505,8 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     const cz = s.point.z + s.right.z * outerSide * (hw + 0.45);
     if (!isPointClearOfOtherSegments(cx, cz, i, samples, 10.5, 4)) continue;
     const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
-    dummy.position.set(cx, s.point.y + 1.35, cz);
+    const chevY = s.point.y + s.bankedRight.y * outerSide * hw + 1.25;
+    dummy.position.set(cx, chevY, cz);
     dummy.rotation.set(0, yaw, 0);
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
@@ -516,7 +529,12 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
   const tunnels = preset?.tunnels || [];
   for (const bs of bridgeSpecs) {
     if (tunnels.some(([t0, t1]) => bs.frac >= t0 - 0.03 && bs.frac <= t1 + 0.03)) continue;
-    const sIdx = Math.floor(bs.frac * n) % n;
+    let sIdx = Math.floor(bs.frac * n) % n;
+    // Shift portal gently to a nearby flat segment on banked tracks so both legs stand evenly
+    for (let probe = 0; probe < 18; probe += 1) {
+      if (Math.abs(samples[sIdx].bankAngle) < 0.07) break;
+      sIdx = (sIdx + 1) % n;
+    }
     const s = samples[sIdx];
     const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
     const bridgeHalfW = Math.max(s.getBarrierHalfWidth(-1), s.getBarrierHalfWidth(1)) + 1.2;
@@ -524,10 +542,11 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     portalGrp.position.set(s.point.x, s.point.y, s.point.z);
     portalGrp.rotation.y = yaw;
 
-    const legGeo = new THREE.BoxGeometry(0.75, 7.6, 0.9);
+    const legGeo = new THREE.BoxGeometry(0.75, 8.0, 0.9);
     for (const sx of [-bridgeHalfW, bridgeHalfW]) {
+      const legGroundOffset = Math.min(0, s.bankedRight.y * sx) - 0.35;
       const leg = new THREE.Mesh(legGeo, postMat);
-      leg.position.set(sx, 3.8, 0);
+      leg.position.set(sx, 3.6 + legGroundOffset * 0.5, 0);
       leg.castShadow = true;
       portalGrp.add(leg);
     }
@@ -581,20 +600,22 @@ function buildRockAssetGeometry() {
  * Builds natural landscape environment: realistic multi-species 4-tier LOD forest ecosystem,
  * understory shrubs & roadside grass, stratified rock outcrops, perimeter service access road, and distant mountains.
  */
-export function buildLandscapeScenery(group, samples, preset) {
+export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeightAt = null) {
   const validRocks = [];
   const hillAmp = preset?.hillAmplitude ?? 1.05;
-  const hasBowl = preset?.hasStadiumBowl ?? true;
   const dummy = new THREE.Object3D();
 
   const forestCtrl = buildRealisticForestEnvironment(group, samples, preset, {
     isExcludedFacilityFootprint,
     onRockCandidate(tx, ty, tz, minDist, i) {
-      if (validRocks.length < 340 && (ty > 3.2 || minDist < 72) && seededRand(i, 79) > 0.66) {
+      if (validRocks.length < 340 && minDist >= 28 && (ty > 3.2 || minDist < 72) && seededRand(i, 79) > 0.66) {
+        const rx = tx + (seededRand(i, 83) - 0.5) * 6;
+        const rz = tz + (seededRand(i, 89) - 0.5) * 6;
+        const ry = getTerrainOnlyHeightAt ? getTerrainOnlyHeightAt(rx, rz) : ty;
         validRocks.push({
-          x: tx + (seededRand(i, 83) - 0.5) * 6,
-          y: ty - 0.35,
-          z: tz + (seededRand(i, 89) - 0.5) * 6,
+          x: rx,
+          y: ry - 0.42,
+          z: rz,
           sx: 1.15 + seededRand(i, 91) * 2.3,
           sy: 0.65 + seededRand(i, 93) * 1.1,
           sz: 1.05 + seededRand(i, 95) * 2.0,
@@ -656,8 +677,9 @@ export function buildLandscapeScenery(group, samples, preset) {
     const lat = s.getBarrierHalfWidth(-1) + 4.8;
     const rx = s.point.x - s.right.x * lat;
     const rz = s.point.z - s.right.z * lat;
-    const minDist = lat;
-    const ry = sampleTerrainHillHeight(rx, rz, minDist, s.point.y, hillAmp, { hasStadiumBowl: hasBowl, hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex) }) + 0.08;
+    const ry = getTerrainOnlyHeightAt
+      ? getTerrainOnlyHeightAt(rx, rz, i % n) + 0.06
+      : sampleTerrainHillHeight(rx, rz, lat, s.point.y, hillAmp, { hasStadiumBowl: preset?.hasStadiumBowl ?? true, hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex) }) + 0.08;
     svcPos.push(
       rx - s.right.x * 1.9, ry, rz - s.right.z * 1.9,
       rx + s.right.x * 1.9, ry, rz + s.right.z * 1.9

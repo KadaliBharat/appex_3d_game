@@ -115,6 +115,7 @@ export function computeChaseKinematics({
   longAccel = 0,
   latAccel = 0,
   steerAngle = 0,
+  bankAngle = 0,
   boosting = false,
   braking = false,
   inTunnel = false,
@@ -136,10 +137,11 @@ export function computeChaseKinematics({
     6.10
   );
 
+  const bankLift = clamp(Math.abs(bankAngle) / 0.35, 0, 1) * 0.22;
   const targetHeight = clamp(
-    1.84 - speedNorm * 0.04 - (boosting ? 0.02 : 0) - (inTunnel ? 0.14 : 0),
+    1.84 + bankLift - speedNorm * 0.04 - (boosting ? 0.02 : 0) - (inTunnel ? 0.14 : 0),
     1.64,
-    1.90
+    2.12
   );
 
   // Controlled speed FOV keeps the car commanding and close without wide-angle shrinkage
@@ -154,8 +156,10 @@ export function computeChaseKinematics({
   const combinedTurn = clamp(latAccel * 0.065 + steerAngle * (0.4 + speedNorm * 1.4), -1.45, 1.45);
   const targetApexShift = -combinedTurn * 0.78;
 
-  // Delicate horizon bank leaning subtly into the corner (+/- 2.0 deg max)
-  const targetRoll = -clamp(combinedTurn * 0.022, -0.036, 0.036);
+  // Delicate horizon bank blending dynamic corner lean (+/-2 deg) + partial track banking (up to +/-7 deg max)
+  const turnRoll = -clamp(combinedTurn * 0.022, -0.036, 0.036);
+  const bankAssistRoll = clamp(bankAngle * 0.34, -0.125, 0.125);
+  const targetRoll = clamp(turnRoll + bankAssistRoll, -0.14, 0.14);
 
   // Mild high-frequency suspension micro-texture ONLY on kerbs or gravel (never disorienting)
   let kerbMicroY = 0;

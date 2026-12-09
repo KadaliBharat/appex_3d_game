@@ -272,11 +272,15 @@ export class CameraRig {
     }
 
     this._fwd.set(0, 0, 1).applyQuaternion(car.quaternion).normalize();
+    this._right.set(1, 0, 0).applyQuaternion(car.quaternion).normalize();
     updateFollowDirectionXZ(this.followDir, this._fwd, worldVel, speed, safeDt, this.followDir);
 
     // Camera right vector orthogonal to horizontal follow direction (Y-up cross followDir)
     const rightX = -this.followDir.z;
     const rightZ = this.followDir.x;
+
+    // Smooth chassis bank roll derived from car local right vector Y elevation (0 on flat, ~0.35 rad on 20-deg oval bowls)
+    const chassisBankRoll = Math.asin(Math.max(-0.5, Math.min(0.5, this._right.y)));
 
     // Sign-consistent lateral G dot camera right
     const signedLatAccel = Number.isFinite(latAccel) ? latAccel : 0;
@@ -286,6 +290,7 @@ export class CameraRig {
       longAccel,
       latAccel: signedLatAccel,
       steerAngle,
+      bankAngle: chassisBankRoll,
       boosting,
       braking,
       inTunnel,
@@ -299,8 +304,9 @@ export class CameraRig {
     const smoothRoll = stepSpringDamperScalar(this.rollSpring, kin.targetRoll, 38, 0.94, safeDt);
     const smoothFov = stepSpringDamperScalar(this.fovSpring, kin.targetFov, 44, 0.95, safeDt);
 
-    // Pivot inside car roof/cabin envelope for collision raycast origin
-    this._pivot.set(car.position.x, car.position.y + 1.32, car.position.z);
+    // Pivot inside car roof/cabin envelope slightly higher on steep banks to prevent barrier rim raycast snags
+    const bankPivotBoost = Math.min(0.24, Math.abs(chassisBankRoll) * 0.68);
+    this._pivot.set(car.position.x, car.position.y + 1.32 + bankPivotBoost, car.position.z);
 
     if (backActive) {
       // Hold B in Chase Cam: orbit cleanly ahead of nose looking backward at chasing cars
