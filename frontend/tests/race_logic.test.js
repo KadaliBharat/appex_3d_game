@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { SPORTS_CARS, AI_DRIVER_NAMES } from '../src/vehicles/carSpecs.js';
-import { evaluateCheckpointStep } from '../src/race/raceManager.js';
+import { RACE_STATES, RaceManager, evaluateCheckpointStep } from '../src/race/raceManager.js';
 import { solveAIControls } from '../src/ai/aiSolver.js';
 import { computeGearAndRpm } from '../src/physics/drivetrain.js';
 import { TRACK_PRESETS, buildCircuitCoreData } from '../src/tracks/circuit.js';
@@ -151,4 +151,31 @@ test('analog speedometer dial scales needle angle, digital km/h, and redline sta
   assert.equal(fast.nearRedline, true);
   assert.equal(capped.kmhClamped, MAX_SPEEDO_KMH);
   assert.equal(reverse.gearLabel, 'R');
+});
+
+test('RaceManager pause and resume freezes timers and preserves countdown or racing state', () => {
+  const core = buildCircuitCoreData('gp-circuit');
+  const rm = new RaceManager(core, { totalLaps: 3 });
+  rm.setupGrid([]);
+  rm.startCountdown(3);
+  assert.equal(rm.state, RACE_STATES.COUNTDOWN);
+
+  rm.update(0.5);
+  const pausedCdTimer = rm.countdownTimer;
+  rm.pause();
+  assert.equal(rm.state, RACE_STATES.PAUSED);
+  rm.update(1.0);
+  assert.equal(rm.countdownTimer, pausedCdTimer);
+  rm.resume();
+  assert.equal(rm.state, RACE_STATES.COUNTDOWN);
+
+  rm.state = RACE_STATES.RACING;
+  rm.update(0.25);
+  const elapsedBeforePause = rm.raceElapsedMs;
+  rm.pause();
+  assert.equal(rm.state, RACE_STATES.PAUSED);
+  rm.update(2.0);
+  assert.equal(rm.raceElapsedMs, elapsedBeforePause);
+  rm.resume();
+  assert.equal(rm.state, RACE_STATES.RACING);
 });

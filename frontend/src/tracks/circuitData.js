@@ -41,38 +41,38 @@ const GP_CIRCUIT_POINTS = [
  * sweeping 20-deg East Banking Bowl (Turns 3 & 4).
  */
 const DAYTONA_CIRCUIT_POINTS = [
-  new THREE.Vector3(388, 1.4, -678),   // Exiting East Oval T4 onto Tri-Oval Frontstretch
+  new THREE.Vector3(388, 1.4, -682),   // Exiting East Oval T4 onto Tri-Oval Frontstretch
   new THREE.Vector3(195, 0.0, -736),   // Tri-Oval East Flat Straight (Start grid approach)
   new THREE.Vector3(40, 0.0, -736),    // Start / Finish Checkered Line & Gantry (Y=0)
   new THREE.Vector3(-160, 0.0, -736),  // Tri-Oval West Frontstretch
   new THREE.Vector3(-355, 0.4, -692),  // Tri-Oval West Dogleg Braking
-  new THREE.Vector3(-445, 0.2, -610),  // Turn 1 (Left dive into infield)
-  new THREE.Vector3(-372, 0.0, -498),  // Turn 2 (Curves East onto infield straight)
-  new THREE.Vector3(-158, 0.0, -492),  // Approach to International Horseshoe
-  new THREE.Vector3(24, 0.2, -476),    // Turn 3 International Horseshoe entry
-  new THREE.Vector3(88, 0.3, -412),    // International Horseshoe apex
-  new THREE.Vector3(-14, 0.2, -352),   // International Horseshoe exit West
-  new THREE.Vector3(-232, 0.0, -290),  // Diagonal infield chute SW
-  new THREE.Vector3(-395, 0.0, -172),  // Turn 5 West Horseshoe entry
-  new THREE.Vector3(-482, 0.1, -96),   // West Horseshoe SW apex
-  new THREE.Vector3(-548, 0.2, -182),  // West Horseshoe NW exit heading NE
-  new THREE.Vector3(-458, 0.4, -296),  // Infield return chute climbing NE
-  new THREE.Vector3(-518, 1.0, -398),  // Turn 6 Dogleg Kink onto West Oval Bowl
-  new THREE.Vector3(-675, 2.8, -365),  // Oval Turn 1/2 entry rising onto banking
-  new THREE.Vector3(-764, 4.4, -188),  // West Oval Bowl High-Bank Mid
-  new THREE.Vector3(-748, 4.4, 24),    // West Oval Bowl Exit Bowl
+  new THREE.Vector3(-452, 0.2, -616),  // Turn 1 (Left dive into infield)
+  new THREE.Vector3(-372, 0.0, -504),  // Turn 2 (Curves East onto infield straight)
+  new THREE.Vector3(-148, 0.0, -496),  // Approach to International Horseshoe
+  new THREE.Vector3(28, 0.2, -478),    // Turn 3 International Horseshoe entry
+  new THREE.Vector3(94, 0.3, -412),    // International Horseshoe apex
+  new THREE.Vector3(-8, 0.2, -352),    // International Horseshoe exit West
+  new THREE.Vector3(-238, 0.0, -284),  // Diagonal infield chute SW
+  new THREE.Vector3(-398, 0.0, -172),  // Turn 5 West Horseshoe entry
+  new THREE.Vector3(-486, 0.1, -98),   // West Horseshoe SW apex
+  new THREE.Vector3(-546, 0.2, -182),  // West Horseshoe exit heading NNW
+  new THREE.Vector3(-534, 0.3, -276),  // Infield return chute heading toward Turn 6
+  new THREE.Vector3(-572, 0.9, -338),  // Turn 6 Oval Merge Kink onto West Banked Bowl
+  new THREE.Vector3(-684, 2.8, -292),  // Oval Turn 1/2 entry rising onto banking
+  new THREE.Vector3(-762, 4.4, -162),  // West Oval Bowl High-Bank Mid
+  new THREE.Vector3(-742, 4.4, 34),    // West Oval Bowl Exit Bowl
   new THREE.Vector3(-596, 2.5, 158),   // Oval Turn 2 Exit descending onto Backstretch
   new THREE.Vector3(-345, 0.2, 196),   // Backstretch West
-  new THREE.Vector3(-45, 0.0, 196),    // Backstretch Mid (flat-out DRS speedway zone)
-  new THREE.Vector3(105, 0.0, 196),    // Le Mans Chicane (Bus Stop) braking
-  new THREE.Vector3(166, 0.0, 144),    // Le Mans Chicane left flick
-  new THREE.Vector3(236, 0.0, 144),    // Le Mans Chicane apex chute
-  new THREE.Vector3(296, 0.0, 196),    // Backstretch East Exit
+  new THREE.Vector3(-45, 0.0, 196),    // Backstretch Mid (flat-out speedway straight)
+  new THREE.Vector3(115, 0.0, 196),    // Le Mans Chicane (Bus Stop) braking
+  new THREE.Vector3(165, 0.0, 166),    // Le Mans Chicane left flick
+  new THREE.Vector3(230, 0.0, 166),    // Le Mans Chicane right flick
+  new THREE.Vector3(282, 0.0, 196),    // Backstretch East Exit
   new THREE.Vector3(468, 0.8, 188),    // Oval Turn 3 Entry onto banking
   new THREE.Vector3(692, 3.6, 84),     // East Oval Bowl Entry
   new THREE.Vector3(812, 4.8, -144),   // East Oval Bowl Apex
   new THREE.Vector3(788, 4.8, -394),   // East Oval Bowl Turn 4
-  new THREE.Vector3(626, 3.0, -586),   // Turn 4 Exit sweeping onto Tri-Oval Frontstretch
+  new THREE.Vector3(620, 3.0, -582),   // Turn 4 Exit sweeping onto Tri-Oval Frontstretch
 ];
 
 export const TRACK_PRESETS = [
@@ -118,13 +118,13 @@ export const TRACK_PRESETS = [
     hasStadiumBowl: false,
     hasDaytonaComplex: true,
     cornerNames: [
-      [0.09, 'TURN 1 · INFIELD ENTRY'],
-      [0.22, 'TURN 3 · INTL HORSESHOE'],
-      [0.37, 'TURN 5 · WEST HORSESHOE'],
-      [0.46, 'OVAL MERGE KINK'],
-      [0.55, 'WEST BANKED BOWL'],
-      [0.73, 'LE MANS CHICANE'],
-      [0.88, 'EAST BANKED BOWL'],
+      [0.16, 'TURN 1 · INFIELD ENTRY'],
+      [0.28, 'TURN 3 · INTL HORSESHOE'],
+      [0.40, 'TURN 5 · WEST HORSESHOE'],
+      [0.45, 'OVAL MERGE KINK'],
+      [0.50, 'WEST BANKED BOWL'],
+      [0.72, 'LE MANS CHICANE'],
+      [0.86, 'EAST BANKED BOWL'],
     ],
   },
 ];
@@ -851,7 +851,7 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
       // Daytona high-banked oval bowls (~20 deg / -0.35 rad) with smooth entry/exit ramps,
       // gentle tri-oval flank banking, and subtle FIA camber in technical infield corners
       const eastBowl = smoothstep01(405, 565, s.point.x);
-      const westBowl = smoothstep01(-525, -650, s.point.x) * smoothstep01(-410, -295, s.point.z);
+      const westBowl = smoothstep01(-580, -680, s.point.x) * smoothstep01(-360, -250, s.point.z);
       const ovalBowl = Math.max(eastBowl, westBowl);
       if (ovalBowl > 0.01) {
         return -0.35 * ovalBowl;

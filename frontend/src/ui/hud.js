@@ -298,7 +298,7 @@ export class GameHUD {
           </div>
         </div>
 
-        <!-- Section 6 TOP-RIGHT: Position, Lap Counter & Compact Standings Leaderboard -->
+        <!-- Section 6 TOP-RIGHT: Position, Lap Counter, Pause Button & Compact Standings Leaderboard -->
         <div class="hud-top-right">
           <div class="hud-cards-row">
             <div class="telemetry-card">
@@ -309,6 +309,7 @@ export class GameHUD {
               <span class="telemetry-label">LAP</span>
               <div id="hud-lap" class="telemetry-value">1 / 3</div>
             </div>
+            <button id="btn-hud-pause" class="hud-pause-btn" type="button" aria-label="Pause Race" title="Pause Race">⏸ PAUSE</button>
           </div>
           <div id="leaderboard-card" class="leaderboard-card"></div>
         </div>
@@ -380,7 +381,7 @@ export class GameHUD {
           <span><kbd>L</kbd> LIGHTS</span>
           <span><kbd>TAB</kbd> MAP</span>
           <span><kbd>R</kbd> RESET</span>
-          <span><kbd>ESC</kbd> PAUSE</span>
+          <button id="btn-controls-pause" class="controls-pause-btn" type="button" aria-label="Pause Race" title="Pause Race">PAUSE</button>
         </div>
       </div>
 
@@ -616,6 +617,8 @@ export class GameHUD {
       });
     });
 
+    document.getElementById('btn-hud-pause')?.addEventListener('click', () => this.callbacks.onPauseToggle?.());
+    document.getElementById('btn-controls-pause')?.addEventListener('click', () => this.callbacks.onPauseToggle?.());
     document.getElementById('btn-resume')?.addEventListener('click', () => this.callbacks.onResume?.());
     document.getElementById('btn-restart')?.addEventListener('click', () => this.callbacks.onRestart?.());
     document.getElementById('btn-exit-garage')?.addEventListener('click', () => this.callbacks.onExitMenu?.());

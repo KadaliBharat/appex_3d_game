@@ -56,6 +56,35 @@ async function bootstrap() {
   let activeTrackId = getTrackPreset(params.get('track')).id;
   let trackSwapToken = 0;
   let carSwapToken = 0;
+  let input = null;
+
+  function handlePauseToggle() {
+    if (isMultiplayerActive()) {
+      if (mpRaceCtrl.state === RACE_STATES.RACING || mpRaceCtrl.state === RACE_STATES.COUNTDOWN) {
+        mpPaused = !mpPaused;
+        if (mpPaused) {
+          input?.clearKeys?.();
+          audio.updateEngine({ active: false });
+          audio.updateAiVehicles({ active: false, aiRacers });
+        } else {
+          simTiming.accumulator = 0;
+        }
+        hud.showPause(mpPaused, { isMultiplayer: true });
+      }
+      return;
+    }
+    if (raceManager?.state === RACE_STATES.RACING || raceManager?.state === RACE_STATES.COUNTDOWN) {
+      input?.clearKeys?.();
+      raceManager.pause();
+      hud.showPause(true);
+      audio.updateEngine({ active: false });
+      audio.updateAiVehicles({ active: false, aiRacers });
+    } else if (raceManager?.state === RACE_STATES.PAUSED) {
+      simTiming.accumulator = 0;
+      raceManager.resume();
+      hud.showPause(false);
+    }
+  }
 
   hud = new GameHUD(uiRoot, {
     async onCarChange(carId, color) {
@@ -123,8 +152,20 @@ async function bootstrap() {
       startRace(carId, color, totalLaps, setup || hud.selectedSetup);
       audio.triggerEngineStart(carId);
     },
+    onPauseToggle() {
+      handlePauseToggle();
+    },
     onResume() {
+      if (isMultiplayerActive()) {
+        if (!mpPaused) return;
+        mpPaused = false;
+        simTiming.accumulator = 0;
+        audio.unlock(activeCarId);
+        hud.showPause(false);
+        return;
+      }
       audio.unlock(activeCarId);
+      simTiming.accumulator = 0;
       raceManager?.resume();
       hud.showPause(false);
     },
@@ -132,9 +173,12 @@ async function bootstrap() {
       if (isMultiplayerActive()) {
         if (!mpPaused) return;
         mpPaused = false;
+        simTiming.accumulator = 0;
         hud.showPause(false);
         return;
       }
+      input?.clearKeys?.();
+      simTiming.accumulator = 0;
       audio.unlock(hud.selectedCarId);
       hud.showPause(false);
       startRace(hud.selectedCarId, hud.selectedColor, hud.selectedLaps, hud.selectedSetup);
@@ -765,7 +809,7 @@ async function bootstrap() {
   for (const ch of _lodRestore) ch.visible = false;
   engine.invalidateShadows();
 
-  const input = new InputController({
+  input = new InputController({
     onCameraToggle() {
       const mode = cameraRig.cycleMode();
       hud.setCameraLabel(mode.label);
@@ -811,22 +855,7 @@ async function bootstrap() {
       }
     },
     onPauseToggle() {
-      if (isMultiplayerActive()) {
-        if (mpRaceCtrl.state === RACE_STATES.RACING) {
-          mpPaused = !mpPaused;
-          hud.showPause(mpPaused, { isMultiplayer: true });
-        }
-        return;
-      }
-      if (raceManager.state === RACE_STATES.RACING) {
-        raceManager.pause();
-        hud.showPause(true);
-        audio.updateEngine({ active: false });
-        audio.updateAiVehicles({ active: false, aiRacers });
-      } else if (raceManager.state === RACE_STATES.PAUSED) {
-        raceManager.resume();
-        hud.showPause(false);
-      }
+      handlePauseToggle();
     },
     onFpsToggle() {
       hud.toggleFps();

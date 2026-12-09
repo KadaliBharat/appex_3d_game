@@ -344,7 +344,7 @@ export async function createPhysicsWorld(circuit) {
     const rbDesc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(spawnSlot.x, startY, spawnSlot.z)
       .setRotation(yawToQuat(spawnSlot.yaw))
-      .setLinearDamping(0.04)
+      .setLinearDamping(0.01)
       .setAngularDamping(0.46)
       .setCcdEnabled(true)
       .setCanSleep(false);
@@ -688,7 +688,10 @@ export async function createPhysicsWorld(circuit) {
     let wheelDragSum = 0;
     const wPts = entry.wheelLocalPts;
     const roadHW = circuit.roadHalfWidth || 7.5;
-    const outsidePitBounds = t.x < -145 || t.x > 155 || t.z < 95 || t.z > 145;
+    const pb = circuit.preset?.pitWallBounds;
+    const outsidePitBounds = pb
+      ? t.x < pb.blendXMin - 10 || t.x > pb.blendXMax + 10 || t.z < pb.blendZMin - 10 || t.z > pb.blendZMax + 10
+      : t.x < -145 || t.x > 155 || t.z < 95 || t.z > 145;
     const allWheelsGuaranteedAsphalt =
       surfInfo.surface === 'asphalt' &&
       !isOffTrack &&
@@ -795,15 +798,15 @@ export async function createPhysicsWorld(circuit) {
     const gearRatio = (spec.gearRatios && spec.gearRatios[gearIdx]) || 1.5;
     const effFinalDrive = spec.finalDrive || 4.7;
     const rearRad = spec.rearWheelRadius || spec.wheelRadius || 0.36;
-    // True gear multiplication: 1st gear launches strongly (~1.8x) tapering smoothly through 6th (~0.92x)
+    // True gear multiplication: 1st gear launches firmly (~1.58x), tapering naturally through 3rd (~1.00x) to 6th (~0.56x)
     const overallRatio = (gearRatio * effFinalDrive) / Math.max(0.25, rearRad);
-    const mechLeverage = clamp(0.62 + overallRatio / 36.0, 0.78, 1.88);
+    const mechLeverage = clamp(0.24 + overallRatio / 29.0, 0.56, 1.58);
 
     const boostMult = canBoost ? 1.24 : 1.0;
     const wheelSpeedCap =
       gravelPresence >= 0.5 ? 0.48 : wheelOffTrackCount >= 3 && !isRunoff ? 0.68 : isGravel ? 0.48 : isRunoff ? 0.88 : isOffTrack ? 0.68 : isKerb ? 0.98 : 1.0;
     const maxSpd = spec.maxSpeedMs * wheelSpeedCap * (canBoost ? 1.08 : 1.0);
-    const speedCapFactor = Math.max(0, 1 - Math.max(0, forwardSpeed - maxSpd * 0.80) / (maxSpd * 0.25));
+    const speedCapFactor = Math.max(0, 1 - Math.max(0, forwardSpeed - maxSpd * 0.90) / (maxSpd * 0.14));
 
     const throttleResp = clamp((spec.throttleResponseMult || 1.0) * (controls.throttle > 0 ? controls.throttle : 0), 0, 1.12);
     const lateralSlipDemand = Math.abs(entry.steerAngle) * Math.max(0, forwardSpeed / 30);
@@ -826,7 +829,7 @@ export async function createPhysicsWorld(circuit) {
         spec.engineForce *
         Math.min(1.0, throttleResp) *
         mechLeverage *
-        (0.84 + 0.36 * dtOut.torqueFactor) *
+        (0.66 + 0.34 * dtOut.torqueFactor) *
         dtOut.driveCut *
         boostMult *
         tcTorqueCut *
@@ -935,11 +938,15 @@ export async function createPhysicsWorld(circuit) {
       vc.setWheelFrictionSlip(w, Math.max(isFront ? 1.15 : 0.95, (isFront ? nominalFrontSlip : nominalRearSlip) * slipMult));
     }
 
-    // Physical aerodynamic drag (0.5 * rho * CdA * v^2) + downforce + surface rolling sink drag
-    const aeroDragK = 0.44 * (spec.dragAreaCdA || 0.89);
+    // Physical aerodynamic drag (0.5 * rho * CdA * v^2, rho = 1.225 kg/m^3) + tire rolling & drivetrain losses
+    const spdMag = Math.sqrt(speedSq);
+    const aeroDragK = 0.6125 * (spec.dragAreaCdA || 0.89);
     const massScale = (spec.massKg || 1280) / 1280;
-    const surfaceDragK = Math.max(isGravel ? 3.6 : isRunoff ? 0.65 : isOffTrack ? 1.65 : 0.12, avgWheelDragK) * massScale * (cmp.rollDragMult || 1);
-    const totalDragK = Math.max(aeroDragK, surfaceDragK);
+    const offRoadSinkK = Math.max(isGravel ? 3.4 : isRunoff ? 0.55 : isOffTrack ? 1.55 : 0, Math.max(0, avgWheelDragK - 0.24)) * massScale * (cmp.rollDragMult || 1);
+    const quadDragK = aeroDragK + offRoadSinkK;
+    const rollingResistN = spdMag > 0.15 ? (spec.massKg || 1280) * 9.81 * 0.015 * (cmp.rollDragMult || 1) : 0;
+    const drivetrainViscousN = 5.0 * massScale * spdMag;
+    const totalResScale = spdMag > 1e-4 ? (quadDragK * speedSq + rollingResistN + drivetrainViscousN) / spdMag : 0;
     const downforce = -(spec.downforceCoeff || 2.55) * speedSq;
     const kerbBumpY = wheelKerbCount > 0 && Math.abs(forwardSpeed) > 14 ? (Math.sin((t.x + t.z) * 1.4) * 0.42 * spec.massKg * dt) : 0;
 
@@ -949,9 +956,9 @@ export async function createPhysicsWorld(circuit) {
         : 0;
     chassisBody.applyImpulse(
       {
-        x: (-lv.x * Math.sqrt(speedSq) * totalDragK * dt) + _tmpForward.x * driftCarry,
+        x: (-lv.x * totalResScale * dt) + _tmpForward.x * driftCarry,
         y: downforce * dt + kerbBumpY,
-        z: (-lv.z * Math.sqrt(speedSq) * totalDragK * dt) + _tmpForward.z * driftCarry,
+        z: (-lv.z * totalResScale * dt) + _tmpForward.z * driftCarry,
       },
       true
     );

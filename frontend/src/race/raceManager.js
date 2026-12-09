@@ -110,14 +110,16 @@ export class RaceManager {
   }
 
   pause() {
-    if (this.state === RACE_STATES.RACING) {
+    if (this.state === RACE_STATES.RACING || this.state === RACE_STATES.COUNTDOWN) {
+      this._pausedFromState = this.state;
       this.state = RACE_STATES.PAUSED;
     }
   }
 
   resume() {
     if (this.state === RACE_STATES.PAUSED) {
-      this.state = RACE_STATES.RACING;
+      this.state = this._pausedFromState === RACE_STATES.COUNTDOWN ? RACE_STATES.COUNTDOWN : RACE_STATES.RACING;
+      this._pausedFromState = null;
     }
   }
 

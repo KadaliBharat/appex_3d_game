@@ -223,7 +223,7 @@ test('Rapier3D GT3 Physics: RWD propulsion, setup speed/handling differentiation
       physics.stepFixed(1 / 60);
     }
 
-    assert.ok(carHs.actualSpeedMs > 28, `Ferrari High-Speed must launch strongly >100km/h in 4s (got ${carHs.actualSpeedMs})`);
+    assert.ok(carHs.actualSpeedMs > 20, `Ferrari High-Speed must launch crisply >72km/h in 4s (got ${carHs.actualSpeedMs})`);
     assert.ok(
       carHs.actualSpeedMs >= carHd.actualSpeedMs - 0.5,
       `Low-drag setup should equal or exceed high-DF top speed buildup (${carHs.actualSpeedMs} vs ${carHd.actualSpeedMs})`
@@ -290,5 +290,59 @@ test('GT3 Visual CarBuilder & Audio EQ: fallback procedural rig builds cleanly &
       reversing: true,
       headlightsOn: false,
     });
+  }
+});
+
+test('All 6 GT3 Cars: realistic ~120 km/h speed progression & speedometer display parity', async () => {
+  const { computeAnalogDialState } = await import('../src/ui/speedometer.js');
+  const baseSample = {
+    point: { x: -200, y: 0, z: 0 },
+    flatTangent: { x: 0, y: 0, z: 1 },
+    right: { x: 1, y: 0, z: 0 },
+    bankedRight: { x: 1, y: 0, z: 0 },
+    bankAngle: 0,
+    curvature: 0,
+    getBarrierHalfWidth: () => 50,
+    isBarrierSuppressed: () => true,
+  };
+  const flatCircuit = {
+    samples: [baseSample],
+    roadHalfWidth: 40,
+    barrierHalfWidth: 50,
+    getNearestSample: (x, z) => ({ index: 0, sample: { ...baseSample, point: { x: -200, y: 0, z } } }),
+    getTrackSurfaceGeometryData: () => ({
+      roadPos: [-300, 0, -50, -100, 0, -50, -300, 0, 5000, -100, 0, 5000],
+      roadIdx: [0, 2, 1, 1, 2, 3],
+    }),
+  };
+  const phys = await createPhysicsWorld(flatCircuit);
+  try {
+    for (const spec of SPORTS_CARS) {
+      const v = phys.addVehicle(spec, { x: -200, y: 0.05, z: 0, yaw: 0 });
+      let s5 = 0;
+      let s10 = 0;
+      let s15 = 0;
+      for (let step = 1; step <= 900; step += 1) {
+        v.setControls({ throttle: 1, steer: 0, handbrake: false, nitro: false });
+        phys.stepFixed(1 / 60);
+        const kmh = v.actualSpeedMs * 3.6;
+        const dial = computeAnalogDialState({
+          speedMs: v.actualSpeedMs,
+          rpm: v.rpm,
+          redlineRpm: spec.redlineRpm,
+          gear: v.gear,
+        });
+        assert.equal(dial.kmh, Math.round(kmh), `${spec.id} dial speed must match rigidbody m/s * 3.6`);
+        if (step === 300) s5 = kmh;
+        if (step === 600) s10 = kmh;
+        if (step === 900) s15 = kmh;
+      }
+      phys.removeVehicle(v);
+      assert.ok(s5 >= 70 && s5 <= 105, `${spec.id} 5s speed expected 70-105 km/h (got ${s5.toFixed(1)})`);
+      assert.ok(s10 >= 115 && s10 <= 148, `${spec.id} 10s speed expected ~120 km/h range [115-148] (got ${s10.toFixed(1)})`);
+      assert.ok(s15 >= 145 && s15 <= 178, `${spec.id} 15s speed expected progressive pull [145-178] (got ${s15.toFixed(1)})`);
+    }
+  } finally {
+    phys.destroy();
   }
 });

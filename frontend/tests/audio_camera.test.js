@@ -483,16 +483,17 @@ test('Track Cutouts & Colliders: zero terrain or shoulder overlap over asphalt a
 });
 
 test('Geometry Quality & Visual-Collider Parity: valid finite coordinates, non-degenerate triangles, watertight seams, and Rapier height parity across all surfaces', async () => {
-  const circuit = buildCircuitCoreData('gp-circuit');
-  const meshes = [
-    ['asphalt', circuit.asphaltGeo],
-    ['pitlane', circuit.pitLaneGeo],
-    ['shoulder', circuit.shoulderGeo],
-    ['kerb', circuit.kerbGeo],
-    ['runoff_green', circuit.greenRunoffGeo],
-    ['gravel', circuit.gravelGeo],
-    ['terrain', circuit.terrainGeo],
-  ];
+  for (const preset of TRACK_PRESETS) {
+    const circuit = buildCircuitCoreData(preset.id);
+    const meshes = [
+      ['asphalt', circuit.asphaltGeo],
+      ['pitlane', circuit.pitLaneGeo],
+      ['shoulder', circuit.shoulderGeo],
+      ['kerb', circuit.kerbGeo],
+      ['runoff_green', circuit.greenRunoffGeo],
+      ['gravel', circuit.gravelGeo],
+      ['terrain', circuit.terrainGeo],
+    ];
 
   for (const [name, geo] of meshes) {
     assert.ok(geo && geo.attributes?.position && geo.index, `${name} BufferGeometry must exist with position and index`);
@@ -616,9 +617,10 @@ test('Geometry Quality & Visual-Collider Parity: valid finite coordinates, non-d
       checked += 1;
     }
 
-    assert.ok(checked > 500 && maxErr <= 0.04, `Checked ${checked} samples, max height error=${maxErr.toFixed(4)}m`);
+    assert.ok(checked > 500 && maxErr <= 0.04, `${preset.id}: Checked ${checked} samples, max height error=${maxErr.toFixed(4)}m`);
   } finally {
     pw.destroy();
+  }
   }
 });
 

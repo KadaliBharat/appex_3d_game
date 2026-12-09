@@ -726,6 +726,35 @@ body,
 .hud-cards-row {
   display: flex;
   gap: 8px;
+  align-items: stretch;
+}
+
+.hud-pause-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  min-width: 88px;
+  min-height: 44px;
+  padding: 0 0.9rem;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(15, 23, 38, 0.88);
+  color: #fef3c7;
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  touch-action: manipulation;
+}
+
+.hud-pause-btn:hover {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: var(--accent-amber);
+}
+
+.hud-pause-btn:active {
+  transform: scale(0.97);
 }
 
 .telemetry-card {
@@ -1107,6 +1136,25 @@ body,
   border: 1px solid rgba(255, 255, 255, 0.25);
   font-size: 0.64rem;
   font-weight: 700;
+}
+
+.controls-pause-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 2px 9px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  touch-action: manipulation;
+}
+
+.controls-pause-btn:hover {
+  background: rgba(245, 158, 11, 0.32);
+  border-color: var(--accent-amber);
 }
 
 .audio-mixer-card {

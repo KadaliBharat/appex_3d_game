@@ -64,6 +64,10 @@ export class InputController {
     };
   }
 
+  clearKeys() {
+    this.keys.clear();
+  }
+
   destroy() {
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
