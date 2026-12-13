@@ -40,3 +40,11 @@ in `tools/sand3d_assets/` using **Sand3D** and **Blender Python (`bpy`)**.
 | `trees/bark_atlas.png` | `foliage_baker.py` | `11–77` | `350.27` | `512x512` 2x2 domain-warped bark diffuse |
 | `trees/bark_normal_atlas.png` | `foliage_baker.py` | `11–77` | `601.50` | `512x512` 2x2 tangent normal map |
 | `trees/tree_impostor_atlas.png` | `build_realistic_all.py` | — | `232.78` | `768x512` 3x2 orthographic RGBA impostors |
+
+
+## Stage 4/5 Stadium & Multi-Variant Grass Assets (`build_stadium_and_grass.py`)
+- **Generator Script**: [`tools/sand3d_assets/build_stadium_and_grass.py`](file:///C:/Users/kadali%20bharat/.gemini/antigravity/scratch/apex-racing-3d/tools/sand3d_assets/build_stadium_and_grass.py) (Sand3D `1.7.0`, Apache-2.0 + Blender `bpy 5.2.5 LTS`).
+- **Modular Stadium GLBs** (`frontend/public/models/stadium/`):
+  - `grandstand_bay.glb`, `pit_garage_bay.glb`, `race_control_tower.glb`, `pedestrian_bridge.glb`, `floodlight_tower.glb`, `camera_platform.glb`, `marshal_booth.glb` (synced to `props/marshal_booth.glb`), `ad_board_bay.glb`, and `manifest.json`.
+- **Natural Grass Clusters** (`frontend/public/models/trees/`):
+  - `grass_short.glb`, `grass_medium.glb`, `grass_tall_wild.glb`.

@@ -506,10 +506,12 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
       defaultTerrainMat.dispose();
       debugTerrainMat?.dispose();
       group.traverse((obj) => {
-        if (obj.geometry) obj.geometry.dispose();
+        if (obj.geometry && !obj.geometry.userData?.sharedAsset) obj.geometry.dispose();
         if (obj.material) {
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const m of mats) m.dispose();
+          for (const m of mats) {
+            if (m && !m.userData?.sharedAsset) m.dispose();
+          }
         }
       });
       scene.remove(group);

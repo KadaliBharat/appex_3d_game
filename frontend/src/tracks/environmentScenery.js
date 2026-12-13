@@ -8,7 +8,7 @@ import {
   createSponsorBannerTexture,
 } from './pbrTextures.js';
 import { sampleTerrainHillHeight, seededRand } from './circuitData.js';
-import { buildRealisticForestEnvironment, getLoadedPropAsset } from './forestEnvironment.js';
+import { buildRealisticForestEnvironment, getLoadedPropAsset, getLoadedStadiumAsset } from './forestEnvironment.js';
 
 function isPointClearOfOtherSegments(bx, bz, sampleIdx, samples, minClearDist = 20, minIdxGap = 16) {
   const minD2 = minClearDist * minClearDist;
@@ -381,28 +381,48 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     group.add(tyreInst);
   }
 
-  // Trackside Marshal Flag Posts + Broadcast Camera Cranes
+  // Trackside Marshal Flag Posts (Sand3D multi-part GLB instanced when loaded; primitive fallback for tests)
   if (marshalPositions.length > 0) {
-    const hutGeo = new THREE.BoxGeometry(2.1, 2.3, 2.1);
-    const hutMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 });
-    const hutRoofMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.5 });
-    const huts = new THREE.InstancedMesh(hutGeo, hutMat, marshalPositions.length);
-    const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(2.5, 0.25, 2.5), hutRoofMat, marshalPositions.length);
-    marshalPositions.forEach((mp, idx) => {
-      dummy.position.set(mp.x, mp.y + 1.15, mp.z);
-      dummy.rotation.set(0, mp.yaw, 0);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      huts.setMatrixAt(idx, dummy.matrix);
+    const marshalAsset = getLoadedStadiumAsset('marshal_booth');
+    if (marshalAsset?.parts?.length) {
+      for (const part of marshalAsset.parts) {
+        const inst = new THREE.InstancedMesh(part.geo, part.mat, marshalPositions.length);
+        marshalPositions.forEach((mp, idx) => {
+          dummy.position.set(mp.x, mp.y - 0.05, mp.z);
+          dummy.rotation.set(0, mp.yaw, 0);
+          dummy.scale.setScalar(1);
+          dummy.updateMatrix();
+          inst.setMatrixAt(idx, dummy.matrix);
+        });
+        inst.instanceMatrix.needsUpdate = true;
+        inst.castShadow = false;
+        inst.receiveShadow = true;
+        inst.computeBoundingSphere();
+        inst.frustumCulled = true;
+        group.add(inst);
+      }
+    } else {
+      const hutGeo = new THREE.BoxGeometry(2.1, 2.3, 2.1);
+      const hutMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 });
+      const hutRoofMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.5 });
+      const huts = new THREE.InstancedMesh(hutGeo, hutMat, marshalPositions.length);
+      const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(2.5, 0.25, 2.5), hutRoofMat, marshalPositions.length);
+      marshalPositions.forEach((mp, idx) => {
+        dummy.position.set(mp.x, mp.y + 1.15, mp.z);
+        dummy.rotation.set(0, mp.yaw, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        huts.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(mp.x, mp.y + 2.4, mp.z);
-      dummy.updateMatrix();
-      roofs.setMatrixAt(idx, dummy.matrix);
-    });
-    huts.instanceMatrix.needsUpdate = true;
-    roofs.instanceMatrix.needsUpdate = true;
-    huts.castShadow = false;
-    group.add(huts, roofs);
+        dummy.position.set(mp.x, mp.y + 2.4, mp.z);
+        dummy.updateMatrix();
+        roofs.setMatrixAt(idx, dummy.matrix);
+      });
+      huts.instanceMatrix.needsUpdate = true;
+      roofs.instanceMatrix.needsUpdate = true;
+      huts.castShadow = false;
+      group.add(huts, roofs);
+    }
   }
 
   // Braking Distance Boards (deduplicated near key turns)
@@ -452,42 +472,68 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       poleSpots.push({ s, side, hw, px, pz, baseY: groundY - 0.15 });
     }
   }
-  const lampHeadMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
-    emissive: 0xfff3d1,
-    emissiveIntensity: 0.95,
-  });
-  const poleGeo = new THREE.CylinderGeometry(0.14, 0.26, 12.2, 8);
-  const headGeo = new THREE.BoxGeometry(1.9, 0.36, 0.6);
   const poleQuadBuckets = [[], [], [], []];
   for (const spot of poleSpots) {
     const qIdx = (spot.px >= 0 ? 1 : 0) + (spot.pz >= 0 ? 2 : 0);
     poleQuadBuckets[qIdx].push(spot);
   }
-  for (const bucket of poleQuadBuckets) {
-    if (!bucket.length) continue;
-    const poleInst = new THREE.InstancedMesh(poleGeo, postMat, bucket.length);
-    const headInst = new THREE.InstancedMesh(headGeo, lampHeadMat, bucket.length);
-    bucket.forEach(({ s, side, hw, px, pz, baseY }, idx) => {
-      const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
-      dummy.position.set(px, baseY + 5.8, pz);
-      dummy.rotation.set(0, yaw, 0);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      poleInst.setMatrixAt(idx, dummy.matrix);
-
-      dummy.position.set(s.point.x + s.right.x * side * (hw + 0.85), baseY + 11.8, s.point.z + s.right.z * side * (hw + 0.85));
-      dummy.rotation.set(0, yaw + Math.PI * 0.5, 0);
-      dummy.updateMatrix();
-      headInst.setMatrixAt(idx, dummy.matrix);
+  const floodAsset = getLoadedStadiumAsset('floodlight_tower');
+  let lampHeadMat = null;
+  if (floodAsset?.parts?.length && poleSpots.length > 0) {
+    for (const part of floodAsset.parts) {
+      if (/light/i.test(part.name)) lampHeadMat = part.mat;
+      for (const bucket of poleQuadBuckets) {
+        if (!bucket.length) continue;
+        const inst = new THREE.InstancedMesh(part.geo, part.mat, bucket.length);
+        bucket.forEach(({ s, side, px, pz, baseY }, idx) => {
+          const aimYaw = Math.atan2(-s.right.x * side, -s.right.z * side);
+          dummy.position.set(px, baseY, pz);
+          dummy.rotation.set(0, aimYaw, 0);
+          dummy.scale.setScalar(0.86);
+          dummy.updateMatrix();
+          inst.setMatrixAt(idx, dummy.matrix);
+        });
+        inst.instanceMatrix.needsUpdate = true;
+        inst.castShadow = false;
+        inst.receiveShadow = true;
+        inst.computeBoundingSphere();
+        inst.frustumCulled = true;
+        group.add(inst);
+      }
+    }
+  } else {
+    lampHeadMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      emissive: 0xfff3d1,
+      emissiveIntensity: 0.95,
     });
-    poleInst.instanceMatrix.needsUpdate = true;
-    headInst.instanceMatrix.needsUpdate = true;
-    poleInst.computeBoundingSphere();
-    headInst.computeBoundingSphere();
-    poleInst.frustumCulled = true;
-    headInst.frustumCulled = true;
-    group.add(poleInst, headInst);
+    const poleGeo = new THREE.CylinderGeometry(0.14, 0.26, 12.2, 8);
+    const headGeo = new THREE.BoxGeometry(1.9, 0.36, 0.6);
+    for (const bucket of poleQuadBuckets) {
+      if (!bucket.length) continue;
+      const poleInst = new THREE.InstancedMesh(poleGeo, postMat, bucket.length);
+      const headInst = new THREE.InstancedMesh(headGeo, lampHeadMat, bucket.length);
+      bucket.forEach(({ s, side, hw, px, pz, baseY }, idx) => {
+        const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
+        dummy.position.set(px, baseY + 5.8, pz);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        poleInst.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(s.point.x + s.right.x * side * (hw + 0.85), baseY + 11.8, s.point.z + s.right.z * side * (hw + 0.85));
+        dummy.rotation.set(0, yaw + Math.PI * 0.5, 0);
+        dummy.updateMatrix();
+        headInst.setMatrixAt(idx, dummy.matrix);
+      });
+      poleInst.instanceMatrix.needsUpdate = true;
+      headInst.instanceMatrix.needsUpdate = true;
+      poleInst.computeBoundingSphere();
+      headInst.computeBoundingSphere();
+      poleInst.frustumCulled = true;
+      headInst.frustumCulled = true;
+      group.add(poleInst, headInst);
+    }
   }
 
   // FIA Corner Apex Chevron Warning Boards outside sharp braking curves
@@ -521,18 +567,29 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     addInstanced(chevronGeo, new THREE.MeshStandardMaterial({ map: chevronTexR, roughness: 0.42 }), chevronBoardsR, false);
   }
 
-  // Overhead Motorsport Sector Timing & Brand Bridge Portals
+  // Overhead Motorsport Sector Timing & Pedestrian Skybridge Portals
   const bridgeSpecs = [
     { frac: 0.41, brand: 'APEX VELOCITY', sub: 'SECTOR 2 · TELEMETRY', bg: '#0f172a', accent: '#f59e0b' },
     { frac: 0.74, brand: 'GT3 SERIES', sub: 'SECTOR 3 · SPEED TRAP', bg: '#18181b', accent: '#e11d48' },
   ];
   const tunnels = preset?.tunnels || [];
+  const bridgeAsset = getLoadedStadiumAsset('pedestrian_bridge');
   for (const bs of bridgeSpecs) {
     if (tunnels.some(([t0, t1]) => bs.frac >= t0 - 0.03 && bs.frac <= t1 + 0.03)) continue;
     let sIdx = Math.floor(bs.frac * n) % n;
-    // Shift portal gently to a nearby flat segment on banked tracks so both legs stand evenly
-    for (let probe = 0; probe < 18; probe += 1) {
-      if (Math.abs(samples[sIdx].bankAngle) < 0.07) break;
+    for (let probe = 0; probe < 36; probe += 1) {
+      const cand = samples[sIdx];
+      const hw = Math.max(cand.getBarrierHalfWidth(-1), cand.getBarrierHalfWidth(1)) + 1.4;
+      const pLx = cand.point.x - cand.right.x * hw;
+      const pLz = cand.point.z - cand.right.z * hw;
+      const pRx = cand.point.x + cand.right.x * hw;
+      const pRz = cand.point.z + cand.right.z * hw;
+      const piersClear =
+        !isExcludedFacilityFootprint(pLx, pLz, preset) &&
+        !isExcludedFacilityFootprint(pRx, pRz, preset) &&
+        isPointClearOfOtherSegments(pLx, pLz, sIdx, samples, 11.5, 10) &&
+        isPointClearOfOtherSegments(pRx, pRz, sIdx, samples, 11.5, 10);
+      if (Math.abs(cand.bankAngle) < 0.07 && piersClear) break;
       sIdx = (sIdx + 1) % n;
     }
     const s = samples[sIdx];
@@ -542,22 +599,45 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     portalGrp.position.set(s.point.x, s.point.y, s.point.z);
     portalGrp.rotation.y = yaw;
 
-    const legGeo = new THREE.BoxGeometry(0.75, 8.0, 0.9);
-    for (const sx of [-bridgeHalfW, bridgeHalfW]) {
-      const legGroundOffset = Math.min(0, s.bankedRight.y * sx) - 0.35;
-      const leg = new THREE.Mesh(legGeo, postMat);
-      leg.position.set(sx, 3.6 + legGroundOffset * 0.5, 0);
-      leg.castShadow = true;
-      portalGrp.add(leg);
+    if (bridgeAsset?.parts?.length) {
+      const spanScaleX = Math.max(0.95, (bridgeHalfW + 1.2) / 14.0);
+      for (const part of bridgeAsset.parts) {
+        const mesh = new THREE.Mesh(part.geo, part.mat);
+        mesh.scale.set(spanScaleX, 1.0, 1.0);
+        mesh.position.set(0, -0.3, 0);
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        portalGrp.add(mesh);
+      }
+      const spanTex = createSponsorBannerTexture(bs.brand, bs.sub, bs.bg, bs.accent);
+      const bannerMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(bridgeHalfW * 1.45, 1.45),
+        new THREE.MeshStandardMaterial({ map: spanTex, roughness: 0.38, metalness: 0.2 })
+      );
+      bannerMesh.position.set(0, 8.6, 1.82);
+      portalGrp.add(bannerMesh);
+      const bannerBack = bannerMesh.clone();
+      bannerBack.position.set(0, 8.6, -1.82);
+      bannerBack.rotation.y = Math.PI;
+      portalGrp.add(bannerBack);
+    } else {
+      const legGeo = new THREE.BoxGeometry(0.75, 8.0, 0.9);
+      for (const sx of [-bridgeHalfW, bridgeHalfW]) {
+        const legGroundOffset = Math.min(0, s.bankedRight.y * sx) - 0.35;
+        const leg = new THREE.Mesh(legGeo, postMat);
+        leg.position.set(sx, 3.6 + legGroundOffset * 0.5, 0);
+        leg.castShadow = true;
+        portalGrp.add(leg);
+      }
+      const spanTex = createSponsorBannerTexture(bs.brand, bs.sub, bs.bg, bs.accent);
+      const beam = new THREE.Mesh(
+        new THREE.BoxGeometry(bridgeHalfW * 2 + 1.2, 1.85, 1.15),
+        new THREE.MeshStandardMaterial({ map: spanTex, roughness: 0.38, metalness: 0.2 })
+      );
+      beam.position.set(0, 7.2, 0);
+      beam.castShadow = true;
+      portalGrp.add(beam);
     }
-    const spanTex = createSponsorBannerTexture(bs.brand, bs.sub, bs.bg, bs.accent);
-    const beam = new THREE.Mesh(
-      new THREE.BoxGeometry(bridgeHalfW * 2 + 1.2, 1.85, 1.15),
-      new THREE.MeshStandardMaterial({ map: spanTex, roughness: 0.38, metalness: 0.2 })
-    );
-    beam.position.set(0, 7.2, 0);
-    beam.castShadow = true;
-    portalGrp.add(beam);
     group.add(portalGrp);
   }
 
@@ -704,11 +784,11 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
     }
   }
 
-  // Sand3D Motorsport Trackside Props (track_barrier, marshal_booth, grandstand_prop) safely outside guardrails
+  // Sand3D Motorsport Trackside Props (track_barrier, Sand3D camera_platform & covered corner grandstand bays)
   const barrierProp = getLoadedPropAsset('track_barrier');
-  const boothProp = getLoadedPropAsset('marshal_booth');
-  const standProp = getLoadedPropAsset('grandstand_prop');
-  if (barrierProp || boothProp || standProp) {
+  const camAsset = getLoadedStadiumAsset('camera_platform');
+  const bayAsset = getLoadedStadiumAsset('grandstand_bay');
+  if (barrierProp || camAsset || bayAsset) {
     const placeTracksideInstanced = (asset, spots, { castShadow = false } = {}) => {
       if (!asset || !spots.length) return;
       const inst = new THREE.InstancedMesh(asset.geo, asset.mat, spots.length);
@@ -725,6 +805,26 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
       inst.computeBoundingSphere();
       inst.frustumCulled = true;
       group.add(inst);
+    };
+
+    const placeMultiPartTrackside = (asset, spots) => {
+      if (!asset?.parts?.length || !spots.length) return;
+      for (const part of asset.parts) {
+        const inst = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
+        spots.forEach((sp, idx) => {
+          dummy.position.set(sp.x, sp.y, sp.z);
+          dummy.rotation.set(0, sp.yaw, 0);
+          dummy.scale.set(sp.scale || 1, sp.scale || 1, sp.scale || 1);
+          dummy.updateMatrix();
+          inst.setMatrixAt(idx, dummy.matrix);
+        });
+        inst.instanceMatrix.needsUpdate = true;
+        inst.castShadow = false;
+        inst.receiveShadow = true;
+        inst.computeBoundingSphere();
+        inst.frustumCulled = true;
+        group.add(inst);
+      }
     };
 
     if (barrierProp) {
@@ -748,12 +848,12 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
       placeTracksideInstanced(barrierProp, barrierSpots);
     }
 
-    if (boothProp) {
-      const boothSpots = [];
-      const bStep = Math.max(10, Math.floor(samples.length / 14));
-      for (let i = 8; i < samples.length && boothSpots.length < 14; i += bStep) {
+    if (camAsset) {
+      const camSpots = [];
+      const bStep = Math.max(12, Math.floor(samples.length / 10));
+      for (let i = 10; i < samples.length && camSpots.length < 10; i += bStep) {
         const s = samples[i];
-        const side = boothSpots.length % 2 === 0 ? 1 : -1;
+        const side = camSpots.length % 2 === 0 ? 1 : -1;
         const bhw = s.getBarrierHalfWidth ? s.getBarrierHalfWidth(side) : 14;
         const off = bhw + 4.4;
         const bx = s.point.x + s.right.x * side * off;
@@ -762,28 +862,28 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
         if (!isPointClearOfOtherSegments(bx, bz, i, samples, bhw + 3.4, 3)) continue;
         const by = (getTerrainOnlyHeightAt ? getTerrainOnlyHeightAt(bx, bz) : s.point.y) - 0.06;
         const yaw = Math.atan2(-s.right.x * side, -s.right.z * side);
-        boothSpots.push({ x: bx, y: by, z: bz, yaw });
+        camSpots.push({ x: bx, y: by, z: bz, yaw });
       }
-      placeTracksideInstanced(boothProp, boothSpots);
+      placeMultiPartTrackside(camAsset, camSpots);
     }
 
-    if (standProp) {
+    if (bayAsset) {
       const standSpots = [];
-      const gStep = Math.max(18, Math.floor(samples.length / 6));
-      for (let i = 14; i < samples.length && standSpots.length < 6; i += gStep) {
+      const gStep = Math.max(18, Math.floor(samples.length / 5));
+      for (let i = 28; i < samples.length && standSpots.length < 5; i += gStep) {
         const s = samples[i];
         const side = standSpots.length % 2 === 0 ? 1 : -1;
         const bhw = s.getBarrierHalfWidth ? s.getBarrierHalfWidth(side) : 14;
-        const off = bhw + 13.5;
+        const off = bhw + 14.5;
         const sx = s.point.x + s.right.x * side * off;
         const sz = s.point.z + s.right.z * side * off;
         if (isExcludedFacilityFootprint(sx, sz, preset)) continue;
-        if (!isPointClearOfOtherSegments(sx, sz, i, samples, bhw + 10.5, 4)) continue;
-        const sy = (getTerrainOnlyHeightAt ? getTerrainOnlyHeightAt(sx, sz) : s.point.y) - 0.08;
+        if (!isPointClearOfOtherSegments(sx, sz, i, samples, bhw + 12.5, 6)) continue;
+        const sy = (getTerrainOnlyHeightAt ? getTerrainOnlyHeightAt(sx, sz) : s.point.y) - 0.10;
         const yaw = Math.atan2(-s.right.x * side, -s.right.z * side);
-        standSpots.push({ x: sx, y: sy, z: sz, yaw, scale: 1.15 });
+        standSpots.push({ x: sx, y: sy, z: sz, yaw, scale: 0.85 });
       }
-      placeTracksideInstanced(standProp, standSpots);
+      placeMultiPartTrackside(bayAsset, standSpots);
     }
   }
 

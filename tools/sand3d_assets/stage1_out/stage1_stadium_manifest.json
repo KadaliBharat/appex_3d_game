@@ -1,0 +1,135 @@
+{
+  "grass_patch": {
+    "file": "grass_patch.glb",
+    "bytes": 2536,
+    "kb": 2.48,
+    "totalTris": 48,
+    "width": 1.46,
+    "height": 0.55,
+    "minY": 0.0,
+    "meshes": [
+      {
+        "name": "grass_short",
+        "tris": 48,
+        "attrs": [
+          "COLOR_0",
+          "COLOR_1",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -0.768,
+          0.0,
+          -0.582
+        ],
+        "max": [
+          0.693,
+          0.551,
+          0.424
+        ]
+      }
+    ]
+  },
+  "grandstand_bay": {
+    "file": "grandstand_bay.glb",
+    "bytes": 9588,
+    "kb": 9.36,
+    "totalTris": 824,
+    "width": 18.4,
+    "height": 14.48,
+    "minY": 0,
+    "meshes": [
+      {
+        "name": "podium",
+        "tris": 204,
+        "attrs": [
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -9,
+          0,
+          -8.615
+        ],
+        "max": [
+          9,
+          9.48,
+          2.36
+        ]
+      },
+      {
+        "name": "flood_bar",
+        "tris": 12,
+        "attrs": [
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -6.48,
+          10.32,
+          2.059
+        ],
+        "max": [
+          6.48,
+          10.58,
+          2.379
+        ]
+      },
+      {
+        "name": "seat_0_-1",
+        "tris": 396,
+        "attrs": [
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -9.2,
+          1.77,
+          -6.65
+        ],
+        "max": [
+          9.2,
+          11.2,
+          3.286
+        ]
+      },
+      {
+        "name": "rail_-0.8510000000000001",
+        "tris": 200,
+        "attrs": [
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -9.2,
+          0.0,
+          -12.111
+        ],
+        "max": [
+          9.2,
+          14.48,
+          3.3
+        ]
+      },
+      {
+        "name": "vip_glass",
+        "tris": 12,
+        "attrs": [
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -8.5,
+          6.43,
+          -8.34
+        ],
+        "max": [
+          8.5,
+          8.93,
+          -5.54
+        ]
+      }
+    ]
+  },
+  "preview": "C:\\Users\\kadali bharat\\.gemini\\antigravity\\scratch\\apex-racing-3d\\tools\\sand3d_assets\\stage1_out\\stage1_stadium_preview.png"
+}

@@ -1,0 +1,437 @@
+[
+  {
+    "file": "oak.glb",
+    "bytes": 58688,
+    "kb": 57.31,
+    "totalTris": 2554,
+    "width": 10.13,
+    "height": 8.84,
+    "minY": -0.041,
+    "meshes": [
+      {
+        "name": "LOD0_crown_sprays.001",
+        "tris": 856,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -5.012,
+          3.304,
+          -4.262
+        ],
+        "max": [
+          5.115,
+          8.801,
+          3.707
+        ]
+      },
+      {
+        "name": "LOD0_trunk_ax0.001",
+        "tris": 602,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -2.495,
+          -0.041,
+          -1.632
+        ],
+        "max": [
+          2.589,
+          6.596,
+          0.992
+        ]
+      },
+      {
+        "name": "LOD1_crown_sprays.001",
+        "tris": 410,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -4.586,
+          3.301,
+          -3.153
+        ],
+        "max": [
+          4.489,
+          8.479,
+          4.646
+        ]
+      },
+      {
+        "name": "LOD1_trunk_ax0.001",
+        "tris": 272,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -1.987,
+          -0.041,
+          -0.409
+        ],
+        "max": [
+          1.958,
+          5.729,
+          2.433
+        ]
+      },
+      {
+        "name": "LOD2_crown_core0.001",
+        "tris": 210,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -3.211,
+          3.301,
+          -1.715
+        ],
+        "max": [
+          3.245,
+          7.435,
+          1.734
+        ]
+      },
+      {
+        "name": "LOD2_trunk_ax0.001",
+        "tris": 204,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -1.992,
+          -0.041,
+          -0.409
+        ],
+        "max": [
+          1.958,
+          5.995,
+          0.529
+        ]
+      }
+    ]
+  },
+  {
+    "file": "pine.glb",
+    "bytes": 39160,
+    "kb": 38.24,
+    "totalTris": 1614,
+    "width": 5.31,
+    "height": 12.59,
+    "minY": -0.004,
+    "meshes": [
+      {
+        "name": "LOD0_crown_needles.001",
+        "tris": 750,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -2.672,
+          2.473,
+          -2.635
+        ],
+        "max": [
+          2.343,
+          12.117,
+          2.676
+        ]
+      },
+      {
+        "name": "LOD0_trunk.001",
+        "tris": 368,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -1.712,
+          -0.004,
+          -1.83
+        ],
+        "max": [
+          2.103,
+          11.4,
+          1.828
+        ]
+      },
+      {
+        "name": "LOD1_crown_needles.001",
+        "tris": 268,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -2.583,
+          2.625,
+          -2.417
+        ],
+        "max": [
+          2.562,
+          11.831,
+          2.853
+        ]
+      },
+      {
+        "name": "LOD1_trunk.001",
+        "tris": 44,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -0.24,
+          -0.004,
+          -0.24
+        ],
+        "max": [
+          0.24,
+          11.4,
+          0.24
+        ]
+      },
+      {
+        "name": "LOD2_crown_t0.001",
+        "tris": 140,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -1.532,
+          3.171,
+          -1.855
+        ],
+        "max": [
+          1.871,
+          12.583,
+          1.862
+        ]
+      },
+      {
+        "name": "LOD2_trunk.001",
+        "tris": 44,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -0.24,
+          -0.004,
+          -0.24
+        ],
+        "max": [
+          0.24,
+          11.4,
+          0.24
+        ]
+      }
+    ]
+  },
+  {
+    "file": "birch.glb",
+    "bytes": 60436,
+    "kb": 59.02,
+    "totalTris": 2694,
+    "width": 6.11,
+    "height": 9.65,
+    "minY": -0.01,
+    "meshes": [
+      {
+        "name": "LOD0_crown_sprays.001",
+        "tris": 848,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -2.944,
+          4.501,
+          -2.486
+        ],
+        "max": [
+          3.088,
+          9.641,
+          2.798
+        ]
+      },
+      {
+        "name": "LOD0_trunk_ax0.001",
+        "tris": 648,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -2.347,
+          -0.01,
+          -2.137
+        ],
+        "max": [
+          1.99,
+          8.304,
+          0.518
+        ]
+      },
+      {
+        "name": "LOD1_crown_sprays.001",
+        "tris": 398,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -3.085,
+          5.043,
+          -2.115
+        ],
+        "max": [
+          3.022,
+          9.594,
+          2.281
+        ]
+      },
+      {
+        "name": "LOD1_trunk_ax0.001",
+        "tris": 308,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -1.115,
+          -0.01,
+          -0.62
+        ],
+        "max": [
+          1.266,
+          7.603,
+          0.519
+        ]
+      },
+      {
+        "name": "LOD2_crown_b0.001",
+        "tris": 220,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -1.814,
+          5.021,
+          -1.488
+        ],
+        "max": [
+          2.165,
+          8.404,
+          1.424
+        ]
+      },
+      {
+        "name": "LOD2_trunk_ax0.001",
+        "tris": 272,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -1.115,
+          -0.002,
+          -0.62
+        ],
+        "max": [
+          1.266,
+          7.383,
+          0.519
+        ]
+      }
+    ]
+  },
+  {
+    "file": "shrub_01.glb",
+    "bytes": 5008,
+    "kb": 4.89,
+    "totalTris": 160,
+    "width": 1.79,
+    "height": 1.2,
+    "minY": -0.082,
+    "meshes": [
+      {
+        "name": "shrub_01.001",
+        "tris": 160,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -0.827,
+          -0.082,
+          -0.852
+        ],
+        "max": [
+          0.832,
+          1.114,
+          0.939
+        ]
+      }
+    ]
+  },
+  {
+    "file": "rock_01.glb",
+    "bytes": 4656,
+    "kb": 4.55,
+    "totalTris": 120,
+    "width": 2.06,
+    "height": 1.06,
+    "minY": -0.046,
+    "meshes": [
+      {
+        "name": "rock_01.001",
+        "tris": 120,
+        "attrs": [
+          "COLOR_0",
+          "NORMAL",
+          "POSITION"
+        ],
+        "min": [
+          -1.051,
+          -0.046,
+          -1.061
+        ],
+        "max": [
+          1.008,
+          1.012,
+          0.924
+        ]
+      }
+    ]
+  }
+]

@@ -11,12 +11,12 @@ import { sampleTerrainHillHeight, seededRand } from './circuitData.js';
 
 export const TREE_SPECIES = ATLAS_SPECIES_ORDER;
 export const LOD_THRESHOLDS = Object.freeze({
-  lod0Max: 54,
-  lod1Max: 120,
-  lod2Max: 228,
-  shadowMax: 28,
-  bushMax: 78,
-  grassMax: 44,
+  lod0Max: 46,
+  lod1Max: 105,
+  lod2Max: 205,
+  shadowMax: 26,
+  bushMax: 72,
+  grassMax: 54,
   hysteresis: 12,
 });
 
@@ -1060,6 +1060,7 @@ function parsePlantGlbScene(gltf, id, sharedAtlasMats = null) {
     sharedAtlasMats?.shrubMat &&
       (srcMat?.name?.includes('Sand3D_FoliageAtlas') || srcMat?.name?.includes('Sand3D_PlantsAtlas'))
   );
+  const isGrass = id.startsWith('grass');
   if (usesSharedAtlas) {
     geo.computeBoundingBox();
     if (geo.boundingBox && geo.boundingBox.min.y < -0.02) {
@@ -1068,14 +1069,14 @@ function parsePlantGlbScene(gltf, id, sharedAtlasMats = null) {
     }
     return {
       geo,
-      mat: id === 'grass_medium_01' ? sharedAtlasMats.grassMat || sharedAtlasMats.shrubMat : sharedAtlasMats.shrubMat,
+      mat: isGrass ? sharedAtlasMats.grassMat || sharedAtlasMats.shrubMat : sharedAtlasMats.shrubMat,
     };
   }
   const map = configureTextureQuality(srcMat?.map, true);
   const normalMap = configureTextureQuality(srcMat?.normalMap, false);
   const hasVertexColors = Boolean(geo.attributes.color);
   const isSand3DOpaque = !map && hasVertexColors;
-  const hasAlpha = Boolean(map && srcMat && (srcMat.transparent || srcMat.alphaTest > 0 || id !== 'grass_medium_01'));
+  const hasAlpha = Boolean(map && srcMat && (srcMat.transparent || srcMat.alphaTest > 0 || !isGrass));
   const isShrub = id.startsWith('shrub');
   if (isShrub && !isSand3DOpaque) {
     geo.computeBoundingBox();
@@ -1117,8 +1118,8 @@ function parsePlantGlbScene(gltf, id, sharedAtlasMats = null) {
         }),
     SHARED_WIND_UNIFORMS,
     {
-      swayAmp: id === 'grass_medium_01' ? 0.13 : 0.045,
-      flutterAmp: id === 'grass_medium_01' ? 0.08 : 0.038,
+      swayAmp: isGrass ? 0.13 : 0.045,
+      flutterAmp: isGrass ? 0.08 : 0.038,
       isLeafMaterial: isShrub,
       preserveVertexColors: isSand3DOpaque,
       key: `glb-plant-${id}`,
@@ -1133,6 +1134,73 @@ export function hasLoadedForestAssets() {
 
 export function getLoadedPropAsset(id) {
   return _forestAssetCache?.props?.[id] || null;
+}
+
+export function getLoadedStadiumAsset(id) {
+  return _forestAssetCache?.stadium?.[id] || null;
+}
+
+function parseStadiumGlbScene(gltf) {
+  gltf.scene.updateMatrixWorld(true);
+  const parts = [];
+  let minY = Infinity;
+  const meshes = [];
+  gltf.scene.traverse((obj) => {
+    if (obj.isMesh && obj.geometry) {
+      meshes.push(obj);
+    }
+  });
+  if (meshes.length === 0) return null;
+
+  for (const mesh of meshes) {
+    const geo = bakeWorldGeo(mesh);
+    geo.computeBoundingBox();
+    if (geo.boundingBox) {
+      minY = Math.min(minY, geo.boundingBox.min.y);
+    }
+    const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const matName = `${mesh.name || ''} ${srcMat?.name || ''}`;
+    const isGlass = /glass/i.test(matName);
+    const isLight = /light|led|flood/i.test(matName);
+    const isSteel = /steel|metal|rail|truss/i.test(matName);
+    const isSeat = /seat|accent|red/i.test(matName);
+    const baseColor = srcMat?.color ? srcMat.color.clone() : new THREE.Color(0xb8c2ce);
+
+    let mat;
+    if (isLight) {
+      mat = new THREE.MeshStandardMaterial({
+        color: baseColor,
+        emissive: srcMat?.emissive ? srcMat.emissive.clone() : baseColor.clone(),
+        emissiveIntensity: 1.4,
+        roughness: 0.35,
+        metalness: 0.1,
+      });
+    } else if (isGlass) {
+      mat = new THREE.MeshStandardMaterial({
+        color: 0x102742,
+        roughness: 0.14,
+        metalness: 0.72,
+        envMapIntensity: 0.95,
+      });
+    } else {
+      mat = new THREE.MeshStandardMaterial({
+        color: baseColor,
+        roughness: typeof srcMat?.roughness === 'number' ? srcMat.roughness : (isSteel ? 0.45 : isSeat ? 0.50 : 0.84),
+        metalness: typeof srcMat?.metalness === 'number' ? srcMat.metalness : (isSteel ? 0.62 : 0.04),
+        vertexColors: Boolean(geo.attributes.color),
+        envMapIntensity: isSteel ? 0.65 : 0.36,
+      });
+    }
+    parts.push({ name: mesh.name || srcMat?.name || `part_${parts.length}`, geo, mat, castShadow: !isGlass && !isLight });
+  }
+
+  if (Number.isFinite(minY) && Math.abs(minY) > 0.005) {
+    for (const p of parts) {
+      p.geo.translate(0, -minY, 0);
+      p.geo.computeBoundingSphere();
+    }
+  }
+  return { parts };
 }
 
 function parsePropGlbScene(gltf, id) {
@@ -1176,8 +1244,26 @@ export async function preloadForestAssets(onProgress = null) {
     gltfLoader.setDRACOLoader(dracoLoader);
     const texLoader = new THREE.TextureLoader();
 
-    const plantIds = ['shrub_01', 'shrub_02', 'fern_02', 'grass_medium_01'];
-    const total = TREE_SPECIES.length + plantIds.length + 2;
+    const plantIds = [
+      'shrub_01',
+      'shrub_02',
+      'fern_02',
+      'grass_medium_01',
+      'grass_short',
+      'grass_medium',
+      'grass_tall_wild',
+    ];
+    const stadiumIds = [
+      'grandstand_bay',
+      'pit_garage_bay',
+      'race_control_tower',
+      'pedestrian_bridge',
+      'floodlight_tower',
+      'camera_platform',
+      'marshal_booth',
+      'ad_board_bay',
+    ];
+    const total = TREE_SPECIES.length + plantIds.length + stadiumIds.length + 2;
     let completed = 0;
     const tick = () => {
       completed += 1;
@@ -1338,7 +1424,41 @@ export async function preloadForestAssets(onProgress = null) {
         })
       );
 
-      _forestAssetCache = { species, plants, props, impostorAtlasTex, manifest, isPreloaded: true };
+      const stadium = {};
+      await Promise.all(
+        stadiumIds.map(async (stId) => {
+          try {
+            const gltf = await gltfLoader.loadAsync(`./models/stadium/${stId}.glb`);
+            const parsed = parseStadiumGlbScene(gltf);
+            if (parsed) stadium[stId] = parsed;
+          } catch {
+            // Optional stadium GLB fallback handled by stadiumCrowd / environmentScenery
+          } finally {
+            tick();
+          }
+        })
+      );
+
+      const markShared = (geo, mat) => {
+        if (geo?.userData) geo.userData.sharedAsset = true;
+        if (mat?.userData) mat.userData.sharedAsset = true;
+      };
+      for (const spData of Object.values(species)) {
+        markShared(null, spData.trunkMat);
+        markShared(null, spData.crownMat);
+        markShared(null, spData.crownDepthMat);
+        for (const lod of spData.lods || []) {
+          markShared(lod.trunkGeo);
+          markShared(lod.crownGeo);
+        }
+      }
+      for (const pl of Object.values(plants)) markShared(pl.geo, pl.mat);
+      for (const pr of Object.values(props)) markShared(pr.geo, pr.mat);
+      for (const st of Object.values(stadium)) {
+        for (const p of st.parts || []) markShared(p.geo, p.mat);
+      }
+
+      _forestAssetCache = { species, plants, props, stadium, impostorAtlasTex, manifest, isPreloaded: true };
       return _forestAssetCache;
     } catch (err) {
       console.warn('Forest GLB asset preload failed; using fallback procedural trees:', err);
@@ -1466,9 +1586,12 @@ function buildFallbackAssetPack(trackedGeos, trackedMats, trackedTexs) {
     shrub_02: { geo: lib.bushVariants[1].lod0, mat: bushMat },
     fern_02: { geo: lib.bushVariants[0].lod1, mat: bushMat },
     grass_medium_01: { geo: lib.grassGeo, mat: grassMat },
+    grass_short: { geo: lib.grassGeo, mat: grassMat },
+    grass_medium: { geo: lib.grassGeo, mat: grassMat },
+    grass_tall_wild: { geo: lib.grassGeo, mat: grassMat },
   };
   const impostorAtlasTex = trackT(createTreeImpostorAtlasTexture(256));
-  return { species, plants, impostorAtlasTex, isPreloaded: false };
+  return { species, plants, props: {}, stadium: {}, impostorAtlasTex, isPreloaded: false };
 }
 
 function getMinimumTrackClearance(tx, tz, samples) {
@@ -1613,16 +1736,30 @@ export function buildRealisticForestEnvironment(
   );
   trackedMats.push(impostorMat);
 
+  const pitCorridor = preset?.pitWallBounds;
+  const isDaytonaPreset = Boolean(preset?.hasDaytonaComplex);
   const evaluatePlacement = (tx, tz, minClear = 24.5, respectBarrier = false) => {
     if (isExcludedFacilityFootprint?.(tx, tz, preset)) return null;
+    if (
+      pitCorridor &&
+      tx >= pitCorridor.blendXMin - 4 &&
+      tx <= pitCorridor.blendXMax + 4 &&
+      tz >= pitCorridor.blendZMin - 2 &&
+      tz <= pitCorridor.blendZMax + 6
+    ) {
+      return null;
+    }
+    if (isDaytonaPreset && Math.hypot((tx - 295) / 168, (tz + 268) / 154) < 1.0) {
+      return null;
+    }
     const { minDist, nearest, nearestY, nearestBarrierHW } = getMinimumTrackClearance(tx, tz, samples);
     const reqDist = respectBarrier ? Math.max(minClear, nearestBarrierHW + 1.55) : minClear;
     if (minDist < reqDist) return null;
     const ty = sampleTerrainHillHeight(tx, tz, minDist, nearestY, hillAmp, {
       hasStadiumBowl: hasBowl,
-      hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex),
+      hasDaytonaComplex: isDaytonaPreset,
     });
-    return { ty, minDist, nearest };
+    return { ty, minDist, nearest, nearestBarrierHW };
   };
 
   const groveCenters = [];
@@ -1759,25 +1896,73 @@ export function buildRealisticForestEnvironment(
     }
   }
 
+  // 1. Lush Trackside Grass Verges & Outer Embankments (continuous visible tufts outside barriers)
   for (let i = 0; i < samples.length; i += 1) {
     const s = samples[i];
     for (const side of [-1, 1]) {
       const barrierHW = s.getBarrierHalfWidth(side);
-      for (let c = 0; c < 3; c += 1) {
-        const seedIdx = i * 6 + (side > 0 ? 3 : 0) + c;
-        if (seededRand(seedIdx, 509) < 0.22) continue;
-        const off = barrierHW + 0.95 + seededRand(seedIdx, 521) * 11.5;
-        const gx = s.point.x + s.right.x * side * off + (seededRand(seedIdx, 523) - 0.5) * 2.2;
-        const gz = s.point.z + s.right.z * side * off + (seededRand(seedIdx, 541) - 0.5) * 2.2;
-        const gHit = evaluatePlacement(gx, gz, barrierHW + 1.55, true);
+      for (let c = 0; c < 6; c += 1) {
+        const seedIdx = i * 12 + (side > 0 ? 6 : 0) + c;
+        if (seededRand(seedIdx, 509) < 0.14) continue;
+        const off = barrierHW + 1.05 + seededRand(seedIdx, 521) * 14.5;
+        const gx = s.point.x + s.right.x * side * off + (seededRand(seedIdx, 523) - 0.5) * 3.0;
+        const gz = s.point.z + s.right.z * side * off + (seededRand(seedIdx, 541) - 0.5) * 3.0;
+        const gHit = evaluatePlacement(gx, gz, barrierHW + 1.15, true);
         if (!gHit) continue;
+        const vPick = seededRand(seedIdx, 569);
+        const variant = vPick < 0.52 ? 'grass_short' : vPick < 0.88 ? 'grass_medium' : 'grass_tall_wild';
         validGrass.push({
+          variant,
           x: gx,
           y: gHit.ty - 0.02,
           z: gz,
-          scale: 0.78 + seededRand(seedIdx, 547) * 0.65,
+          scale: variant === 'grass_tall_wild' ? 1.32 + seededRand(seedIdx, 547) * 0.45 : 1.18 + seededRand(seedIdx, 547) * 0.46,
           rot: seededRand(seedIdx, 557) * Math.PI * 2,
           tintRand: seededRand(seedIdx, 563),
+        });
+      }
+    }
+  }
+
+  // 2. Full-circuit inner infield meadows, stadium embankments & visible hillsides (prioritized near circuit corridors)
+  let minBndX = Infinity;
+  let maxBndX = -Infinity;
+  let minBndZ = Infinity;
+  let maxBndZ = -Infinity;
+  for (let i = 0; i < samples.length; i += 2) {
+    const p = samples[i].point;
+    if (p.x < minBndX) minBndX = p.x;
+    if (p.x > maxBndX) maxBndX = p.x;
+    if (p.z < minBndZ) minBndZ = p.z;
+    if (p.z > maxBndZ) maxBndZ = p.z;
+  }
+  const meadowPad = 110;
+  const gridStep = 10.5;
+  const maxGrassTotal = 11500;
+  let mSeed = 10000;
+  for (let gz0 = minBndZ - meadowPad; gz0 <= maxBndZ + meadowPad && validGrass.length < maxGrassTotal; gz0 += gridStep) {
+    for (let gx0 = minBndX - meadowPad; gx0 <= maxBndX + meadowPad && validGrass.length < maxGrassTotal; gx0 += gridStep) {
+      mSeed += 1;
+      for (let sub = 0; sub < 2 && validGrass.length < maxGrassTotal; sub += 1) {
+        const sId = mSeed * 3 + sub;
+        if (seededRand(sId, 601) < 0.16) continue;
+        const gx = gx0 + seededRand(sId, 607) * gridStep;
+        const gz = gz0 + seededRand(sId, 613) * gridStep;
+        const gHit = evaluatePlacement(gx, gz, 13.0, true);
+        if (!gHit || gHit.minDist > 125) continue;
+        const nearTrack = gHit.minDist < (gHit.nearestBarrierHW || 11.6) + 9.0;
+        const vp = seededRand(sId, 617);
+        const variant = nearTrack
+          ? vp < 0.55 ? 'grass_short' : 'grass_medium'
+          : vp < 0.22 ? 'grass_short' : vp < 0.68 ? 'grass_medium' : 'grass_tall_wild';
+        validGrass.push({
+          variant,
+          x: gx,
+          y: gHit.ty - 0.02,
+          z: gz,
+          scale: variant === 'grass_tall_wild' ? 1.35 + seededRand(sId, 619) * 0.55 : 1.22 + seededRand(sId, 619) * 0.48,
+          rot: seededRand(sId, 631) * Math.PI * 2,
+          tintRand: seededRand(sId, 641),
         });
       }
     }
@@ -1926,31 +2111,44 @@ export function buildRealisticForestEnvironment(
       group.add(pInst);
     }
 
-    // 4. Roadside Wild Grass Embankment Clusters
+    // 4. Multi-Variant Sand3D Meadow, Infield & Embankment Grass Clusters (strictly culled by distance)
     if (cell.grass.length > 0) {
-      const gData = assetPack.plants.grass_medium_01;
-      const gInst = new THREE.InstancedMesh(gData.geo, gData.mat, cell.grass.length);
-      gInst.visible = false;
-      gInst.castShadow = false;
-      gInst.receiveShadow = false;
+      const grassVariants = ['grass_short', 'grass_medium', 'grass_tall_wild'];
+      const grassTints = [
+        new THREE.Color(0xcde89a),
+        new THREE.Color(0xdcf0a6),
+        new THREE.Color(0xbcd982),
+        new THREE.Color(0xe0e68e),
+        new THREE.Color(0xb0d17a),
+      ];
+      for (const gvId of grassVariants) {
+        const gList = cell.grass.filter((g) => (g.variant || 'grass_medium') === gvId);
+        if (!gList.length) continue;
+        const gData = assetPack.plants[gvId] || assetPack.plants.grass_medium_01;
+        if (!gData) continue;
+        const gInst = new THREE.InstancedMesh(gData.geo, gData.mat, gList.length);
+        gInst.visible = false;
+        gInst.castShadow = false;
+        gInst.receiveShadow = false;
 
-      for (let idx = 0; idx < cell.grass.length; idx += 1) {
-        const g = cell.grass[idx];
-        const tint = paletteTints[Math.floor(g.tintRand * paletteTints.length) % paletteTints.length];
-        dummy.position.set(g.x, g.y, g.z);
-        dummy.rotation.set(0, g.rot, 0);
-        dummy.scale.set(g.scale, g.scale * 0.92, g.scale);
-        dummy.updateMatrix();
-        gInst.setMatrixAt(idx, dummy.matrix);
-        gInst.setColorAt(idx, tint);
+        for (let idx = 0; idx < gList.length; idx += 1) {
+          const g = gList[idx];
+          const tint = grassTints[Math.floor(g.tintRand * grassTints.length) % grassTints.length];
+          dummy.position.set(g.x, g.y, g.z);
+          dummy.rotation.set(0, g.rot, 0);
+          dummy.scale.set(g.scale, g.scale * 0.96, g.scale);
+          dummy.updateMatrix();
+          gInst.setMatrixAt(idx, dummy.matrix);
+          gInst.setColorAt(idx, tint);
+        }
+
+        gInst.instanceMatrix.needsUpdate = true;
+        if (gInst.instanceColor) gInst.instanceColor.needsUpdate = true;
+        gInst.computeBoundingSphere();
+        cell.grassInsts.push(gInst);
+        instancedEntries.push({ inst: gInst, maxCount: gList.length });
+        group.add(gInst);
       }
-
-      gInst.instanceMatrix.needsUpdate = true;
-      if (gInst.instanceColor) gInst.instanceColor.needsUpdate = true;
-      gInst.computeBoundingSphere();
-      cell.grassInsts.push(gInst);
-      instancedEntries.push({ inst: gInst, maxCount: cell.grass.length });
-      group.add(gInst);
     }
   }
 
@@ -1984,7 +2182,7 @@ export function buildRealisticForestEnvironment(
       activeThresholds.lod2Max = Math.round(LOD_THRESHOLDS.lod2Max * tScale);
       activeThresholds.shadowMax = Math.round(LOD_THRESHOLDS.shadowMax * tScale);
       activeThresholds.bushMax = Math.round(LOD_THRESHOLDS.bushMax * tScale);
-      activeThresholds.grassMax = qualityLevel === 'auto' && adaptiveTier >= 2 ? 0 : Math.round(LOD_THRESHOLDS.grassMax * tScale);
+      activeThresholds.grassMax = qualityLevel === 'auto' && adaptiveTier >= 2 ? 32 : Math.round(LOD_THRESHOLDS.grassMax * tScale);
       SHARED_WIND_UNIFORMS.uWindStrength.value = 0.85;
     } else {
       qualityDensity = 1.0;

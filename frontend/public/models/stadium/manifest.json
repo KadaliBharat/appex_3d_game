@@ -1,0 +1,728 @@
+{
+  "sand3d": true,
+  "grassVariants": {
+    "grass_short": {
+      "file": "grass_short.glb",
+      "bytes": 2748,
+      "kb": 2.68,
+      "totalTris": 36,
+      "width": 1.15,
+      "height": 0.37,
+      "minY": 0.0,
+      "meshes": [
+        {
+          "name": "g_short",
+          "tris": 36,
+          "attrs": [
+            "COLOR_0",
+            "COLOR_1",
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -0.561,
+            0.0,
+            -0.59
+          ],
+          "max": [
+            0.55,
+            0.369,
+            0.561
+          ]
+        }
+      ]
+    },
+    "grass_medium": {
+      "file": "grass_medium.glb",
+      "bytes": 3184,
+      "kb": 3.11,
+      "totalTris": 48,
+      "width": 1.39,
+      "height": 0.58,
+      "minY": 0.0,
+      "meshes": [
+        {
+          "name": "g_short",
+          "tris": 48,
+          "attrs": [
+            "COLOR_0",
+            "COLOR_1",
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -0.672,
+            0.0,
+            -0.661
+          ],
+          "max": [
+            0.717,
+            0.58,
+            0.563
+          ]
+        }
+      ]
+    },
+    "grass_tall_wild": {
+      "file": "grass_tall_wild.glb",
+      "bytes": 3268,
+      "kb": 3.19,
+      "totalTris": 52,
+      "width": 1.92,
+      "height": 0.84,
+      "minY": 0.0,
+      "meshes": [
+        {
+          "name": "g_short",
+          "tris": 52,
+          "attrs": [
+            "COLOR_0",
+            "COLOR_1",
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -0.939,
+            0.0,
+            -0.723
+          ],
+          "max": [
+            0.984,
+            0.838,
+            0.755
+          ]
+        }
+      ]
+    }
+  },
+  "stadium": {
+    "grandstand_bay": {
+      "file": "grandstand_bay.glb",
+      "bytes": 9752,
+      "kb": 9.52,
+      "totalTris": 872,
+      "width": 18.4,
+      "height": 14.53,
+      "minY": 0,
+      "meshes": [
+        {
+          "name": "podium",
+          "tris": 204,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -9,
+            0,
+            -8.615
+          ],
+          "max": [
+            9,
+            9.48,
+            2.36
+          ]
+        },
+        {
+          "name": "flood_bar",
+          "tris": 12,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -6.66,
+            10.776,
+            1.905
+          ],
+          "max": [
+            6.66,
+            11.016,
+            2.225
+          ]
+        },
+        {
+          "name": "seat_0_-1",
+          "tris": 396,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -9.2,
+            1.77,
+            -6.65
+          ],
+          "max": [
+            9.2,
+            11.577,
+            3.286
+          ]
+        },
+        {
+          "name": "rail_-0.8510000000000001",
+          "tris": 248,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -9.2,
+            0.0,
+            -12.133
+          ],
+          "max": [
+            9.2,
+            14.53,
+            3.258
+          ]
+        },
+        {
+          "name": "vip_glass",
+          "tris": 12,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -8.5,
+            6.43,
+            -8.34
+          ],
+          "max": [
+            8.5,
+            8.88,
+            -5.54
+          ]
+        }
+      ]
+    },
+    "pit_garage_bay": {
+      "file": "pit_garage_bay.glb",
+      "bytes": 8340,
+      "kb": 8.14,
+      "totalTris": 228,
+      "width": 21.2,
+      "height": 11.31,
+      "minY": 0,
+      "meshes": [
+        {
+          "name": "pier_-8.55",
+          "tris": 36,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -8.96,
+            0,
+            6.3
+          ],
+          "max": [
+            8.96,
+            5.3,
+            7.5
+          ]
+        },
+        {
+          "name": "core_shell",
+          "tris": 36,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -9,
+            0,
+            -7.75
+          ],
+          "max": [
+            9,
+            5.2,
+            7.175
+          ]
+        },
+        {
+          "name": "balcony_glass",
+          "tris": 24,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -8.8,
+            5.74,
+            -7.0
+          ],
+          "max": [
+            8.8,
+            9.49,
+            10.41
+          ]
+        },
+        {
+          "name": "hdr_l_-4.32",
+          "tris": 24,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -7.47,
+            4.15,
+            6.975
+          ],
+          "max": [
+            7.47,
+            4.41,
+            7.325
+          ]
+        },
+        {
+          "name": "balcony_rail",
+          "tris": 84,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -9,
+            5.74,
+            -7.1
+          ],
+          "max": [
+            9,
+            11.31,
+            10.43
+          ]
+        },
+        {
+          "name": "vip_floor",
+          "tris": 24,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -9.15,
+            5.2,
+            -8.8
+          ],
+          "max": [
+            9.15,
+            10.16,
+            12.4
+          ]
+        }
+      ]
+    },
+    "race_control_tower": {
+      "file": "race_control_tower.glb",
+      "bytes": 6792,
+      "kb": 6.63,
+      "totalTris": 200,
+      "width": 20.6,
+      "height": 26.97,
+      "minY": 0.0,
+      "meshes": [
+        {
+          "name": "base_podium",
+          "tris": 12,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -7.5,
+            0.0,
+            -5.75
+          ],
+          "max": [
+            7.5,
+            15.0,
+            5.75
+          ]
+        },
+        {
+          "name": "deck_glass",
+          "tris": 12,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -9.3,
+            15.65,
+            -6.3
+          ],
+          "max": [
+            9.3,
+            20.05,
+            7.9
+          ]
+        },
+        {
+          "name": "rc_halo",
+          "tris": 12,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -9.9,
+            19.85,
+            -6.8
+          ],
+          "max": [
+            9.9,
+            20.09,
+            8.4
+          ]
+        },
+        {
+          "name": "spine_-5.5",
+          "tris": 112,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -7.31,
+            0,
+            -6.45
+          ],
+          "max": [
+            7.31,
+            26.97,
+            8.05
+          ]
+        },
+        {
+          "name": "deck_floor",
+          "tris": 52,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -10.3,
+            15,
+            -7.2
+          ],
+          "max": [
+            10.3,
+            25.85,
+            8.8
+          ]
+        }
+      ]
+    },
+    "pedestrian_bridge": {
+      "file": "pedestrian_bridge.glb",
+      "bytes": 5620,
+      "kb": 5.49,
+      "totalTris": 252,
+      "width": 31.0,
+      "height": 11.1,
+      "minY": 0,
+      "meshes": [
+        {
+          "name": "tower_-14.0",
+          "tris": 24,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -15.3,
+            0,
+            -1.9
+          ],
+          "max": [
+            15.3,
+            10.6,
+            1.9
+          ]
+        },
+        {
+          "name": "walkway_glass",
+          "tris": 12,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -12.8,
+            7.95,
+            -1.35
+          ],
+          "max": [
+            12.8,
+            10.3,
+            1.35
+          ]
+        },
+        {
+          "name": "bridge_deck",
+          "tris": 180,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -13.3,
+            7.4,
+            -1.6
+          ],
+          "max": [
+            13.3,
+            10.4,
+            1.6
+          ]
+        },
+        {
+          "name": "cap_-14.0",
+          "tris": 36,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -15.5,
+            10.3,
+            -2.1
+          ],
+          "max": [
+            15.5,
+            11.1,
+            2.1
+          ]
+        }
+      ]
+    },
+    "floodlight_tower": {
+      "file": "floodlight_tower.glb",
+      "bytes": 4764,
+      "kb": 4.65,
+      "totalTris": 156,
+      "width": 3.6,
+      "height": 16.82,
+      "minY": 0.0,
+      "meshes": [
+        {
+          "name": "footing",
+          "tris": 20,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -0.425,
+            0.0,
+            -0.368
+          ],
+          "max": [
+            0.425,
+            0.9,
+            0.368
+          ]
+        },
+        {
+          "name": "lamp_-1.15_15.65",
+          "tris": 72,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -1.56,
+            15.65,
+            0.74
+          ],
+          "max": [
+            1.56,
+            16.447,
+            1.103
+          ]
+        },
+        {
+          "name": "mast_lo",
+          "tris": 64,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -1.8,
+            0.9,
+            -0.191
+          ],
+          "max": [
+            1.8,
+            16.824,
+            0.788
+          ]
+        }
+      ]
+    },
+    "camera_platform": {
+      "file": "camera_platform.glb",
+      "bytes": 3072,
+      "kb": 3.0,
+      "totalTris": 68,
+      "width": 2.2,
+      "height": 8.6,
+      "minY": 0.0,
+      "meshes": [
+        {
+          "name": "cam_col",
+          "tris": 44,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -1.1,
+            0.0,
+            -1.1
+          ],
+          "max": [
+            1.1,
+            8.6,
+            1.1
+          ]
+        },
+        {
+          "name": "cam_rail_f",
+          "tris": 24,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -1.1,
+            7.42,
+            -1.1
+          ],
+          "max": [
+            1.1,
+            8.37,
+            1.1
+          ]
+        }
+      ]
+    },
+    "marshal_booth": {
+      "file": "marshal_booth.glb",
+      "bytes": 3876,
+      "kb": 3.79,
+      "totalTris": 84,
+      "width": 2.75,
+      "height": 2.76,
+      "minY": 0.0,
+      "meshes": [
+        {
+          "name": "m_base",
+          "tris": 12,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -1.1,
+            0.0,
+            -1.1
+          ],
+          "max": [
+            1.1,
+            1.25,
+            1.1
+          ]
+        },
+        {
+          "name": "m_roof",
+          "tris": 12,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -1.325,
+            2.52,
+            -1.295
+          ],
+          "max": [
+            1.325,
+            2.76,
+            1.455
+          ]
+        },
+        {
+          "name": "mp_fl",
+          "tris": 60,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -1.03,
+            1.25,
+            -1.04
+          ],
+          "max": [
+            1.03,
+            2.55,
+            1.03
+          ]
+        }
+      ]
+    },
+    "ad_board_bay": {
+      "file": "ad_board_bay.glb",
+      "bytes": 2708,
+      "kb": 2.64,
+      "totalTris": 48,
+      "width": 12,
+      "height": 1.4,
+      "minY": 0.0,
+      "meshes": [
+        {
+          "name": "ad_face",
+          "tris": 12,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -5.85,
+            0.24,
+            0.09
+          ],
+          "max": [
+            5.85,
+            1.29,
+            0.17
+          ]
+        },
+        {
+          "name": "ad_frame",
+          "tris": 36,
+          "attrs": [
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -6,
+            0.0,
+            -0.225
+          ],
+          "max": [
+            6,
+            1.4,
+            0.225
+          ]
+        }
+      ]
+    }
+  }
+}
