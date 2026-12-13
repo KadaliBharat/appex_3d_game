@@ -11,12 +11,12 @@ import { sampleTerrainHillHeight, seededRand } from './circuitData.js';
 
 export const TREE_SPECIES = ATLAS_SPECIES_ORDER;
 export const LOD_THRESHOLDS = Object.freeze({
-  lod0Max: 46,
-  lod1Max: 105,
-  lod2Max: 205,
-  shadowMax: 26,
-  bushMax: 72,
-  grassMax: 54,
+  lod0Max: 34,
+  lod1Max: 78,
+  lod2Max: 120,
+  shadowMax: 24,
+  bushMax: 58,
+  grassMax: 38,
   hysteresis: 12,
 });
 
@@ -1833,25 +1833,23 @@ export function buildRealisticForestEnvironment(
     }
 
     let species;
+    const cxCell = Math.round(tx / 200);
+    const czCell = Math.round(tz / 200);
+    const cellTriplet = Math.abs(cxCell * 7 + czCell * 13) % 4;
     if (ty > 8.2 && rKind < 0.68) {
       species = rKind < 0.50 ? 'pine' : 'birch';
     } else if (biome === 'pine_birch') {
-      species = rKind < 0.50 ? 'pine' : rKind < 0.78 ? 'birch' : 'maple';
+      species = rKind < 0.50 ? 'pine' : rKind < 0.78 ? 'birch' : 'oak';
     } else if (biome === 'mediterranean') {
-      species = rKind < 0.32 ? 'cypress' : rKind < 0.56 ? 'acacia' : rKind < 0.80 ? 'oak' : 'maple';
+      species = rKind < 0.36 ? 'cypress' : rKind < 0.68 ? 'acacia' : 'oak';
+    } else if (cellTriplet === 0) {
+      species = rKind < 0.45 ? 'oak' : rKind < 0.75 ? 'maple' : 'birch';
+    } else if (cellTriplet === 1) {
+      species = rKind < 0.45 ? 'pine' : rKind < 0.78 ? 'oak' : 'cypress';
+    } else if (cellTriplet === 2) {
+      species = rKind < 0.45 ? 'maple' : rKind < 0.78 ? 'birch' : 'acacia';
     } else {
-      species =
-        rKind < 0.34
-          ? 'oak'
-          : rKind < 0.56
-            ? 'maple'
-            : rKind < 0.74
-              ? 'pine'
-              : rKind < 0.87
-                ? 'birch'
-                : rKind < 0.94
-                  ? 'acacia'
-                  : 'cypress';
+      species = rKind < 0.45 ? 'oak' : rKind < 0.78 ? 'pine' : 'maple';
     }
 
     const baseScale = species === 'cypress' ? 0.88 + seededRand(i, 41) * 0.60 : 0.84 + seededRand(i, 41) * 0.78;
@@ -2166,33 +2164,33 @@ export function buildRealisticForestEnvironment(
     if (effLow) {
       qualityDensity = 0.42;
       shadowsAllowed = false;
-      activeThresholds.lod0Max = 28;
-      activeThresholds.lod1Max = 68;
-      activeThresholds.lod2Max = 145;
+      activeThresholds.lod0Max = 22;
+      activeThresholds.lod1Max = 50;
+      activeThresholds.lod2Max = 84;
       activeThresholds.shadowMax = 0;
-      activeThresholds.bushMax = 40;
+      activeThresholds.bushMax = 34;
       activeThresholds.grassMax = 0;
       SHARED_WIND_UNIFORMS.uWindStrength.value = 0.55;
     } else if (effMed) {
-      const tScale = qualityLevel === 'auto' && adaptiveTier >= 2 ? 0.62 : 0.80;
-      qualityDensity = qualityLevel === 'auto' && adaptiveTier >= 2 ? 0.56 : 0.76;
-      shadowsAllowed = adaptiveTier < 2;
+      const tScale = qualityLevel === 'auto' && adaptiveTier >= 2 ? 0.68 : 0.84;
+      qualityDensity = qualityLevel === 'auto' && adaptiveTier >= 2 ? 0.58 : 0.76;
+      shadowsAllowed = false;
       activeThresholds.lod0Max = Math.round(LOD_THRESHOLDS.lod0Max * tScale);
       activeThresholds.lod1Max = Math.round(LOD_THRESHOLDS.lod1Max * tScale);
       activeThresholds.lod2Max = Math.round(LOD_THRESHOLDS.lod2Max * tScale);
-      activeThresholds.shadowMax = Math.round(LOD_THRESHOLDS.shadowMax * tScale);
+      activeThresholds.shadowMax = 0;
       activeThresholds.bushMax = Math.round(LOD_THRESHOLDS.bushMax * tScale);
-      activeThresholds.grassMax = qualityLevel === 'auto' && adaptiveTier >= 2 ? 32 : Math.round(LOD_THRESHOLDS.grassMax * tScale);
+      activeThresholds.grassMax = qualityLevel === 'auto' && adaptiveTier >= 2 ? 22 : Math.round(LOD_THRESHOLDS.grassMax * tScale);
       SHARED_WIND_UNIFORMS.uWindStrength.value = 0.85;
     } else {
       qualityDensity = 1.0;
-      shadowsAllowed = true;
-      activeThresholds.lod0Max = qualityLevel === 'high' ? 105 : LOD_THRESHOLDS.lod0Max;
-      activeThresholds.lod1Max = qualityLevel === 'high' ? 215 : LOD_THRESHOLDS.lod1Max;
-      activeThresholds.lod2Max = qualityLevel === 'high' ? 360 : LOD_THRESHOLDS.lod2Max;
-      activeThresholds.shadowMax = qualityLevel === 'high' ? 65 : LOD_THRESHOLDS.shadowMax;
-      activeThresholds.bushMax = qualityLevel === 'high' ? 165 : LOD_THRESHOLDS.bushMax;
-      activeThresholds.grassMax = qualityLevel === 'high' ? 110 : LOD_THRESHOLDS.grassMax;
+      shadowsAllowed = qualityLevel === 'high';
+      activeThresholds.lod0Max = qualityLevel === 'high' ? 90 : LOD_THRESHOLDS.lod0Max;
+      activeThresholds.lod1Max = qualityLevel === 'high' ? 185 : LOD_THRESHOLDS.lod1Max;
+      activeThresholds.lod2Max = qualityLevel === 'high' ? 310 : LOD_THRESHOLDS.lod2Max;
+      activeThresholds.shadowMax = qualityLevel === 'high' ? 55 : 0;
+      activeThresholds.bushMax = qualityLevel === 'high' ? 145 : LOD_THRESHOLDS.bushMax;
+      activeThresholds.grassMax = qualityLevel === 'high' ? 95 : LOD_THRESHOLDS.grassMax;
       SHARED_WIND_UNIFORMS.uWindStrength.value = 1.0;
     }
     for (const entry of instancedEntries) {

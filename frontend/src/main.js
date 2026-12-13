@@ -1290,13 +1290,15 @@ async function bootstrap() {
         lastCountdownMark = cd.text;
         audio.playTone(cd.text === 'GO!' ? 880 : 440, cd.text === 'GO!' ? 0.28 : 0.14);
       }
-    } else if (lastState === RACE_STATES.COUNTDOWN && rState === RACE_STATES.RACING) {
+    } else if ((lastState === RACE_STATES.COUNTDOWN || lastState === RACE_STATES.PAUSED) && rState === RACE_STATES.RACING) {
       frameHistIdx = 0;
       frameHistCount = 0;
       fpsFrames = 0;
       fpsWallMs = 0;
-      audio.playTone(880, 0.3);
-      hud.showLapToast('LIGHTS OUT — RACE STARTED!');
+      if (lastState === RACE_STATES.COUNTDOWN) {
+        audio.playTone(880, 0.3);
+        hud.showLapToast('LIGHTS OUT — RACE STARTED!');
+      }
     }
     lastState = rState;
 

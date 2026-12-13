@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 export const QUALITY_PRESETS = Object.freeze({
-  auto: { label: 'AUTO', maxDpr: 1.0, shadowSize: 1024, shadows: true, envIntensity: 1.0, fogDensity: 0.00080, cameraFar: 760, shadowInterval: 2 },
+  auto: { label: 'AUTO', maxDpr: 1.0, shadowSize: 768, shadows: true, envIntensity: 1.0, fogDensity: 0.00080, cameraFar: 760, shadowInterval: 4 },
   low: { label: 'LOW', maxDpr: 0.80, shadowSize: 512, shadows: false, envIntensity: 0.72, fogDensity: 0.00105, cameraFar: 600, shadowInterval: 0 },
-  medium: { label: 'MEDIUM', maxDpr: 1.0, shadowSize: 1024, shadows: true, envIntensity: 1.02, fogDensity: 0.00078, cameraFar: 820, shadowInterval: 2 },
+  medium: { label: 'MEDIUM', maxDpr: 1.0, shadowSize: 768, shadows: true, envIntensity: 1.02, fogDensity: 0.00078, cameraFar: 820, shadowInterval: 4 },
   high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 2048, shadows: true, envIntensity: 1.18, fogDensity: 0.00062, cameraFar: 1150, shadowInterval: 1 },
 });
 
@@ -86,10 +86,38 @@ function createFallbackSkyDome() {
  * Core WebGL2 rendering engine with equirectangular .hdr sky IBL reflections,
  * ACES Filmic tone mapping, player-centered PCFSoftShadowMap, and runtime quality presets.
  */
+let _cachedLowBandwidthGpu = null;
+function detectLowBandwidthGpu() {
+  if (_cachedLowBandwidthGpu !== null) return _cachedLowBandwidthGpu;
+  if (typeof document === 'undefined') return false;
+  try {
+    const probe = document.createElement('canvas');
+    probe.width = 1;
+    probe.height = 1;
+    const gl = probe.getContext('webgl2') || probe.getContext('webgl');
+    if (!gl) {
+      _cachedLowBandwidthGpu = false;
+      return false;
+    }
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const ren = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    _cachedLowBandwidthGpu = /Intel.*(UHD|HD\s*Graphics|Iris)|SwiftShader|llvmpipe|Software|Microsoft Basic Render/i.test(
+      String(ren || '')
+    );
+    return _cachedLowBandwidthGpu;
+  } catch {
+    _cachedLowBandwidthGpu = false;
+    return false;
+  }
+}
+
 export function createRenderEngine(canvas, initialQuality = 'auto') {
   let currentQuality = QUALITY_PRESETS[initialQuality] ? initialQuality : 'auto';
   let preset = QUALITY_PRESETS[currentQuality];
-  const useAntialias = currentQuality !== 'low';
+  const lowBandwidthGpu = detectLowBandwidthGpu();
+  const aaParam = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('aa') : null;
+  const useAntialias =
+    aaParam === '0' ? false : aaParam === '1' ? true : currentQuality === 'high' ? true : currentQuality !== 'low' && !lowBandwidthGpu;
   let contextLost = false;
   let hdrTextureRef = null;
   let adaptiveTier = 0;
@@ -113,7 +141,8 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   const resolveTargetDpr = () => {
     const rawDpr = window.devicePixelRatio || 1;
     if (currentQuality === 'auto') {
-      const cap = adaptiveTier >= 3 ? 0.78 : adaptiveTier === 2 ? 0.86 : adaptiveTier === 1 ? 0.94 : preset.maxDpr;
+      // Keep auto backing-buffer DPR constant per GPU class so DXGI/WebGL never reallocates SwapChain mid-race
+      const cap = lowBandwidthGpu ? 0.78 : preset.maxDpr;
       return Math.min(rawDpr, cap);
     }
     return Math.min(rawDpr, preset.maxDpr);
@@ -183,7 +212,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   );
 
   const applySunTarget = (x, z) => {
-    const effShadowSize = currentQuality === 'auto' && adaptiveTier >= 2 ? 512 : preset.shadowSize || 1024;
+    const effShadowSize = preset.shadowSize || 768;
     const texelWorldSize = (span * 2) / Math.max(512, effShadowSize);
     const sx = Math.round(x / texelWorldSize) * texelWorldSize;
     const sz = Math.round(z / texelWorldSize) * texelWorldSize;
@@ -264,10 +293,16 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
 
   const applyEffectiveQuality = () => {
     const targetDpr = resolveTargetDpr();
-    renderer.setPixelRatio(targetDpr);
     const w = canvas.clientWidth || window.innerWidth;
     const h = Math.max(1, canvas.clientHeight || window.innerHeight);
-    renderer.setSize(w, h, false);
+    if (
+      Math.abs(renderer.getPixelRatio() - targetDpr) > 0.01 ||
+      canvas.width !== Math.round(w * targetDpr) ||
+      canvas.height !== Math.round(h * targetDpr)
+    ) {
+      renderer.setPixelRatio(targetDpr);
+      renderer.setSize(w, h, false);
+    }
     const shadowsEnabled = Boolean(preset.shadows);
     const effFar =
       currentQuality === 'auto'
@@ -279,7 +314,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
               ? 700
               : preset.cameraFar
         : preset.cameraFar;
-    const effShadowSize = currentQuality === 'auto' && adaptiveTier >= 2 ? 512 : preset.shadowSize;
+    const effShadowSize = preset.shadowSize || 768;
     scene.environmentIntensity = preset.envIntensity * (currentLighting === 'sunset' ? 0.68 : 1.0);
     scene.fog.density = preset.fogDensity;
     if (camera.far !== effFar) {
@@ -322,10 +357,10 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     adaptiveSmoothedMs = adaptiveSmoothedMs * 0.88 + sampleMs * 0.12;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (adaptiveLastStepMs === 0) {
-      adaptiveLastStepMs = now;
+      adaptiveLastStepMs = now + 2000;
       return false;
     }
-    if (adaptiveSmoothedMs > 21.0 && adaptiveTier < 3 && now - adaptiveLastStepMs >= 1500) {
+    if (adaptiveSmoothedMs > 21.0 && adaptiveTier < 3 && now - adaptiveLastStepMs >= 1800) {
       adaptiveTier += 1;
       adaptiveLastStepMs = now;
       applyEffectiveQuality();
@@ -415,7 +450,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
       const baseInterval = preset.shadowInterval;
       const interval =
         currentQuality === 'auto' && baseInterval > 0
-          ? baseInterval + (adaptiveTier >= 3 ? 6 : adaptiveTier >= 2 ? 3 : adaptiveTier >= 1 ? 1 : 0)
+          ? baseInterval + adaptiveTier * 2
           : baseInterval;
       const shadowsOn = Boolean(preset.shadows);
       if (shadowsOn && (shadowDirty || (periodicShadow && interval > 0 && shadowFrame % interval === 0))) {

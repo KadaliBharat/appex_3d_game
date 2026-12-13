@@ -472,36 +472,33 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       poleSpots.push({ s, side, hw, px, pz, baseY: groundY - 0.15 });
     }
   }
-  const poleQuadBuckets = [[], [], [], []];
-  for (const spot of poleSpots) {
-    const qIdx = (spot.px >= 0 ? 1 : 0) + (spot.pz >= 0 ? 2 : 0);
-    poleQuadBuckets[qIdx].push(spot);
-  }
   const floodAsset = getLoadedStadiumAsset('floodlight_tower');
   let lampHeadMat = null;
   if (floodAsset?.parts?.length && poleSpots.length > 0) {
     for (const part of floodAsset.parts) {
       if (/light/i.test(part.name)) lampHeadMat = part.mat;
-      for (const bucket of poleQuadBuckets) {
-        if (!bucket.length) continue;
-        const inst = new THREE.InstancedMesh(part.geo, part.mat, bucket.length);
-        bucket.forEach(({ s, side, px, pz, baseY }, idx) => {
-          const aimYaw = Math.atan2(-s.right.x * side, -s.right.z * side);
-          dummy.position.set(px, baseY, pz);
-          dummy.rotation.set(0, aimYaw, 0);
-          dummy.scale.setScalar(0.86);
-          dummy.updateMatrix();
-          inst.setMatrixAt(idx, dummy.matrix);
-        });
-        inst.instanceMatrix.needsUpdate = true;
-        inst.castShadow = false;
-        inst.receiveShadow = true;
-        inst.computeBoundingSphere();
-        inst.frustumCulled = true;
-        group.add(inst);
-      }
+      const inst = new THREE.InstancedMesh(part.geo, part.mat, poleSpots.length);
+      poleSpots.forEach(({ s, side, px, pz, baseY }, idx) => {
+        const aimYaw = Math.atan2(-s.right.x * side, -s.right.z * side);
+        dummy.position.set(px, baseY, pz);
+        dummy.rotation.set(0, aimYaw, 0);
+        dummy.scale.setScalar(0.86);
+        dummy.updateMatrix();
+        inst.setMatrixAt(idx, dummy.matrix);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      inst.castShadow = false;
+      inst.receiveShadow = true;
+      inst.computeBoundingSphere();
+      inst.frustumCulled = false;
+      group.add(inst);
     }
   } else {
+    const poleQuadBuckets = [[], [], [], []];
+    for (const spot of poleSpots) {
+      const qIdx = (spot.px >= 0 ? 1 : 0) + (spot.pz >= 0 ? 2 : 0);
+      poleQuadBuckets[qIdx].push(spot);
+    }
     lampHeadMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       emissive: 0xfff3d1,
@@ -601,14 +598,9 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
 
     if (bridgeAsset?.parts?.length) {
       const spanScaleX = Math.max(0.95, (bridgeHalfW + 1.2) / 14.0);
-      for (const part of bridgeAsset.parts) {
-        const mesh = new THREE.Mesh(part.geo, part.mat);
-        mesh.scale.set(spanScaleX, 1.0, 1.0);
-        mesh.position.set(0, -0.3, 0);
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-        portalGrp.add(mesh);
-      }
+      portalGrp.userData.bridgeData = { x: s.point.x, y: s.point.y - 0.3, z: s.point.z, yaw, spanScaleX };
+      if (!group.userData._bridgeList) group.userData._bridgeList = [];
+      group.userData._bridgeList.push(portalGrp.userData.bridgeData);
       const spanTex = createSponsorBannerTexture(bs.brand, bs.sub, bs.bg, bs.accent);
       const bannerMesh = new THREE.Mesh(
         new THREE.PlaneGeometry(bridgeHalfW * 1.45, 1.45),
@@ -639,6 +631,27 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       portalGrp.add(beam);
     }
     group.add(portalGrp);
+  }
+
+  if (bridgeAsset?.parts?.length && group.userData._bridgeList?.length) {
+    const bList = group.userData._bridgeList;
+    delete group.userData._bridgeList;
+    for (const part of bridgeAsset.parts) {
+      const bInst = new THREE.InstancedMesh(part.geo, part.mat, bList.length);
+      bList.forEach((b, idx) => {
+        dummy.position.set(b.x, b.y, b.z);
+        dummy.rotation.set(0, b.yaw, 0);
+        dummy.scale.set(b.spanScaleX, 1.0, 1.0);
+        dummy.updateMatrix();
+        bInst.setMatrixAt(idx, dummy.matrix);
+      });
+      bInst.instanceMatrix.needsUpdate = true;
+      bInst.castShadow = false;
+      bInst.receiveShadow = true;
+      bInst.computeBoundingSphere();
+      bInst.frustumCulled = false;
+      group.add(bInst);
+    }
   }
 
   return { lampHeadMat };
