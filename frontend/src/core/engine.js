@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 export const QUALITY_PRESETS = Object.freeze({
-  auto: { label: 'AUTO', maxDpr: 1.15, shadowSize: 1024, shadows: true, envIntensity: 1.05, fogDensity: 0.00076, cameraFar: 920, shadowInterval: 1 },
-  low: { label: 'LOW', maxDpr: 0.85, shadowSize: 512, shadows: false, envIntensity: 0.72, fogDensity: 0.00105, cameraFar: 640, shadowInterval: 0 },
-  medium: { label: 'MEDIUM', maxDpr: 1.0, shadowSize: 1024, shadows: true, envIntensity: 1.05, fogDensity: 0.00076, cameraFar: 900, shadowInterval: 1 },
+  auto: { label: 'AUTO', maxDpr: 1.0, shadowSize: 1024, shadows: true, envIntensity: 1.0, fogDensity: 0.00080, cameraFar: 760, shadowInterval: 2 },
+  low: { label: 'LOW', maxDpr: 0.80, shadowSize: 512, shadows: false, envIntensity: 0.72, fogDensity: 0.00105, cameraFar: 600, shadowInterval: 0 },
+  medium: { label: 'MEDIUM', maxDpr: 1.0, shadowSize: 1024, shadows: true, envIntensity: 1.02, fogDensity: 0.00078, cameraFar: 820, shadowInterval: 2 },
   high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 2048, shadows: true, envIntensity: 1.18, fogDensity: 0.00062, cameraFar: 1150, shadowInterval: 1 },
 });
 
@@ -113,7 +113,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   const resolveTargetDpr = () => {
     const rawDpr = window.devicePixelRatio || 1;
     if (currentQuality === 'auto') {
-      const cap = adaptiveTier >= 3 ? 0.85 : adaptiveTier === 2 ? 0.92 : adaptiveTier === 1 ? 1.0 : preset.maxDpr;
+      const cap = adaptiveTier >= 3 ? 0.78 : adaptiveTier === 2 ? 0.86 : adaptiveTier === 1 ? 0.94 : preset.maxDpr;
       return Math.min(rawDpr, cap);
     }
     return Math.min(rawDpr, preset.maxDpr);
@@ -124,7 +124,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.04;
   renderer.shadowMap.enabled = Boolean(preset.shadows);
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = Boolean(preset.shadows);
 
@@ -157,6 +157,8 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   let lastShadowZ = 108;
   let shadowFrame = 0;
   let shadowDirty = true;
+  let pendingShadowX = 0;
+  let pendingShadowZ = 108;
   const sunDir = new THREE.Vector3(...LIGHTING_THEMES.daylight.sunDir).normalize();
   const sunLight = new THREE.DirectionalLight(LIGHTING_THEMES.daylight.sunColor, LIGHTING_THEMES.daylight.sunIntensity);
   sunLight.castShadow = Boolean(preset.shadows);
@@ -180,20 +182,33 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     preset.cameraFar
   );
 
-  const updateSunTarget = (x, z) => {
-    lastShadowX = x;
-    lastShadowZ = z;
-    const texelWorldSize = (span * 2) / Math.max(512, preset.shadowSize || 1024);
+  const applySunTarget = (x, z) => {
+    const effShadowSize = currentQuality === 'auto' && adaptiveTier >= 2 ? 512 : preset.shadowSize || 1024;
+    const texelWorldSize = (span * 2) / Math.max(512, effShadowSize);
     const sx = Math.round(x / texelWorldSize) * texelWorldSize;
     const sz = Math.round(z / texelWorldSize) * texelWorldSize;
     if (Math.abs(sunLight.target.position.x - sx) > 1e-4 || Math.abs(sunLight.target.position.z - sz) > 1e-4) {
       sunLight.target.position.set(sx, 0, sz);
       sunLight.position.set(sx + sunDir.x * 130, sunDir.y * 130, sz + sunDir.z * 130);
       sunLight.target.updateMatrixWorld();
-      shadowDirty = true;
+      return true;
+    }
+    return false;
+  };
+
+  const updateSunTarget = (x, z) => {
+    const jumpSq = (x - lastShadowX) ** 2 + (z - lastShadowZ) ** 2;
+    lastShadowX = x;
+    lastShadowZ = z;
+    pendingShadowX = x;
+    pendingShadowZ = z;
+    // Only force an immediate out-of-cadence shadow redraw on large jumps (track switch / reset);
+    // normal movement snaps cleanly inside render() on the configured shadowInterval.
+    if (jumpSq > 100) {
+      if (applySunTarget(x, z)) shadowDirty = true;
     }
   };
-  updateSunTarget(0, 108);
+  applySunTarget(0, 108);
 
   const setLightingMode = (mode = 'daylight') => {
     const theme = LIGHTING_THEMES[mode] || LIGHTING_THEMES.daylight;
@@ -254,17 +269,29 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     const h = Math.max(1, canvas.clientHeight || window.innerHeight);
     renderer.setSize(w, h, false);
     const shadowsEnabled = Boolean(preset.shadows);
+    const effFar =
+      currentQuality === 'auto'
+        ? adaptiveTier >= 3
+          ? 560
+          : adaptiveTier === 2
+            ? 640
+            : adaptiveTier === 1
+              ? 700
+              : preset.cameraFar
+        : preset.cameraFar;
+    const effShadowSize = currentQuality === 'auto' && adaptiveTier >= 2 ? 512 : preset.shadowSize;
     scene.environmentIntensity = preset.envIntensity * (currentLighting === 'sunset' ? 0.68 : 1.0);
     scene.fog.density = preset.fogDensity;
-    if (camera.far !== preset.cameraFar) {
-      camera.far = preset.cameraFar;
+    if (camera.far !== effFar) {
+      camera.far = effFar;
       camera.updateProjectionMatrix();
     }
-    sunLight.castShadow = shadowsEnabled;
-    renderer.shadowMap.enabled = shadowsEnabled;
+    // Keep shadowMap.enabled and sunLight.castShadow constant in 'auto' mode to avoid runtime shader recompiles
+    if (sunLight.castShadow !== shadowsEnabled) sunLight.castShadow = shadowsEnabled;
+    if (renderer.shadowMap.enabled !== shadowsEnabled) renderer.shadowMap.enabled = shadowsEnabled;
 
-    if (sunLight.shadow.mapSize.width !== preset.shadowSize) {
-      sunLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
+    if (sunLight.shadow.mapSize.width !== effShadowSize) {
+      sunLight.shadow.mapSize.set(effShadowSize, effShadowSize);
       if (sunLight.shadow.map) {
         sunLight.shadow.map.dispose();
         sunLight.shadow.map = null;
@@ -290,21 +317,22 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
 
   const adaptQuality = (frameMs, isInteractive = true) => {
     if (currentQuality !== 'auto' || !isInteractive || contextLost) return false;
-    if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 250) return false;
-    adaptiveSmoothedMs = adaptiveSmoothedMs * 0.92 + frameMs * 0.08;
+    if (!Number.isFinite(frameMs) || frameMs <= 0) return false;
+    const sampleMs = Math.min(120, frameMs);
+    adaptiveSmoothedMs = adaptiveSmoothedMs * 0.84 + sampleMs * 0.16;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (adaptiveLastStepMs === 0) {
       adaptiveLastStepMs = now;
       return false;
     }
-    if (adaptiveSmoothedMs > 23.5 && adaptiveTier < 3 && now - adaptiveLastStepMs >= 2000) {
+    if (adaptiveSmoothedMs > 21.0 && adaptiveTier < 3 && now - adaptiveLastStepMs >= 1100) {
       adaptiveTier += 1;
       adaptiveLastStepMs = now;
       applyEffectiveQuality();
       onAdaptiveChangeCb?.(adaptiveTier);
       return true;
     }
-    if (adaptiveSmoothedMs < 15.2 && adaptiveTier > 0 && now - adaptiveLastStepMs >= 4000) {
+    if (adaptiveSmoothedMs < 14.5 && adaptiveTier > 0 && now - adaptiveLastStepMs >= 4500) {
       adaptiveTier -= 1;
       adaptiveLastStepMs = now;
       applyEffectiveQuality();
@@ -387,10 +415,11 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
       const baseInterval = preset.shadowInterval;
       const interval =
         currentQuality === 'auto' && baseInterval > 0
-          ? baseInterval + (adaptiveTier >= 3 ? 2 : adaptiveTier >= 2 ? 1 : 0)
+          ? baseInterval + (adaptiveTier >= 3 ? 6 : adaptiveTier >= 2 ? 3 : adaptiveTier >= 1 ? 1 : 0)
           : baseInterval;
       const shadowsOn = Boolean(preset.shadows);
       if (shadowsOn && (shadowDirty || (periodicShadow && interval > 0 && shadowFrame % interval === 0))) {
+        applySunTarget(pendingShadowX, pendingShadowZ);
         renderer.shadowMap.needsUpdate = true;
         shadowDirty = false;
       }

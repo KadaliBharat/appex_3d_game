@@ -141,7 +141,7 @@ export class AIRacerController {
         const rs = samples[(this.nearestIndex + 2) % n];
         this.vehicle.resetToPose({
           x: rs.point.x + rs.right.x * this.baseLaneOffset,
-          y: rs.point.y + 0.08,
+          y: rs.point.y + (rs.bankedRight?.y || 0) * this.baseLaneOffset + 0.08,
           z: rs.point.z + rs.right.z * this.baseLaneOffset,
           yaw: Math.atan2(rs.flatTangent.x, rs.flatTangent.z),
         });

@@ -716,3 +716,83 @@ test('Daytona International Speedway: 20-deg banked bowls, high-speed containmen
     physics.destroy();
   }
 });
+
+test('Section M: Left/right track edge steering, banked bowls, pit openings & grace-period recovery preserve race progress', async () => {
+  for (const trackId of ['gp-circuit', 'daytona-road-course']) {
+    const circuit = buildCircuitCoreData(trackId);
+    let callbackCount = 0;
+    const physics = await createPhysicsWorld(circuit, {
+      onVehicleRecover() {
+        callbackCount += 1;
+      },
+    });
+    try {
+      const car = physics.addVehicle(SPORTS_CARS[0], circuit.gridSlots[0]);
+      const probeSamples = trackId === 'daytona-road-course' ? [0, 126, 377, 660] : [0, 160, 280, 560];
+      for (const sIdx of probeSamples) {
+        const s = circuit.samples[sIdx];
+        const rl = Math.hypot(s.right.x, s.right.z) || 1;
+        for (const side of [-1, 1]) {
+          const lat = side * (ROAD_HALF_WIDTH - 0.5);
+          const px = s.point.x + (s.right.x / rl) * lat;
+          const pz = s.point.z + (s.right.z / rl) * lat;
+          const surf = circuit.getSurfaceInfoAt(px, pz, sIdx);
+          car.resetToPose({
+            x: px,
+            y: surf.surfaceY + 0.08,
+            z: pz,
+            yaw: Math.atan2(s.flatTangent.x, s.flatTangent.z),
+          });
+          for (let step = 0; step < 180; step += 1) {
+            car.setControls({ throttle: 0.9, steer: side * 0.14, handbrake: false, nitro: false });
+            physics.stepFixed(DT);
+          }
+        }
+      }
+      assert.equal(car.recoverCount, 0, `${trackId}: left/right edge & banked driving must never auto-reset`);
+      assert.equal(callbackCount, 0, `${trackId}: no recovery toast should fire on edge driving`);
+
+      // Check grace period + race preservation on genuine upside-down failure
+      const rm = new RaceManager(circuit, { totalLaps: 3 });
+      rm.setupGrid([{
+        id: car.spec.id,
+        name: 'Player',
+        carSpec: car.spec,
+        paintHex: car.spec.defaultColor,
+        isPlayer: true,
+        slot: circuit.gridSlots[0],
+        vehicle: car,
+        mesh: null,
+      }]);
+      rm.state = RACE_STATES.RACING;
+      rm.racers[0].lap = 2;
+      rm.racers[0].nextCheckpoint = 3;
+      rm.raceElapsedMs = 42000;
+
+      const s1 = circuit.samples[200];
+      car.resetToPose({ x: s1.point.x, y: s1.point.y + 0.8, z: s1.point.z, yaw: 0 });
+      // Flip chassis upside-down
+      car.chassisBody.setRotation({ x: 1, y: 0, z: 0, w: 0 }, true);
+      // 0.6s (< 1.5s grace) must NOT recover yet
+      for (let i = 0; i < 36; i += 1) {
+        physics.stepFixed(DT);
+        rm.update(DT);
+      }
+      assert.equal(car.recoverCount, 0, `${trackId}: grace period must prevent immediate flip recovery`);
+
+      // Keep inverted past 1.5s threshold -> must recover cleanly preserving race state
+      for (let i = 0; i < 90; i += 1) {
+        if (car.recoverCount > 0) break;
+        car.chassisBody.setRotation({ x: 1, y: 0, z: 0, w: 0 }, true);
+        physics.stepFixed(DT);
+        rm.update(DT);
+      }
+      assert.equal(car.recoverCount, 1, `${trackId}: sustained flip (>1.5s) must trigger recovery`);
+      assert.equal(rm.racers[0].lap, 2, `${trackId}: recovery must preserve lap`);
+      assert.equal(rm.racers[0].nextCheckpoint, 3, `${trackId}: recovery must preserve checkpoint progress`);
+      assert.ok(rm.raceElapsedMs > 42000, `${trackId}: recovery must preserve race timer`);
+    } finally {
+      physics.destroy();
+    }
+  }
+});

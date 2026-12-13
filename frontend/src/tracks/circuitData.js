@@ -521,7 +521,7 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
 
   // Cut out terrain triangles that overlap or bridge across the racing asphalt & pit-lane corridors
   const cutoutRoadHalfW = ROAD_HALF_WIDTH + 1.05;
-  const cutoutPitHalfW = 3.28;
+  const cutoutPitHalfW = 2.95;
   function pointInCutout(px, pz) {
     const m = measureCorridor(px, pz);
     return m.roadDist < cutoutRoadHalfW || m.pitDist < cutoutPitHalfW;
@@ -698,9 +698,9 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
 
   // Append flat pit-lane grass collar skirt so coarse terrain grid cutouts never leave cracks beside pit lane
   if (pitSamples && pitSamples.length > 1) {
-    const pitSkirtOffsets = [3.12, 6.8, 14.5];
-    const pitOuterCutR2 = 3.02 * 3.02;
-    const roadOuterCutR2 = (ROAD_HALF_WIDTH + 0.35) ** 2;
+    const pitSkirtOffsets = [2.85, 6.4, 14.5];
+    const pitOuterCutR2 = 2.55 * 2.55;
+    const roadOuterCutR2 = (ROAD_HALF_WIDTH - 0.45) ** 2;
     const isPitCollarTriInCutout = (x0, z0, x1, z1, x2, z2) => {
       const pts = [
         [x0, z0],
@@ -741,8 +741,8 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
                 { hasStadiumBowl: preset.hasStadiumBowl, hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex) }
               );
           let sy = j === 0 ? ps.point.y - 0.025 : flatY;
-          if (m.roadDist < ROAD_HALF_WIDTH + 0.85) {
-            sy = Math.min(sy, m.minRoadY - 0.48);
+          if (m.roadDist < ROAD_HALF_WIDTH + 0.35) {
+            sy = Math.min(sy, m.minRoadY - 0.08);
           }
           skirtPos.push(sx, sy, sz);
           skirtUv.push((sx - 40) / sizeX + 0.5, 0.5 - (sz + 300) / sizeZ);
@@ -1344,37 +1344,52 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
   const terrainGeo = buildTerrainGeometry(samples, pitSamples, preset, segGrid);
   const asphaltGeo = buildBankedRibbon(samples, () => [-ROAD_HALF_WIDTH, ROAD_HALF_WIDTH], 0.04, 4);
 
-  function shoulderInnerLatFor(idx, sideSign) {
+  function shoulderInnerLatFor() {
+    // Keep inner verge continuous from just beneath the road edge on every sample
+    // so kerb/gravel end-caps never create diagonal gaps on corners or banking.
+    return ROAD_HALF_WIDTH - 0.25;
+  }
+
+  function tuckShoulderBelowRunoffs(geo, sideSign) {
     const key = sideSign > 0 ? '1' : '-1';
-    const z = sideZones[idx][key];
-    const hw = samples[idx].getBarrierHalfWidth(sideSign);
-    // Keep end-cap cross-sections anchored to inner road/kerb edge so transition quads stay watertight
-    if (z.gravel && !z.gravelCap) {
-      return Math.min(hw - 0.05, z.gravel.out - 0.12);
+    const pos = geo.attributes.position;
+    const radialSegs = 4;
+    const cols = radialSegs + 1;
+    for (let i = 0; i <= SAMPLES_COUNT; i += 1) {
+      const idx = i % SAMPLES_COUNT;
+      const s = samples[idx];
+      const z = sideZones[idx][key];
+      const hw = s.getBarrierHalfWidth(sideSign);
+      const innerLat = shoulderInnerLatFor();
+      const outerLat = hw + 0.45;
+      const zoneMaxLat = z.gravel ? z.gravel.out : z.green ? z.green.out : z.kerb ? z.kerb.out : 0;
+      for (let c = 0; c < cols; c += 1) {
+        const u = c / radialSegs;
+        const absLat = innerLat + (outerLat - innerLat) * u;
+        if (absLat <= ROAD_HALF_WIDTH - 0.02 || (zoneMaxLat > 0 && absLat <= zoneMaxLat + 0.08)) {
+          const vIdx = i * cols + c;
+          pos.setY(vIdx, pos.getY(vIdx) - 0.035);
+        }
+      }
     }
-    if (z.green && !z.greenCap) {
-      return Math.max(ROAD_HALF_WIDTH - 0.02, z.green.out - 0.06);
-    }
-    if (z.kerb && !z.kerbCap) {
-      return Math.max(ROAD_HALF_WIDTH - 0.02, z.kerb.out - 0.08);
-    }
-    return ROAD_HALF_WIDTH - 0.02;
   }
 
   const shoulderLeftGeo = buildBankedRibbon(
     samples,
-    (s, idx) => [-s.getBarrierHalfWidth(-1) - 0.45, -shoulderInnerLatFor(idx, -1)],
+    (s) => [-s.getBarrierHalfWidth(-1) - 0.45, -shoulderInnerLatFor()],
     0.008,
     4,
     { innerEdgeDrop: -0.022 }
   );
   const shoulderRightGeo = buildBankedRibbon(
     samples,
-    (s, idx) => [shoulderInnerLatFor(idx, 1), s.getBarrierHalfWidth(1) + 0.45],
+    (s) => [shoulderInnerLatFor(), s.getBarrierHalfWidth(1) + 0.45],
     0.008,
     4,
     { innerEdgeDrop: -0.022 }
   );
+  tuckShoulderBelowRunoffs(shoulderLeftGeo, -1);
+  tuckShoulderBelowRunoffs(shoulderRightGeo, 1);
 
   function evalCorridorClearance(x, z) {
     const gx = Math.floor(x / segGrid.cell);
@@ -1439,8 +1454,9 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     }
     const oldIdx = geo.index.array;
     const kept = [];
-    const innerRoadCullR2 = (ROAD_HALF_WIDTH - 0.12) ** 2;
-    const innerPitCullR2 = (PIT_LANE_HALF_WIDTH - 0.18) ** 2;
+    // Account for ~20 deg banking horizontal foreshortening (cos(0.35)=0.94 -> 7.35*0.94=6.9m)
+    const innerRoadCullR2 = (ROAD_HALF_WIDTH * 0.84) ** 2;
+    const innerPitCullR2 = (PIT_LANE_HALF_WIDTH * 0.72) ** 2;
     for (let k = 0; k < oldIdx.length; k += 3) {
       const ia = oldIdx[k];
       const ib = oldIdx[k + 1];

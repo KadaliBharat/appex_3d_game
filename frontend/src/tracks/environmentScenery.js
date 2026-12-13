@@ -796,9 +796,11 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
     const lat = s.getBarrierHalfWidth(-1) + 4.8;
     const rx = s.point.x - s.right.x * lat;
     const rz = s.point.z - s.right.z * lat;
-    const ry = getTerrainOnlyHeightAt
-      ? getTerrainOnlyHeightAt(rx, rz, i % n) + 0.06
-      : sampleTerrainHillHeight(rx, rz, lat, s.point.y, hillAmp, { hasStadiumBowl: preset?.hasStadiumBowl ?? true, hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex) }) + 0.08;
+    const ry = isExcludedFacilityFootprint(rx, rz, preset)
+      ? -0.45
+      : getTerrainOnlyHeightAt
+        ? getTerrainOnlyHeightAt(rx, rz, i % n) + 0.06
+        : sampleTerrainHillHeight(rx, rz, lat, s.point.y, hillAmp, { hasStadiumBowl: preset?.hasStadiumBowl ?? true, hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex) }) + 0.08;
     svcPos.push(
       rx - s.right.x * 1.9, ry, rz - s.right.z * 1.9,
       rx + s.right.x * 1.9, ry, rz + s.right.z * 1.9

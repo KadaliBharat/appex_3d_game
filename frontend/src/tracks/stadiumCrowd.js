@@ -1171,7 +1171,8 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
     flagGeo.setAttribute('aFlagParam', new THREE.InstancedBufferAttribute(flagParams, 4));
     flagInst.instanceMatrix.needsUpdate = true;
     if (flagInst.instanceColor) flagInst.instanceColor.needsUpdate = true;
-    flagInst.frustumCulled = false;
+    flagInst.computeBoundingSphere();
+    flagInst.frustumCulled = true;
     group.add(flagInst);
     instancedCrowdMeshes.push({ mesh: flagInst, maxCount: fCount });
   }

@@ -370,13 +370,24 @@ async function bootstrap() {
       hud.setLoadingProgress(0.55 + frac * 0.25, 'Loading Sports Car GLB Models...');
     });
     window.setTimeout(() => {
-      preloadRemainingVehicleModels().catch(() => {});
+      preloadRemainingVehicleModels({
+        isPaused: () =>
+          raceManager &&
+          (raceManager.state === RACE_STATES.COUNTDOWN || raceManager.state === RACE_STATES.RACING),
+      }).catch(() => {});
     }, 120);
   }
 
   hud.setLoadingProgress(0.84, 'Initializing Rapier3D Physics World...');
   await nextFrame();
-  physics = await createPhysicsWorld(circuit);
+  const physicsOpts = {
+    onVehicleRecover(recoveredVehicle) {
+      if (playerRacer && recoveredVehicle === playerRacer.vehicle) {
+        hud.showLapToast('VEHICLE RECOVERED');
+      }
+    },
+  };
+  physics = await createPhysicsWorld(circuit, physicsOpts);
   hud.setTractionLabel(physics.getTractionControl());
   hud.setTrackName(circuit.preset.name);
   hud.updateMenuCircuitPreview(circuit);
@@ -648,7 +659,7 @@ async function bootstrap() {
     }
     const nextCircuit = createCircuit(engine.scene, pbrTextures, trackId);
     if (debugTrack) nextCircuit.setTrackDebugMode?.(true);
-    const nextPhysics = await createPhysicsWorld(nextCircuit);
+    const nextPhysics = await createPhysicsWorld(nextCircuit, physicsOpts);
     if (token !== trackSwapToken) {
       nextPhysics.destroy();
       nextCircuit.dispose?.();
@@ -669,6 +680,7 @@ async function bootstrap() {
     hud.updateMenuCircuitPreview(circuit);
     hud.setTractionLabel(physics.getTractionControl());
     circuit.setQuality?.(hud.selectedQuality);
+    circuit.setAdaptiveTier?.(engine.getRenderStats?.().adaptiveTier || 0);
     circuit.setWeatherState?.({ lightingMode: engine.getLightingMode() });
     buildGrid(hud.selectedCarId, hud.selectedColor, hud.selectedSetup);
   }
@@ -693,10 +705,15 @@ async function bootstrap() {
 
     lineup.forEach((entry, slotIdx) => {
       const slot = circuit.gridSlots[slotIdx];
+      const aiDistances =
+        hud.selectedQuality === 'low' || (engine.getRenderStats?.().adaptiveTier || 0) >= 2
+          ? [0, 6, 14]
+          : [0, 10, 24];
       const mesh = createSportsCar(entry.spec.id, {
         color: entry.color,
         flakeNormalMap,
         useLod: !entry.isPlayer && camShowcase !== 'grid',
+        lodDistances: !entry.isPlayer ? aiDistances : null,
         setup: entry.setup,
       });
       mesh.position.set(slot.x, slot.y, slot.z);
@@ -1241,13 +1258,24 @@ async function bootstrap() {
     }
 
     // Countdown audio cues
+    const prevState = lastState;
     if (rState === RACE_STATES.COUNTDOWN) {
+      if (prevState !== RACE_STATES.COUNTDOWN) {
+        frameHistIdx = 0;
+        frameHistCount = 0;
+        fpsFrames = 0;
+        fpsWallMs = 0;
+      }
       const cd = raceManager.getCountdownDisplay();
       if (cd && cd.text !== lastCountdownMark) {
         lastCountdownMark = cd.text;
         audio.playTone(cd.text === 'GO!' ? 880 : 440, cd.text === 'GO!' ? 0.28 : 0.14);
       }
     } else if (lastState === RACE_STATES.COUNTDOWN && rState === RACE_STATES.RACING) {
+      frameHistIdx = 0;
+      frameHistCount = 0;
+      fpsFrames = 0;
+      fpsWallMs = 0;
       audio.playTone(880, 0.3);
       hud.showLapToast('LIGHTS OUT — RACE STARTED!');
     }
@@ -1400,7 +1428,7 @@ async function bootstrap() {
       const standProx = Math.max(0, 1 - Math.min(dBowl, dMain) / 110);
       const crowdExcite = standProx * 0.85 + (hud.toastTimer > 0 ? 0.65 : 0.2);
       audio.updateCrowdAmbience({ active: isRacing || rState === RACE_STATES.COUNTDOWN, excitement: crowdExcite });
-      circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite);
+      circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite, engine.camera.position);
     }
 
     let trackDebug = null;

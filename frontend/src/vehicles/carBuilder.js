@@ -137,14 +137,15 @@ export async function preloadEssentialVehicleModels(heroCarId = SPORTS_CARS[0].i
 }
 
 /**
- * Progressively streams remaining GLB LOD levels in throttled micro-batches after interactive TTI.
+ * Progressively streams remaining AI LOD1/LOD2 GLB levels (pausing during active races
+ * so Draco WASM decodes never hitch gameplay frames).
  */
-export async function preloadRemainingVehicleModels() {
+export async function preloadRemainingVehicleModels({ isPaused, includeHeroLod0 = false } = {}) {
   if (_remainingPreloadPromise) return _remainingPreloadPromise;
   const includeLods = typeof window !== 'undefined';
   const urls = [];
   for (const car of SPORTS_CARS) {
-    urls.push(car.modelUrl);
+    if (includeHeroLod0) urls.push(car.modelUrl);
     if (includeLods) {
       if (car.lod1Url) urls.push(car.lod1Url);
       if (car.lod2Url) urls.push(car.lod2Url);
@@ -152,10 +153,12 @@ export async function preloadRemainingVehicleModels() {
   }
   const missing = [...new Set(urls.filter((u) => u && !_templateCache.has(u)))];
   _remainingPreloadPromise = (async () => {
-    for (let i = 0; i < missing.length; i += 2) {
-      const batch = missing.slice(i, i + 2);
-      await Promise.all(batch.map((u) => loadGlbTemplate(u).catch(() => null)));
-      await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < missing.length; i += 1) {
+      while (isPaused?.()) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      await loadGlbTemplate(missing[i]).catch(() => null);
+      await new Promise((r) => setTimeout(r, 45));
     }
   })();
   return _remainingPreloadPromise;
@@ -1009,7 +1012,7 @@ function configureCarInstance(spec, templates, { color, allowShadows = true, lod
   const rigs = [];
   if (templates.length > 1) {
     const lod = new THREE.LOD();
-    const distances = Array.isArray(lodDistances) && lodDistances.length ? lodDistances : [0, 18, 45];
+    const distances = Array.isArray(lodDistances) && lodDistances.length ? lodDistances : [0, 12, 28];
     templates.forEach((tpl, idx) => {
       const rig = wireVehicleRig(spec, tpl, { color, lodIndex: idx, allowShadows });
       lod.addLevel(rig.chassisAnchor, distances[idx] ?? idx * 18);
@@ -1234,9 +1237,9 @@ export function createSportsCar(carId, options = {}) {
   let customDistances = options.lodDistances || null;
   if (options.useLod) {
     const pairs = [
-      lod0 ? [lod0, customDistances?.[0] ?? 0] : null,
-      lod1 ? [lod1, customDistances?.[1] ?? 14] : null,
-      lod2 ? [lod2, customDistances?.[2] ?? 36] : null,
+      lod0 && (!customDistances || customDistances[1] > 0) ? [lod0, customDistances?.[0] ?? 0] : null,
+      lod1 ? [lod1, customDistances?.[1] ?? 10] : null,
+      lod2 ? [lod2, customDistances?.[2] ?? 24] : null,
     ].filter(Boolean);
     templates = pairs.map((p) => p[0]);
     if (pairs.length > 1) {

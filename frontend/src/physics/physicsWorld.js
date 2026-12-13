@@ -202,7 +202,7 @@ function buildPitOuterBarrierTrimesh(pitSamples, roadSamples, garageSideSign = -
  * aligned compound chassis colliders, staggered-radius 4-wheel raycast suspension,
  * ratio-linked sequential drivetrain, combined-slip load sensitivity, aero balance, and brake heat.
  */
-export async function createPhysicsWorld(circuit) {
+export async function createPhysicsWorld(circuit, opts = {}) {
   await RAPIER.init();
 
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -444,7 +444,12 @@ export async function createPhysicsWorld(circuit) {
       reversing: false,
       atLimiter: false,
       absActive: false,
-      lastSampleIdx: 0,
+      lastSampleIdx: circuit.getNearestSample ? circuit.getNearestSample(spawnSlot.x ?? 0, spawnSlot.z ?? 108).index : 0,
+      lastSafeSampleIdx: circuit.getNearestSample ? circuit.getNearestSample(spawnSlot.x ?? 0, spawnSlot.z ?? 108).index : 0,
+      offBoundsTimer: 0,
+      flippedTimer: 0,
+      undergroundTimer: 0,
+      recoverCount: 0,
       prevSpeedMs: 0,
       prevForwardSpeed: 0,
       prevPos: new THREE.Vector3(spawnSlot.x, startY, spawnSlot.z),
@@ -482,7 +487,7 @@ export async function createPhysicsWorld(circuit) {
         this.controls.handbrake = Boolean(next.handbrake);
         this.controls.nitro = Boolean(next.nitro);
       },
-      resetToPose(pose) {
+      resetToPose(pose, resetOpts = {}) {
         const y = (pose.y ?? 0) + 0.06;
         chassisBody.setTranslation({ x: pose.x, y, z: pose.z }, true);
         chassisBody.setRotation(yawToQuat(pose.yaw), true);
@@ -504,7 +509,6 @@ export async function createPhysicsWorld(circuit) {
         this.prevForwardSpeed = 0;
         this.actualSpeedMs = 0;
         this.collisionImpact = 0;
-        this.damage = 0;
         this.brakeTemp = 0;
         this.exhaustFlash = 0;
         this.reversing = false;
@@ -512,7 +516,22 @@ export async function createPhysicsWorld(circuit) {
         this.absActive = false;
         this.gear = 1;
         this.rpm = this.spec.audioProfile?.idleRpm || 950;
-        this.nitro = 100;
+        if (!resetOpts?.preserveState) {
+          this.damage = 0;
+          this.nitro = 100;
+        }
+        this.offBoundsTimer = 0;
+        this.flippedTimer = 0;
+        this.undergroundTimer = 0;
+        if (this._stepSurfOut?.nearest) this._stepSurfOut.nearest.sample = null;
+        if (this._chassisSurfOut?.nearest) this._chassisSurfOut.nearest.sample = null;
+        if (circuit.getNearestSample) {
+          const resetIdx = circuit.getNearestSample(pose.x, pose.z).index;
+          this.lastSampleIdx = resetIdx;
+          if (!resetOpts?.keepSafeIdx) {
+            this.lastSafeSampleIdx = resetIdx;
+          }
+        }
         this.prevPos.set(pose.x, y, pose.z);
         this.currPos.set(pose.x, y, pose.z);
         const q = yawToQuat(pose.yaw);
@@ -1119,17 +1138,6 @@ export async function createPhysicsWorld(circuit) {
         v.chassisBody.setAngvel({ x: av.x * 0.45, y: av.y, z: av.z * 0.45 }, true);
       }
 
-      if (!v.vc.wheelIsInContact(0) && !v.vc.wheelIsInContact(2)) {
-        const minSurfaceY = circuit.getGroundHeightAt
-          ? circuit.getGroundHeightAt(p.x, p.z, sampleIdx)
-          : trackY;
-        if (p.y < minSurfaceY + 0.02) {
-          v.chassisBody.setTranslation({ x: p.x, y: minSurfaceY + 0.02, z: p.z }, true);
-          if (lv.y < 0) v.chassisBody.setLinvel({ x: lv.x, y: 0, z: lv.z }, true);
-        }
-      }
-
-      const qTilt = q.x * q.x + q.z * q.z;
       const wallLim =
         sInfo?.barrierHW ??
         (nearest.sample.getBarrierHalfWidth
@@ -1142,15 +1150,66 @@ export async function createPhysicsWorld(circuit) {
             )
           : circuit.barrierHalfWidth);
       const latDist = sInfo?.absLat ?? Math.hypot(p.x - nearest.sample.point.x, p.z - nearest.sample.point.z);
-      const inPitCorridor = wallLim < 400 && sInfo?.surface === 'pitlane';
-      if (qTilt > 0.24 || p.y < trackY - 2.0 || (!inPitCorridor && latDist > wallLim + 4.5)) {
-        const s = nearest.sample;
-        v.resetToPose({
-          x: s.point.x,
-          y: s.point.y + 0.08,
-          z: s.point.z,
-          yaw: Math.atan2(s.flatTangent.x, s.flatTangent.z),
-        });
+      const expectedGroundY = sInfo?.surfaceY ?? trackY;
+
+      if (!v.vc.wheelIsInContact(0) && !v.vc.wheelIsInContact(2)) {
+        const minSurfaceY =
+          sInfo && latDist <= wallLim
+            ? expectedGroundY
+            : circuit.getGroundHeightAt
+              ? circuit.getGroundHeightAt(p.x, p.z, sampleIdx)
+              : expectedGroundY;
+        if (p.y < minSurfaceY + 0.02) {
+          v.chassisBody.setTranslation({ x: p.x, y: minSurfaceY + 0.02, z: p.z }, true);
+          if (lv.y < 0) v.chassisBody.setLinvel({ x: lv.x, y: 0, z: lv.z }, true);
+        }
+      }
+
+      const upX = 2 * (q.x * q.y - q.w * q.z);
+      const upY = 1 - 2 * (q.x * q.x + q.z * q.z);
+      const upZ = 2 * (q.y * q.z + q.w * q.x);
+      const sn = nearest.sample.normal;
+      const localUpDot = sn ? upX * sn.x + upY * sn.y + upZ * sn.z : upY;
+      const wheelContacts =
+        (v.vc.wheelIsInContact(0) ? 1 : 0) +
+        (v.vc.wheelIsInContact(1) ? 1 : 0) +
+        (v.vc.wheelIsInContact(2) ? 1 : 0) +
+        (v.vc.wheelIsInContact(3) ? 1 : 0);
+
+      if (wheelContacts >= 2 && localUpDot >= 0.72 && latDist <= wallLim + 0.35 && p.y >= expectedGroundY - 0.6) {
+        v.lastSafeSampleIdx = sampleIdx;
+      }
+
+      const inPitCorridor =
+        wallLim < 400 &&
+        (sInfo?.surface === 'pitlane' ||
+          Boolean(sInfo?.pitProjection?.inside) ||
+          (sInfo?.pitProjection?.absLat ?? Infinity) <= (circuit.pitLaneHalfWidth || 3.2) + 5.5);
+
+      const isFlipped = localUpDot < 0.25 && upY < 0.38;
+      const isOutOfBounds = !inPitCorridor && latDist > wallLim + 8.5;
+      const isUnderground = p.y < expectedGroundY - 4.5;
+
+      v.flippedTimer = isFlipped ? v.flippedTimer + dt : Math.max(0, v.flippedTimer - dt * 2.5);
+      v.offBoundsTimer = isOutOfBounds ? v.offBoundsTimer + dt : Math.max(0, v.offBoundsTimer - dt * 2.0);
+      v.undergroundTimer = isUnderground ? v.undergroundTimer + dt : Math.max(0, v.undergroundTimer - dt * 4.0);
+
+      if (p.y < -4.2 || v.undergroundTimer >= 0.35 || v.flippedTimer >= 1.5 || v.offBoundsTimer >= 1.4) {
+        const safeIdx = Number.isInteger(v.lastSafeSampleIdx) ? v.lastSafeSampleIdx : sampleIdx;
+        const s = (!isOutOfBounds && latDist <= wallLim + 1.0)
+          ? nearest.sample
+          : circuit.samples[safeIdx] || nearest.sample;
+        v.recoverCount = (v.recoverCount || 0) + 1;
+        v.resetToPose(
+          {
+            x: s.point.x,
+            y: s.point.y + 0.08,
+            z: s.point.z,
+            yaw: Math.atan2(s.flatTangent.x, s.flatTangent.z),
+          },
+          { preserveState: true, keepSafeIdx: true }
+        );
+        opts?.onVehicleRecover?.(v);
         continue;
       }
 

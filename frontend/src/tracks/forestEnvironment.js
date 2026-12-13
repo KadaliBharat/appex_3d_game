@@ -11,13 +11,13 @@ import { sampleTerrainHillHeight, seededRand } from './circuitData.js';
 
 export const TREE_SPECIES = ATLAS_SPECIES_ORDER;
 export const LOD_THRESHOLDS = Object.freeze({
-  lod0Max: 85,
-  lod1Max: 185,
-  lod2Max: 330,
-  shadowMax: 52,
-  bushMax: 135,
-  grassMax: 95,
-  hysteresis: 14,
+  lod0Max: 60,
+  lod1Max: 132,
+  lod2Max: 250,
+  shadowMax: 32,
+  bushMax: 84,
+  grassMax: 52,
+  hysteresis: 12,
 });
 
 const _tmpTan = new THREE.Vector3();
@@ -1966,26 +1966,26 @@ export function buildRealisticForestEnvironment(
     const effLow = qualityLevel === 'low' || (qualityLevel === 'auto' && adaptiveTier >= 3);
     const effMed = qualityLevel === 'medium' || (qualityLevel === 'auto' && adaptiveTier >= 1);
     if (effLow) {
-      qualityDensity = 0.48;
+      qualityDensity = 0.42;
       shadowsAllowed = false;
-      activeThresholds.lod0Max = 38;
-      activeThresholds.lod1Max = 96;
-      activeThresholds.lod2Max = 190;
+      activeThresholds.lod0Max = 28;
+      activeThresholds.lod1Max = 68;
+      activeThresholds.lod2Max = 145;
       activeThresholds.shadowMax = 0;
-      activeThresholds.bushMax = 54;
+      activeThresholds.bushMax = 40;
       activeThresholds.grassMax = 0;
-      SHARED_WIND_UNIFORMS.uWindStrength.value = 0.60;
+      SHARED_WIND_UNIFORMS.uWindStrength.value = 0.55;
     } else if (effMed) {
-      const tScale = qualityLevel === 'auto' && adaptiveTier >= 2 ? 0.78 : 0.90;
-      qualityDensity = qualityLevel === 'auto' && adaptiveTier >= 2 ? 0.68 : 0.85;
-      shadowsAllowed = true;
+      const tScale = qualityLevel === 'auto' && adaptiveTier >= 2 ? 0.62 : 0.80;
+      qualityDensity = qualityLevel === 'auto' && adaptiveTier >= 2 ? 0.56 : 0.76;
+      shadowsAllowed = adaptiveTier < 2;
       activeThresholds.lod0Max = Math.round(LOD_THRESHOLDS.lod0Max * tScale);
       activeThresholds.lod1Max = Math.round(LOD_THRESHOLDS.lod1Max * tScale);
       activeThresholds.lod2Max = Math.round(LOD_THRESHOLDS.lod2Max * tScale);
       activeThresholds.shadowMax = Math.round(LOD_THRESHOLDS.shadowMax * tScale);
       activeThresholds.bushMax = Math.round(LOD_THRESHOLDS.bushMax * tScale);
-      activeThresholds.grassMax = Math.round(LOD_THRESHOLDS.grassMax * tScale);
-      SHARED_WIND_UNIFORMS.uWindStrength.value = 0.90;
+      activeThresholds.grassMax = qualityLevel === 'auto' && adaptiveTier >= 2 ? 0 : Math.round(LOD_THRESHOLDS.grassMax * tScale);
+      SHARED_WIND_UNIFORMS.uWindStrength.value = 0.85;
     } else {
       qualityDensity = 1.0;
       shadowsAllowed = true;
