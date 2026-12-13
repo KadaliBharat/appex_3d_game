@@ -425,14 +425,14 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     }
   }
 
-  // Braking Distance Boards (deduplicated near key turns)
+  // Braking Distance Boards (deduplicated near key turns & batched per text into InstancedMeshes)
   const seenBoardSlots = new Set();
+  const boardTransformsByText = new Map();
   distanceBoards.forEach(({ sample, distText }) => {
     const key = `${Math.round(sample.index / 3)}_${distText}`;
     if (seenBoardSlots.has(key)) return;
     seenBoardSlots.add(key);
 
-    const bTex = createDistanceBoardTexture(distText);
     const yaw = Math.atan2(sample.flatTangent.x, sample.flatTangent.z);
     const outerSide = sample.signedCurvature <= 0 ? -1 : 1;
     const hw = sample.getBarrierHalfWidth(outerSide);
@@ -445,17 +445,39 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
       return (bx - other.point.x) ** 2 + (bz - other.point.z) ** 2 < 22 * 22;
     });
     if (tooClose) return;
-    const board = new THREE.Mesh(
-      new THREE.BoxGeometry(1.15, 1.15, 0.08),
-      new THREE.MeshStandardMaterial({ map: bTex, roughness: 0.45 })
-    );
+
     const edgeY = sample.point.y + sample.bankedRight.y * outerSide * hw;
     const terrainY = getTerrainOnlyHeightAt ? getTerrainOnlyHeightAt(bx, bz, sample.index) : edgeY;
     const boardY = Math.min(edgeY, terrainY) + 1.35;
-    board.position.set(bx, boardY, bz);
-    board.rotation.y = yaw;
-    group.add(board);
+    dummy.position.set(bx, boardY, bz);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.setScalar(1.0);
+    dummy.updateMatrix();
+    let list = boardTransformsByText.get(distText);
+    if (!list) {
+      list = [];
+      boardTransformsByText.set(distText, list);
+    }
+    list.push(dummy.matrix.clone());
   });
+  if (boardTransformsByText.size > 0) {
+    const sharedBoardGeo = new THREE.BoxGeometry(1.15, 1.15, 0.08);
+    for (const [distText, matrices] of boardTransformsByText.entries()) {
+      if (!matrices.length) continue;
+      const bTex = createDistanceBoardTexture(distText);
+      const bMat = new THREE.MeshStandardMaterial({ map: bTex, roughness: 0.45 });
+      const bInst = new THREE.InstancedMesh(sharedBoardGeo, bMat, matrices.length);
+      for (let idx = 0; idx < matrices.length; idx += 1) {
+        bInst.setMatrixAt(idx, matrices[idx]);
+      }
+      bInst.instanceMatrix.needsUpdate = true;
+      bInst.castShadow = false;
+      bInst.receiveShadow = false;
+      bInst.computeBoundingSphere();
+      bInst.frustumCulled = true;
+      group.add(bInst);
+    }
+  }
 
   // Track Lighting Towers & Stadium Masts (strictly outside clear outer edge & grounded cleanly on rendered embankment)
   const poleSpots = [];
@@ -997,8 +1019,8 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
     prewarmShaders(renderer, scene, camera) {
       forestCtrl.prewarmShaders?.(renderer, scene, camera);
     },
-    update(elapsedSeconds, cameraPos) {
-      forestCtrl.update(elapsedSeconds, cameraPos);
+    update(elapsedSeconds, cameraPos, cameraFwd = null) {
+      forestCtrl.update(elapsedSeconds, cameraPos, cameraFwd);
     },
     setQuality(level) {
       forestCtrl.setQuality(level);

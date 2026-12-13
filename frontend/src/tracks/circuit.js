@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   BARRIER_HALF_WIDTH,
   ROAD_HALF_WIDTH,
@@ -19,11 +20,101 @@ import { buildLandscapeScenery, buildSafetyInfrastructure } from './environmentS
 
 export { TRACK_PRESETS, getTrackPreset, buildCircuitCoreData };
 
-function buildTerrainMesh(terrainGeo, pbr) {
+function addChunkedSurfaceMeshes(group, sourceGeo, material, cols = 4, rows = 4, { receiveShadow = true } = {}) {
+  const posAttr = sourceGeo?.attributes?.position;
+  const idxAttr = sourceGeo?.index;
+  if (!posAttr || !idxAttr || idxAttr.count < 300) {
+    const single = new THREE.Mesh(sourceGeo, material);
+    single.receiveShadow = receiveShadow;
+    group.add(single);
+    return {
+      meshes: [single],
+      setMaterial(nextMat) { single.material = nextMat; },
+      setVisible(vis) { single.visible = vis; },
+    };
+  }
+
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < posAttr.count; i += 1) {
+    const x = posAttr.getX(i);
+    const z = posAttr.getZ(i);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const spanX = Math.max(1e-3, maxX - minX);
+  const spanZ = Math.max(1e-3, maxZ - minZ);
+  const cellCount = cols * rows;
+  const buckets = Array.from({ length: cellCount }, () => []);
+
+  for (let i = 0; i < idxAttr.count; i += 3) {
+    const i0 = idxAttr.getX(i);
+    const i1 = idxAttr.getX(i + 1);
+    const i2 = idxAttr.getX(i + 2);
+    const cx = (posAttr.getX(i0) + posAttr.getX(i1) + posAttr.getX(i2)) / 3;
+    const cz = (posAttr.getZ(i0) + posAttr.getZ(i1) + posAttr.getZ(i2)) / 3;
+    const col = Math.min(cols - 1, Math.max(0, Math.floor(((cx - minX) / spanX) * cols)));
+    const row = Math.min(rows - 1, Math.max(0, Math.floor(((cz - minZ) / spanZ) * rows)));
+    buckets[row * cols + col].push(i0, i1, i2);
+  }
+
+  const meshes = [];
+  const attrNames = Object.keys(sourceGeo.attributes);
+  const useUint32 = posAttr.count > 65535;
+  for (const bucket of buckets) {
+    if (!bucket.length) continue;
+    const chunkGeo = new THREE.BufferGeometry();
+    for (const name of attrNames) {
+      chunkGeo.setAttribute(name, sourceGeo.attributes[name]);
+    }
+    chunkGeo.setIndex(new THREE.BufferAttribute(useUint32 ? new Uint32Array(bucket) : new Uint16Array(bucket), 1));
+    // Compute exact spatial bounds from vertices referenced by this chunk so frustum culling is tight
+    const chIdx = chunkGeo.index;
+    let cMinX = Infinity, cMinY = Infinity, cMinZ = Infinity;
+    let cMaxX = -Infinity, cMaxY = -Infinity, cMaxZ = -Infinity;
+    for (let k = 0; k < chIdx.count; k += 1) {
+      const vi = chIdx.getX(k);
+      const vx = posAttr.getX(vi);
+      const vy = posAttr.getY(vi);
+      const vz = posAttr.getZ(vi);
+      if (vx < cMinX) cMinX = vx;
+      if (vx > cMaxX) cMaxX = vx;
+      if (vy < cMinY) cMinY = vy;
+      if (vy > cMaxY) cMaxY = vy;
+      if (vz < cMinZ) cMinZ = vz;
+      if (vz > cMaxZ) cMaxZ = vz;
+    }
+    chunkGeo.boundingBox = new THREE.Box3(
+      new THREE.Vector3(cMinX, cMinY, cMinZ),
+      new THREE.Vector3(cMaxX, cMaxY, cMaxZ)
+    );
+    chunkGeo.boundingSphere = new THREE.Sphere();
+    chunkGeo.boundingBox.getBoundingSphere(chunkGeo.boundingSphere);
+
+    const mesh = new THREE.Mesh(chunkGeo, material);
+    mesh.receiveShadow = receiveShadow;
+    mesh.frustumCulled = true;
+    group.add(mesh);
+    meshes.push(mesh);
+  }
+
+  return {
+    meshes,
+    setMaterial(nextMat) {
+      for (const m of meshes) m.material = nextMat;
+    },
+    setVisible(vis) {
+      for (const m of meshes) m.visible = vis;
+    },
+  };
+}
+
+function buildTerrainMat(pbr, useNormalMap = true) {
   // Realistic PBR alpine meadow terrain with multi-scale world-space macro turf/clover/earth breakup (zero repeating tiles)
   const mat = new THREE.MeshStandardMaterial({
     map: pbr?.grass?.map || null,
-    normalMap: pbr?.grass?.normalMap || null,
+    normalMap: useNormalMap ? (pbr?.grass?.normalMap || null) : null,
     normalScale: new THREE.Vector2(0.75, 0.75),
     vertexColors: true,
     color: 0xd9dfd2,
@@ -52,10 +143,7 @@ function buildTerrainMesh(terrainGeo, pbr) {
         `
       );
   };
-
-  const mesh = new THREE.Mesh(terrainGeo, mat);
-  mesh.receiveShadow = true;
-  return mesh;
+  return mat;
 }
 
 /**
@@ -173,9 +261,10 @@ function buildTunnels(group, samples, tunnelSegments, pbr) {
  * braking markings, green FIA runoff, gravel traps, chamfered kerbs, stadium bowls with
  * GPU-animated crowds, catch fencing, tunnels, and varied terrain scenery.
  */
-export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit') {
+export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit', options = {}) {
   const group = new THREE.Group();
   scene.add(group);
+  const useTerrainNormalMap = !options?.isIntegratedGpu;
 
   const core = buildCircuitCoreData(trackId);
   const {
@@ -199,16 +288,15 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   const finishSample = samples[finishSampleIdx] || samples[0];
   const finishYaw = Math.atan2(finishSample.flatTangent.x, finishSample.flatTangent.z);
 
-  // 1. Undulating PBR Terrain
-  const terrainMesh = buildTerrainMesh(terrainGeo, pbrTextures);
-  const defaultTerrainMat = terrainMesh.material;
+  // 1. Undulating PBR Terrain (4x4 spatial chunking so off-camera terrain frustum-culls cleanly)
+  const defaultTerrainMat = buildTerrainMat(pbrTextures, useTerrainNormalMap);
   let debugTerrainMat = null;
-  group.add(terrainMesh);
+  const terrainChunkCtrl = addChunkedSurfaceMeshes(group, terrainGeo, defaultTerrainMat, 4, 4, { receiveShadow: true });
 
   // 2. Main PBR Racing Tarmac Ribbon + Rubber/Cracks/Line Markings Overlay + Pit Lane Road
   const asphaltMat = new THREE.MeshStandardMaterial({
     map: pbrTextures?.asphalt?.map || null,
-    normalMap: pbrTextures?.asphalt?.normalMap || null,
+    normalMap: useTerrainNormalMap ? (pbrTextures?.asphalt?.normalMap || null) : null,
     roughnessMap: pbrTextures?.asphalt?.roughnessMap || null,
     color: pbrTextures?.asphalt?.map ? preset.asphaltTint : 0x242933,
     roughness: 0.80,
@@ -216,14 +304,14 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
     envMapIntensity: 0.42,
     normalScale: new THREE.Vector2(1.9, 1.9),
   });
-  const roadMesh = new THREE.Mesh(asphaltGeo, asphaltMat);
-  roadMesh.receiveShadow = true;
-  group.add(roadMesh);
+  addChunkedSurfaceMeshes(group, asphaltGeo, asphaltMat, 2, 2, { receiveShadow: true });
 
   const markingsTex = createRoadMarkingsTexture();
-  let markingsMesh = null;
+  let markingsChunkCtrl = null;
+  let markingsGeoRef = null;
   if (markingsTex) {
     const markingsGeo = buildBankedRibbon(samples, () => [-ROAD_HALF_WIDTH, ROAD_HALF_WIDTH], 0.044, 4);
+    markingsGeoRef = markingsGeo;
     const markingsMat = new THREE.MeshStandardMaterial({
       map: markingsTex,
       transparent: true,
@@ -233,9 +321,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
       polygonOffsetUnits: -1,
       roughness: 0.74,
     });
-    markingsMesh = new THREE.Mesh(markingsGeo, markingsMat);
-    markingsMesh.receiveShadow = true;
-    group.add(markingsMesh);
+    markingsChunkCtrl = addChunkedSurfaceMeshes(group, markingsGeo, markingsMat, 2, 2, { receiveShadow: true });
   }
 
   // Pit Entry, Pit Lane & Pit Exit Road Surface
@@ -248,7 +334,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   // 3. Outer Verge Grass-Earth Transitional Shoulder
   const shoulderMat = new THREE.MeshStandardMaterial({
     map: pbrTextures?.hillside?.map || null,
-    normalMap: pbrTextures?.hillside?.normalMap || null,
+    normalMap: useTerrainNormalMap ? (pbrTextures?.hillside?.normalMap || null) : null,
     normalScale: new THREE.Vector2(1.35, 1.35),
     color: 0xd0d4c6,
     roughness: 0.92,
@@ -258,9 +344,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
     polygonOffsetFactor: 2,
     polygonOffsetUnits: 2,
   });
-  const shoulderMesh = new THREE.Mesh(shoulderGeo, shoulderMat);
-  shoulderMesh.receiveShadow = true;
-  group.add(shoulderMesh);
+  addChunkedSurfaceMeshes(group, shoulderGeo, shoulderMat, 3, 3, { receiveShadow: true });
 
   // 4. Painted FIA Emerald-Green Runoff Aprons & Raked Sand/Gravel Traps
   const greenRunoffTex = createGreenRunoffTexture();
@@ -340,11 +424,11 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   gantry.position.set(finishX, 0, finishZ);
   gantry.rotation.y = finishYaw - Math.PI / 2;
   const pylonMat = new THREE.MeshStandardMaterial({ color: 0x1e2532, metalness: 0.72, roughness: 0.35 });
+  const gantryParts = [];
   for (const gz of [-11.2, 11.2]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(1.2, 8.8, 1.2), pylonMat);
-    leg.position.set(0, 4.4, gz);
-    leg.castShadow = true;
-    gantry.add(leg);
+    const legGeo = new THREE.BoxGeometry(1.2, 8.8, 1.2);
+    legGeo.translate(0, 4.4, gz);
+    gantryParts.push(legGeo);
   }
   const spanTex = createSponsorBannerTexture(
     preset.name.toUpperCase(),
@@ -362,10 +446,10 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
 
   const startLightMats = [];
   for (let l = 0; l < 5; l += 1) {
-    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.9, 1.1), pylonMat);
     const lz = -4.4 + l * 2.2;
-    pod.position.set(-1.25, 6.2, lz);
-    gantry.add(pod);
+    const podGeo = new THREE.BoxGeometry(0.45, 0.9, 1.1);
+    podGeo.translate(-1.25, 6.2, lz);
+    gantryParts.push(podGeo);
 
     const bulbMat = new THREE.MeshStandardMaterial({
       color: 0x2a0808,
@@ -378,6 +462,13 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
     bulb.rotation.z = Math.PI / 2;
     bulb.position.set(-1.5, 6.2, lz);
     gantry.add(bulb);
+  }
+  const mergedGantryGeo = mergeGeometries(gantryParts, false);
+  for (const pg of gantryParts) pg.dispose();
+  if (mergedGantryGeo) {
+    const frameMesh = new THREE.Mesh(mergedGantryGeo, pylonMat);
+    frameMesh.castShadow = true;
+    gantry.add(frameMesh);
   }
   group.add(gantry);
 
@@ -440,20 +531,41 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
         startLightMats[i].emissiveIntensity = i < countLit ? 4.5 : 0.0;
       }
     },
-    updateEnvironment(elapsedSeconds, crowdExcitement = 1.0, cameraPos = null) {
+    updateEnvironment(elapsedSeconds, crowdExcitement = 1.0, cameraPos = null, cameraFwd = null) {
       stadiumCtrl.update(elapsedSeconds, crowdExcitement);
-      landscapeCtrl?.update?.(elapsedSeconds, cameraPos);
+      landscapeCtrl?.update?.(elapsedSeconds, cameraPos, cameraFwd);
     },
     prewarmShaders(renderer, camera) {
-      landscapeCtrl?.prewarmShaders?.(renderer, group.parent || group, camera);
+      if (!renderer || !camera) {
+        landscapeCtrl?.prewarmShaders?.(renderer, group.parent || group, camera);
+        return;
+      }
+      // Temporarily disable frustum culling on static circuit/stadium/scenery chunks during load-time prewarm
+      // so off-camera terrain, road, stadium & billboard VBOs upload cleanly once instead of stalling mid-race.
+      const restoreFrustum = [];
+      group.traverse((obj) => {
+        if ((obj.isMesh || obj.isInstancedMesh) && obj.frustumCulled) {
+          restoreFrustum.push(obj);
+          obj.frustumCulled = false;
+        }
+      });
+      try {
+        landscapeCtrl?.prewarmShaders?.(renderer, group.parent || group, camera);
+      } finally {
+        for (const obj of restoreFrustum) obj.frustumCulled = true;
+      }
     },
     setQuality(level) {
       stadiumCtrl.setQuality(level);
       landscapeCtrl?.setQuality?.(level);
+      const ns = level === 'low' ? 0.0 : 0.75;
+      defaultTerrainMat.normalScale.set(ns, ns);
     },
     setAdaptiveTier(tier) {
       stadiumCtrl.setAdaptiveTier?.(tier);
       landscapeCtrl?.setAdaptiveTier?.(tier);
+      const ns = tier >= 2 ? 0.0 : 0.75;
+      defaultTerrainMat.normalScale.set(ns, ns);
     },
     /**
      * Future-ready wet-weather / sunset surface material response hook.
@@ -472,8 +584,8 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
       if (dbg && !debugTerrainMat) {
         debugTerrainMat = new THREE.MeshStandardMaterial({ color: 0x22a544, roughness: 0.95, metalness: 0.0 });
       }
-      terrainMesh.material = dbg ? debugTerrainMat : defaultTerrainMat;
-      if (markingsMesh) markingsMesh.visible = !dbg;
+      terrainChunkCtrl.setMaterial(dbg ? debugTerrainMat : defaultTerrainMat);
+      if (markingsChunkCtrl) markingsChunkCtrl.setVisible(!dbg);
       asphaltMat.map = dbg ? null : (pbrTextures?.asphalt?.map || null);
       asphaltMat.normalMap = dbg ? null : (pbrTextures?.asphalt?.normalMap || null);
       asphaltMat.roughnessMap = dbg ? null : (pbrTextures?.asphalt?.roughnessMap || null);
@@ -503,6 +615,10 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
     },
     dispose() {
       landscapeCtrl?.dispose?.();
+      terrainGeo?.dispose?.();
+      asphaltGeo?.dispose?.();
+      shoulderGeo?.dispose?.();
+      markingsGeoRef?.dispose?.();
       defaultTerrainMat.dispose();
       debugTerrainMat?.dispose();
       group.traverse((obj) => {

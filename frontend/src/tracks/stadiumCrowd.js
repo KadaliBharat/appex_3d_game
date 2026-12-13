@@ -1388,13 +1388,13 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       crowdUniforms.uCrowdTime.value = elapsedSeconds * (0.95 + Math.min(0.65, crowdExcitement * 0.35));
     },
     setQuality(level) {
-      const ratio = level === 'low' ? 0.16 : level === 'medium' || level === 'auto' ? 0.36 : 0.72;
+      const ratio = level === 'low' ? 0.14 : level === 'medium' || level === 'auto' ? 0.32 : 0.72;
       for (const entry of instancedCrowdMeshes) {
         entry.mesh.count = Math.max(1, Math.floor(entry.maxCount * ratio));
       }
     },
     setAdaptiveTier(tier) {
-      const ratio = tier >= 3 ? 0.18 : tier === 2 ? 0.26 : tier === 1 ? 0.32 : 0.36;
+      const ratio = tier >= 3 ? 0.16 : tier === 2 ? 0.22 : tier === 1 ? 0.28 : 0.34;
       for (const entry of instancedCrowdMeshes) {
         entry.mesh.count = Math.max(1, Math.floor(entry.maxCount * ratio));
       }

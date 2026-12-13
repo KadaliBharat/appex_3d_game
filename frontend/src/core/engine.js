@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 export const QUALITY_PRESETS = Object.freeze({
-  auto: { label: 'AUTO', maxDpr: 1.0, shadowSize: 768, shadows: true, envIntensity: 1.0, fogDensity: 0.00080, cameraFar: 760, shadowInterval: 4 },
-  low: { label: 'LOW', maxDpr: 0.80, shadowSize: 512, shadows: false, envIntensity: 0.72, fogDensity: 0.00105, cameraFar: 600, shadowInterval: 0 },
-  medium: { label: 'MEDIUM', maxDpr: 1.0, shadowSize: 768, shadows: true, envIntensity: 1.02, fogDensity: 0.00078, cameraFar: 820, shadowInterval: 4 },
+  auto: { label: 'AUTO', maxDpr: 1.0, shadowSize: 768, shadows: true, envIntensity: 0.96, fogDensity: 0.00080, cameraFar: 740, shadowInterval: 4 },
+  low: { label: 'LOW', maxDpr: 0.75, shadowSize: 512, shadows: false, envIntensity: 0.68, fogDensity: 0.00105, cameraFar: 540, shadowInterval: 0 },
+  medium: { label: 'MEDIUM', maxDpr: 0.88, shadowSize: 768, shadows: true, envIntensity: 0.94, fogDensity: 0.00084, cameraFar: 740, shadowInterval: 5 },
   high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 2048, shadows: true, envIntensity: 1.18, fogDensity: 0.00062, cameraFar: 1150, shadowInterval: 1 },
 });
 
@@ -86,35 +86,40 @@ function createFallbackSkyDome() {
  * Core WebGL2 rendering engine with equirectangular .hdr sky IBL reflections,
  * ACES Filmic tone mapping, player-centered PCFSoftShadowMap, and runtime quality presets.
  */
-let _cachedLowBandwidthGpu = null;
-function detectLowBandwidthGpu() {
-  if (_cachedLowBandwidthGpu !== null) return _cachedLowBandwidthGpu;
-  if (typeof document === 'undefined') return false;
+let _cachedGpuClass = null;
+function classifyGpuHardware() {
+  if (_cachedGpuClass) return _cachedGpuClass;
+  if (typeof document === 'undefined') return 'integrated_entry';
   try {
     const probe = document.createElement('canvas');
     probe.width = 1;
     probe.height = 1;
     const gl = probe.getContext('webgl2') || probe.getContext('webgl');
     if (!gl) {
-      _cachedLowBandwidthGpu = false;
-      return false;
+      _cachedGpuClass = 'integrated_entry';
+      return _cachedGpuClass;
     }
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const ren = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-    _cachedLowBandwidthGpu = /Intel.*(UHD|HD\s*Graphics|Iris)|SwiftShader|llvmpipe|Software|Microsoft Basic Render/i.test(
-      String(ren || '')
-    );
-    return _cachedLowBandwidthGpu;
+    const ren = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+    if (/Intel.*Iris.*(Xe|Plus)|AMD\s*Radeon(\(TM\))?\s*(Graphics|Vega\s*[6-9]|6[68]0M|7[468]0M)/i.test(ren)) {
+      _cachedGpuClass = 'integrated_capable';
+    } else if (/Intel.*(UHD|HD\s*Graphics)|SwiftShader|llvmpipe|Software|Microsoft Basic Render/i.test(ren)) {
+      _cachedGpuClass = 'integrated_entry';
+    } else {
+      _cachedGpuClass = 'dedicated';
+    }
+    return _cachedGpuClass;
   } catch {
-    _cachedLowBandwidthGpu = false;
-    return false;
+    _cachedGpuClass = 'integrated_entry';
+    return _cachedGpuClass;
   }
 }
 
 export function createRenderEngine(canvas, initialQuality = 'auto') {
   let currentQuality = QUALITY_PRESETS[initialQuality] ? initialQuality : 'auto';
   let preset = QUALITY_PRESETS[currentQuality];
-  const lowBandwidthGpu = detectLowBandwidthGpu();
+  const gpuClass = classifyGpuHardware();
+  const lowBandwidthGpu = gpuClass !== 'dedicated';
   const aaParam = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('aa') : null;
   const useAntialias =
     aaParam === '0' ? false : aaParam === '1' ? true : currentQuality === 'high' ? true : currentQuality !== 'low' && !lowBandwidthGpu;
@@ -141,21 +146,28 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   const resolveTargetDpr = () => {
     const rawDpr = window.devicePixelRatio || 1;
     if (currentQuality === 'auto') {
-      // Keep auto backing-buffer DPR constant per GPU class so DXGI/WebGL never reallocates SwapChain mid-race
-      const cap = lowBandwidthGpu ? 0.78 : preset.maxDpr;
+      // Integrated GPUs keep static scaled DPR so DXGI/WebGL never reallocates SwapChain mid-race
+      const cap =
+        gpuClass === 'integrated_entry' ? 0.78 : gpuClass === 'integrated_capable' ? 0.88 : preset.maxDpr;
       return Math.min(rawDpr, cap);
     }
     return Math.min(rawDpr, preset.maxDpr);
+  };
+  const resolveShadowsEnabled = () => {
+    if (!preset.shadows) return false;
+    // Entry-level integrated GPUs (Intel UHD/HD) skip real-time shadow-map passes in AUTO to prevent 90-140ms Present stalls; baked car contact shadows stay active.
+    if (currentQuality === 'auto' && gpuClass === 'integrated_entry') return false;
+    return true;
   };
   renderer.setPixelRatio(resolveTargetDpr());
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.04;
-  renderer.shadowMap.enabled = Boolean(preset.shadows);
+  renderer.shadowMap.enabled = resolveShadowsEnabled();
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = Boolean(preset.shadows);
+  renderer.shadowMap.needsUpdate = resolveShadowsEnabled();
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0xb6cde0, preset.fogDensity);
@@ -190,7 +202,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   let pendingShadowZ = 108;
   const sunDir = new THREE.Vector3(...LIGHTING_THEMES.daylight.sunDir).normalize();
   const sunLight = new THREE.DirectionalLight(LIGHTING_THEMES.daylight.sunColor, LIGHTING_THEMES.daylight.sunIntensity);
-  sunLight.castShadow = Boolean(preset.shadows);
+  sunLight.castShadow = resolveShadowsEnabled();
   sunLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
   sunLight.shadow.camera.near = 10;
   sunLight.shadow.camera.far = 200;
@@ -303,7 +315,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
       renderer.setPixelRatio(targetDpr);
       renderer.setSize(w, h, false);
     }
-    const shadowsEnabled = Boolean(preset.shadows);
+    const shadowsEnabled = resolveShadowsEnabled();
     const effFar =
       currentQuality === 'auto'
         ? adaptiveTier >= 3
@@ -402,7 +414,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   };
   const onContextRestored = () => {
     contextLost = false;
-    shadowDirty = Boolean(preset.shadows);
+    shadowDirty = resolveShadowsEnabled();
   };
   canvas.addEventListener('webglcontextlost', onContextLost);
   canvas.addEventListener('webglcontextrestored', onContextRestored);
@@ -452,7 +464,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
         currentQuality === 'auto' && baseInterval > 0
           ? baseInterval + adaptiveTier * 2
           : baseInterval;
-      const shadowsOn = Boolean(preset.shadows);
+      const shadowsOn = resolveShadowsEnabled();
       if (shadowsOn && (shadowDirty || (periodicShadow && interval > 0 && shadowFrame % interval === 0))) {
         applySunTarget(pendingShadowX, pendingShadowZ);
         renderer.shadowMap.needsUpdate = true;
@@ -474,7 +486,11 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
         dpr: renderer.getPixelRatio(),
         quality: currentQuality,
         adaptiveTier,
+        gpuClass,
       };
+    },
+    isIntegratedGpu() {
+      return lowBandwidthGpu;
     },
     handleResize,
     dispose() {

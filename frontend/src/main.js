@@ -30,6 +30,7 @@ import { GameHUD, formatRaceTime } from './ui/hud.js';
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _listenerRight = new THREE.Vector3();
+const _camFwd = new THREE.Vector3();
 
 async function bootstrap() {
   const canvas = document.getElementById('race-canvas');
@@ -355,7 +356,7 @@ async function bootstrap() {
 
   hud.setLoadingProgress(0.38, 'Building Grand Prix Circuit & Scenery...');
   await nextFrame();
-  circuit = createCircuit(engine.scene, pbrTextures, activeTrackId);
+  circuit = createCircuit(engine.scene, pbrTextures, activeTrackId, { isIntegratedGpu: engine.isIntegratedGpu() });
   circuit.setQuality?.(hud.selectedQuality);
   if (debugTrack) circuit.setTrackDebugMode?.(true);
   flakeNormalMap = createCarPaintFlakeNormalMap(128);
@@ -658,7 +659,7 @@ async function bootstrap() {
       circuit.dispose?.();
       circuit = null;
     }
-    const nextCircuit = createCircuit(engine.scene, pbrTextures, trackId);
+    const nextCircuit = createCircuit(engine.scene, pbrTextures, trackId, { isIntegratedGpu: engine.isIntegratedGpu() });
     if (debugTrack) nextCircuit.setTrackDebugMode?.(true);
     const nextPhysics = await createPhysicsWorld(nextCircuit, physicsOpts);
     if (token !== trackSwapToken) {
@@ -707,8 +708,10 @@ async function bootstrap() {
     lineup.forEach((entry, slotIdx) => {
       const slot = circuit.gridSlots[slotIdx];
       const aiDistances =
-        hud.selectedQuality === 'low' || (engine.getRenderStats?.().adaptiveTier || 0) >= 2
-          ? [0, 6, 14]
+        hud.selectedQuality === 'low' ||
+        engine.isIntegratedGpu?.() ||
+        (engine.getRenderStats?.().adaptiveTier || 0) >= 2
+          ? [0, 6, 15]
           : [0, 10, 24];
       const mesh = createSportsCar(entry.spec.id, {
         color: entry.color,
@@ -750,8 +753,47 @@ async function bootstrap() {
       engine.updateShadowFocus(playerRacer.slot.x, playerRacer.slot.z);
     }
     engine.invalidateShadows();
-    circuit.prewarmShaders?.(engine.renderer, engine.camera);
-    engine.compileScene?.();
+    // Pre-warm all AI LOD meshes & hidden car effects (exhaust flames) across both GP & Daytona track loads
+    const lodRestore = [];
+    const lodAutoRestore = [];
+    const frustumRestore = [];
+    engine.scene.traverse((obj) => {
+      if (obj.isLOD) {
+        if (obj.autoUpdate) {
+          lodAutoRestore.push(obj);
+          obj.autoUpdate = false;
+        }
+        for (const ch of obj.children) {
+          if (!ch.visible) {
+            lodRestore.push(ch);
+            ch.visible = true;
+          }
+          ch.traverse((sub) => {
+            if ((sub.isMesh || sub.isInstancedMesh) && sub.frustumCulled) {
+              frustumRestore.push(sub);
+              sub.frustumCulled = false;
+            }
+          });
+        }
+      } else if (obj.name && obj.name.startsWith('exhaust_flame_') && !obj.visible) {
+        lodRestore.push(obj);
+        obj.visible = true;
+        obj.traverse((sub) => {
+          if ((sub.isMesh || sub.isInstancedMesh) && sub.frustumCulled) {
+            frustumRestore.push(sub);
+            sub.frustumCulled = false;
+          }
+        });
+      }
+    });
+    try {
+      engine.renderer.compile(engine.scene, engine.camera);
+      circuit.prewarmShaders?.(engine.renderer, engine.camera);
+    } finally {
+      for (const sub of frustumRestore) sub.frustumCulled = true;
+      for (const ch of lodRestore) ch.visible = false;
+      for (const obj of lodAutoRestore) obj.autoUpdate = true;
+    }
     hud.updateRaceTelemetry(raceManager.getSnapshot(), circuit, 0);
   }
 
@@ -815,21 +857,6 @@ async function bootstrap() {
   hud.setLoadingProgress(0.92, 'Spawning Grid & Compiling Shaders...');
   await nextFrame();
   buildGrid(hud.selectedCarId, hud.selectedColor, hud.selectedSetup);
-  // Pre-warm all AI LOD levels so LOD transitions never compile shaders mid-race
-  const _lodRestore = [];
-  engine.scene.traverse((obj) => {
-    if (obj.isLOD) {
-      for (const ch of obj.children) {
-        if (!ch.visible) {
-          _lodRestore.push(ch);
-          ch.visible = true;
-        }
-      }
-    }
-  });
-  engine.renderer.compile(engine.scene, engine.camera);
-  circuit.prewarmShaders?.(engine.renderer, engine.camera);
-  for (const ch of _lodRestore) ch.visible = false;
   engine.invalidateShadows();
 
   input = new InputController({
@@ -1177,6 +1204,7 @@ async function bootstrap() {
 
         engine.camera.updateMatrixWorld();
         _listenerRight.setFromMatrixColumn(engine.camera.matrixWorld, 0);
+        _camFwd.setFromMatrixColumn(engine.camera.matrixWorld, 2).negate();
         audio.updateAiVehicles({
           active: !mpPaused && (isMpRacing || mpState === RACE_STATES.COUNTDOWN),
           listenerPos: engine.camera.position,
@@ -1190,7 +1218,7 @@ async function bootstrap() {
         const standProx = Math.max(0, 1 - Math.min(dBowl, dMain) / 110);
         const crowdExcite = standProx * 0.85 + (hud.toastTimer > 0 ? 0.65 : 0.2);
         audio.updateCrowdAmbience({ active: !mpPaused, excitement: crowdExcite });
-        circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite, engine.camera.position);
+        circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite, engine.camera.position, _camFwd);
       }
 
       hud.updateRaceTelemetry(snapshot, circuit, visualDt, { inTunnel });
@@ -1216,7 +1244,8 @@ async function bootstrap() {
         obscuredMenuAcc = 0;
       }
       engine.updateSky(elapsed);
-      circuit.updateEnvironment?.(elapsed, 0.8, engine.camera.position);
+      engine.camera.getWorldDirection(_camFwd);
+      circuit.updateEnvironment?.(elapsed, 0.8, engine.camera.position, _camFwd);
       if (isShowcase) {
         if (engine.camera.fov !== 50) {
           engine.camera.fov = 50;
@@ -1318,6 +1347,11 @@ async function bootstrap() {
 
     let aiAccMs = 0;
     const tPhyStart = performance.now();
+    const stepOpts = isMultiplayerActive()
+      ? undefined
+      : engine.isIntegratedGpu()
+        ? { maxSteps: 3, maxFrameDt: 0.052 }
+        : { maxSteps: 4, maxFrameDt: 0.068 };
     const spStep = stepFixedAccumulator(simTiming, rawFrameMs, (dtFixed) => {
       const tAi0 = performance.now();
       for (const ai of aiControllers) {
@@ -1325,7 +1359,7 @@ async function bootstrap() {
       }
       aiAccMs += performance.now() - tAi0;
       physics.stepFixed(dtFixed);
-    });
+    }, stepOpts);
     const phyTotalMs = performance.now() - tPhyStart;
     const phyElapsedMs = Math.max(0, phyTotalMs - aiAccMs);
     smoothedAiMs = smoothedAiMs * 0.85 + aiAccMs * 0.15;
@@ -1442,6 +1476,7 @@ async function bootstrap() {
 
       engine.camera.updateMatrixWorld();
       _listenerRight.setFromMatrixColumn(engine.camera.matrixWorld, 0);
+      _camFwd.setFromMatrixColumn(engine.camera.matrixWorld, 2).negate();
       audio.updateAiVehicles({
         active: isRacing || rState === RACE_STATES.COUNTDOWN,
         listenerPos: engine.camera.position,
@@ -1455,7 +1490,7 @@ async function bootstrap() {
       const standProx = Math.max(0, 1 - Math.min(dBowl, dMain) / 110);
       const crowdExcite = standProx * 0.85 + (hud.toastTimer > 0 ? 0.65 : 0.2);
       audio.updateCrowdAmbience({ active: isRacing || rState === RACE_STATES.COUNTDOWN, excitement: crowdExcite });
-      circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite, engine.camera.position);
+      circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite, engine.camera.position, _camFwd);
     }
 
     let trackDebug = null;
