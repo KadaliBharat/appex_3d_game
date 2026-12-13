@@ -92,9 +92,9 @@ export function createTireSmokeSystem(scene) {
     p.age = 0;
     p.kind = kind;
     if (kind === 'nitro_spark') {
-      p.life = 0.14 + Math.random() * 0.12;
-      p.size0 = 0.14;
-      p.size1 = 0.02;
+      p.life = 0.12 + Math.random() * 0.10;
+      p.size0 = 0.095;
+      p.size1 = 0.015;
     } else if (kind === 'spark') {
       p.life = 0.24 + Math.random() * 0.14;
       p.size0 = 0.24;
@@ -143,10 +143,10 @@ export function createTireSmokeSystem(scene) {
           );
         }
 
-        // Emit fast glowing incandescent sparks along active Nitro exhaust outlets
-        if (v.boosting && Array.isArray(v.spec?.exhaustOutlets) && (r.isPlayer || Math.random() < 0.65)) {
+        // Emit small occasional glowing sparks along active Nitro exhaust outlets
+        if (v.boosting && Array.isArray(v.spec?.exhaustOutlets) && (r.isPlayer || Math.random() < 0.45)) {
           for (let oi = 0; oi < v.spec.exhaustOutlets.length; oi += 1) {
-            if (Math.random() > 0.68) continue;
+            if (Math.random() > 0.26) continue;
             const out = v.spec.exhaustOutlets[oi];
             _rearOffset.set(out.x, out.y, out.z).applyQuaternion(q);
             _exhaustDir.set(out.dirX || 0, out.dirY || 0, out.dirZ ?? -1).normalize().applyQuaternion(q);

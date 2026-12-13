@@ -348,40 +348,51 @@ test('All 6 GT3 Cars: realistic ~120 km/h speed progression & speedometer displa
 });
 
 test('Nitro Exhaust Flames: all 6 cars ignite immediately on Nitro, flicker, and extinguish cleanly on release/depletion', async () => {
+  const expectedCounts = {
+    'bmw-m4-gt3': 4,
+    'ferrari-296-gt3': 2,
+    'lamborghini-huracan-gt3': 2,
+    'mercedes-amg-gt3': 2,
+    'bentley-continental-gt3': 2,
+    'ford-mustang-gt3': 2,
+  };
+
   for (const spec of SPORTS_CARS) {
     const car = createSportsCar(spec.id, { setup: getPresetSetup('balanced') });
     const outlets = car.userData?.exhaustMeshes || [];
+    assert.equal(outlets.length, expectedCounts[spec.id], `${spec.id} must match expected pipe count`);
     assert.equal(outlets.length, spec.exhaustOutlets.length, `${spec.id} must build an exhaust emitter per pipe`);
 
-    // Inactive at idle
-    updateCarVisual(car, { dt: 1 / 60, speed: 0, boosting: false, exhaustFlash: 0 });
+    // Inactive when Nitro is off (even if exhaustFlash > 0)
+    updateCarVisual(car, { dt: 1 / 60, speed: 30, boosting: false, exhaustFlash: 0.08 });
     for (const ex of outlets) {
       assert.equal(ex.visible, false, `${spec.id} exhaust flame must stay hidden when Nitro is inactive`);
-      assert.ok(ex.userData?.outerGrp && ex.userData?.coreGrp && ex.userData?.haloMesh, `${spec.id} emitter requires outer, core, and heat-halo layers`);
+      assert.ok(
+        ex.userData?.plumeGrp && ex.userData?.haloMesh && ex.userData?.shaderMat?.uniforms,
+        `${spec.id} emitter requires shader plume and heat halo layers`
+      );
     }
 
-    // Immediate ignition on Nitro activation
-    updateCarVisual(car, { dt: 0.05, speed: 5, boosting: true, exhaustFlash: 0.05 });
+    // Immediate ignition on Nitro activation (even from standstill)
+    updateCarVisual(car, { dt: 0.016, speed: 0, boosting: true, exhaustFlash: 0.05 });
     const scales = [];
     for (let f = 0; f < 4; f += 1) {
       updateCarVisual(car, { dt: 0.025, speed: 25 + f * 5, boosting: true, exhaustFlash: 0.05 });
       scales.push(outlets[0].scale.z);
       for (const ex of outlets) {
-        assert.equal(ex.visible, true, `${spec.id} exhaust flame must ignite while boosting`);
-        assert.ok(ex.scale.z > 0.7, `${spec.id} exhaust flame scale.z expected > 0.7 (got ${ex.scale.z})`);
-        assert.ok((ex.userData.coreMat?.opacity || 0) > 0.65, `${spec.id} bright blue Mach core must glow while boosting`);
+        assert.equal(ex.visible, true, `${spec.id} exhaust flame must ignite immediately while boosting`);
+        assert.ok(ex.scale.z > 0.45, `${spec.id} exhaust flame scale.z expected > 0.45 (got ${ex.scale.z})`);
+        assert.ok((ex.userData.shaderMat.uniforms.uIntensity.value || 0) >= 0.65, `${spec.id} shader flame intensity must activate`);
       }
     }
     const maxS = Math.max(...scales);
     const minS = Math.min(...scales);
-    assert.ok(maxS > minS, `${spec.id} flame length must flicker naturally across frames (${minS.toFixed(3)}..${maxS.toFixed(3)})`);
+    assert.ok(maxS > minS, `${spec.id} flame length must vary naturally across frames (${minS.toFixed(3)}..${maxS.toFixed(3)})`);
 
-    // Clean shutoff on release
-    for (let f = 0; f < 8; f += 1) {
-      updateCarVisual(car, { dt: 0.02, speed: 30, boosting: false, exhaustFlash: 0 });
-    }
+    // Immediate clean shutoff on single-frame release
+    updateCarVisual(car, { dt: 1 / 60, speed: 30, boosting: false, exhaustFlash: 0 });
     for (const ex of outlets) {
-      assert.equal(ex.visible, false, `${spec.id} exhaust flame must extinguish completely after Nitro release`);
+      assert.equal(ex.visible, false, `${spec.id} exhaust flame must extinguish immediately when Nitro stops`);
     }
   }
 

@@ -11,13 +11,13 @@ import { sampleTerrainHillHeight, seededRand } from './circuitData.js';
 
 export const TREE_SPECIES = ATLAS_SPECIES_ORDER;
 export const LOD_THRESHOLDS = Object.freeze({
-  lod0Max: 135,
-  lod1Max: 270,
-  lod2Max: 440,
-  shadowMax: 72,
-  bushMax: 220,
-  grassMax: 145,
-  hysteresis: 16,
+  lod0Max: 85,
+  lod1Max: 185,
+  lod2Max: 330,
+  shadowMax: 52,
+  bushMax: 135,
+  grassMax: 95,
+  hysteresis: 14,
 });
 
 const _tmpTan = new THREE.Vector3();
@@ -703,9 +703,10 @@ let _forestPreloadPromise = null;
 function applyWindShader(
   material,
   windUniforms,
-  { swayAmp = 0.095, flutterAmp = 0.048, isLeafMaterial = false, isDepth = false, key = 'leaf' } = {}
+  { swayAmp = 0.095, flutterAmp = 0.048, isLeafMaterial = false, isDepth = false, preserveVertexColors = false, key = 'leaf' } = {}
 ) {
-  material.customProgramCacheKey = () => `apex-wind-inst-${key}-${isLeafMaterial ? 'l' : 'b'}-${isDepth ? 'd' : 's'}`;
+  material.customProgramCacheKey = () =>
+    `apex-wind-inst-${key}-${isLeafMaterial ? 'l' : 'b'}-${isDepth ? 'd' : 's'}-${preserveVertexColors ? 'v' : 'm'}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniforms.uWindTime;
     shader.uniforms.uWindStrength = windUniforms.uWindStrength;
@@ -742,7 +743,7 @@ function applyWindShader(
         #endif
         `
       );
-      if (shader.fragmentShader.includes('#include <map_fragment>')) {
+      if (!preserveVertexColors && shader.fragmentShader.includes('#include <map_fragment>')) {
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <map_fragment>',
           `
@@ -762,8 +763,8 @@ function applyWindShader(
 /**
  * Configures a single camera-facing Y-axis cylindrical billboard shader for LOD3 distant trees (0 X-cross seams).
  */
-function applyBillboardImpostorShader(material, windUniforms) {
-  material.customProgramCacheKey = () => 'apex-lod3-billboard-v2';
+function applyBillboardImpostorShader(material, windUniforms, { isSand3DAtlas = false } = {}) {
+  material.customProgramCacheKey = () => `apex-lod3-billboard-${isSand3DAtlas ? 's3d' : 'v2'}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniforms.uWindTime;
     shader.uniforms.uWindStrength = windUniforms.uWindStrength;
@@ -817,7 +818,12 @@ function applyBillboardImpostorShader(material, windUniforms) {
     if (shader.fragmentShader.includes('#include <map_fragment>')) {
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <map_fragment>',
+        isSand3DAtlas
+          ? `
+        #include <map_fragment>
+        diffuseColor.a = clamp(diffuseColor.a * 1.15, 0.0, 1.0);
         `
+          : `
         #include <map_fragment>
         // Counteract studio-baked grey wash in tree_impostor_atlas so distant LOD3 matches sunlit LOD0-2 greens & barks
         diffuseColor.a = clamp(diffuseColor.a * 1.18, 0.0, 1.0);
@@ -939,49 +945,72 @@ function parseTreeGlbScene(gltf, sp, manifestMeta) {
   const lod0TrunkGeo = pickLod(sortedTrunks, 0);
   const lod0CrownGeo = pickLod(sortedCrowns, 0);
 
+  const hasBarkVertexColors = Boolean(lod0TrunkGeo?.attributes?.color);
+  const hasLeafVertexColors = Boolean(lod0CrownGeo?.attributes?.color);
+  const isSand3DOpaqueBark = !barkMap && hasBarkVertexColors;
+  const isSand3DOpaqueCrown = !leafMap && hasLeafVertexColors;
+
   const trunkMat = applyWindShader(
     new THREE.MeshStandardMaterial({
       map: barkMap,
       normalMap: barkNormal,
       normalScale: new THREE.Vector2(1.05, 1.05),
-      color: SPECIES_BARK_TINT[sp] ?? 0xe0d6c8,
+      color: isSand3DOpaqueBark ? 0xffffff : (SPECIES_BARK_TINT[sp] ?? 0xe0d6c8),
       roughness: 0.94,
       metalness: 0.0,
-      vertexColors: Boolean(lod0TrunkGeo?.attributes?.color),
+      vertexColors: hasBarkVertexColors,
       envMapIntensity: 0.22,
     }),
     SHARED_WIND_UNIFORMS,
-    { swayAmp: 0.085, flutterAmp: 0.0, isLeafMaterial: false, key: `glb-bark-${sp}` }
+    { swayAmp: 0.085, flutterAmp: 0.0, isLeafMaterial: false, preserveVertexColors: isSand3DOpaqueBark, key: `glb-bark-${sp}` }
   );
 
-  const leafAlphaCut = sp === 'birch' || sp === 'pine' || sp === 'acacia' ? 0.28 : 0.32;
+  const leafAlphaCut = leafMap ? (sp === 'birch' || sp === 'pine' || sp === 'acacia' ? 0.28 : 0.32) : 0;
   const crownMat = applyWindShader(
-    new THREE.MeshPhysicalMaterial({
-      map: leafMap,
-      color: SPECIES_LEAF_TINT[sp] ?? 0xcbe296,
-      alphaTest: leafAlphaCut,
-      transparent: false,
-      side: THREE.DoubleSide,
-      roughness: 0.90,
-      metalness: 0.0,
-      specularIntensity: 0.06,
-      vertexColors: Boolean(lod0CrownGeo?.attributes?.color),
-      envMapIntensity: 0.26,
-    }),
+    isSand3DOpaqueCrown
+      ? new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          transparent: false,
+          side: THREE.DoubleSide,
+          roughness: 0.92,
+          metalness: 0.0,
+          vertexColors: true,
+          envMapIntensity: 0.34,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          map: leafMap,
+          color: SPECIES_LEAF_TINT[sp] ?? 0xcbe296,
+          alphaTest: leafAlphaCut,
+          transparent: false,
+          side: THREE.DoubleSide,
+          roughness: 0.90,
+          metalness: 0.0,
+          specularIntensity: 0.06,
+          vertexColors: hasLeafVertexColors,
+          envMapIntensity: 0.26,
+        }),
     SHARED_WIND_UNIFORMS,
-    { swayAmp: sp === 'cypress' ? 0.065 : 0.095, flutterAmp: 0.052, isLeafMaterial: true, key: `glb-leaf-${sp}` }
+    {
+      swayAmp: sp === 'cypress' ? 0.065 : 0.095,
+      flutterAmp: 0.052,
+      isLeafMaterial: true,
+      preserveVertexColors: isSand3DOpaqueCrown,
+      key: `glb-leaf-${sp}`,
+    }
   );
 
-  const crownDepthMat = applyWindShader(
-    new THREE.MeshDepthMaterial({
-      depthPacking: THREE.RGBADepthPacking,
-      map: leafMap,
-      alphaTest: leafAlphaCut + 0.04,
-      side: THREE.DoubleSide,
-    }),
-    SHARED_WIND_UNIFORMS,
-    { swayAmp: sp === 'cypress' ? 0.065 : 0.095, flutterAmp: 0.052, isLeafMaterial: true, isDepth: true, key: `glb-depth-${sp}` }
-  );
+  const crownDepthMat = leafMap
+    ? applyWindShader(
+        new THREE.MeshDepthMaterial({
+          depthPacking: THREE.RGBADepthPacking,
+          map: leafMap,
+          alphaTest: leafAlphaCut + 0.04,
+          side: THREE.DoubleSide,
+        }),
+        SHARED_WIND_UNIFORMS,
+        { swayAmp: sp === 'cypress' ? 0.065 : 0.095, flutterAmp: 0.052, isLeafMaterial: true, isDepth: true, key: `glb-depth-${sp}` }
+      )
+    : undefined;
 
   const lods = [0, 1, 2].map((i) => ({
     trunkGeo: pickLod(sortedTrunks, i),
@@ -1012,35 +1041,54 @@ function parsePlantGlbScene(gltf, id) {
   const srcMat = Array.isArray(targetMesh.material) ? targetMesh.material[0] : targetMesh.material;
   const map = configureTextureQuality(srcMat?.map, true);
   const normalMap = configureTextureQuality(srcMat?.normalMap, false);
-  const hasAlpha = Boolean(srcMat && (srcMat.transparent || srcMat.alphaTest > 0 || id !== 'grass_medium_01'));
+  const hasVertexColors = Boolean(geo.attributes.color);
+  const isSand3DOpaque = !map && hasVertexColors;
+  const hasAlpha = Boolean(map && srcMat && (srcMat.transparent || srcMat.alphaTest > 0 || id !== 'grass_medium_01'));
   const isShrub = id.startsWith('shrub');
-  if (isShrub) {
+  if (isShrub && !isSand3DOpaque) {
     geo.computeBoundingBox();
     if (geo.boundingBox) {
       geo.translate(0, -geo.boundingBox.min.y - 0.14, 0);
       geo.computeBoundingSphere();
     }
+  } else if (isSand3DOpaque) {
+    geo.computeBoundingBox();
+    if (geo.boundingBox && geo.boundingBox.min.y < -0.02) {
+      geo.translate(0, -geo.boundingBox.min.y - 0.015, 0);
+      geo.computeBoundingSphere();
+    }
   }
 
   const mat = applyWindShader(
-    new THREE.MeshPhysicalMaterial({
-      map,
-      normalMap,
-      color: new THREE.Color(PLANT_LEAF_TINT[id] ?? 0xbcd88a),
-      alphaTest: hasAlpha ? 0.32 : 0,
-      transparent: false,
-      side: THREE.DoubleSide,
-      roughness: 0.88,
-      metalness: 0.0,
-      specularIntensity: 0.06,
-      vertexColors: Boolean(geo.attributes.color),
-      envMapIntensity: 0.24,
-    }),
+    isSand3DOpaque
+      ? new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          transparent: false,
+          side: THREE.DoubleSide,
+          roughness: 0.90,
+          metalness: 0.0,
+          vertexColors: true,
+          envMapIntensity: 0.30,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          map,
+          normalMap,
+          color: new THREE.Color(PLANT_LEAF_TINT[id] ?? 0xbcd88a),
+          alphaTest: hasAlpha ? 0.32 : 0,
+          transparent: false,
+          side: THREE.DoubleSide,
+          roughness: 0.88,
+          metalness: 0.0,
+          specularIntensity: 0.06,
+          vertexColors: hasVertexColors,
+          envMapIntensity: 0.24,
+        }),
     SHARED_WIND_UNIFORMS,
     {
       swayAmp: id === 'grass_medium_01' ? 0.13 : 0.045,
       flutterAmp: id === 'grass_medium_01' ? 0.08 : 0.038,
       isLeafMaterial: isShrub,
+      preserveVertexColors: isSand3DOpaque,
       key: `glb-plant-${id}`,
     }
   );
@@ -1049,6 +1097,35 @@ function parsePlantGlbScene(gltf, id) {
 
 export function hasLoadedForestAssets() {
   return Boolean(_forestAssetCache);
+}
+
+export function getLoadedPropAsset(id) {
+  return _forestAssetCache?.props?.[id] || null;
+}
+
+function parsePropGlbScene(gltf, id) {
+  gltf.scene.updateMatrixWorld(true);
+  let targetMesh = null;
+  gltf.scene.traverse((obj) => {
+    if (!targetMesh && obj.isMesh && obj.geometry) {
+      targetMesh = obj;
+    }
+  });
+  if (!targetMesh) return null;
+  const geo = bakeWorldGeo(targetMesh);
+  if (geo.attributes.color_1 && geo.attributes.color_1.count === geo.attributes.position.count) {
+    geo.setAttribute('color', geo.attributes.color_1);
+  }
+  const srcMat = Array.isArray(targetMesh.material) ? targetMesh.material[0] : targetMesh.material;
+  const isRock = id.startsWith('rock');
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: Boolean(geo.attributes.color),
+    roughness: isRock ? 0.92 : (typeof srcMat?.roughness === 'number' ? srcMat.roughness : 0.65),
+    metalness: typeof srcMat?.metalness === 'number' ? srcMat.metalness : 0.05,
+    envMapIntensity: isRock ? 0.30 : 0.38,
+  });
+  return { geo, mat };
 }
 
 /**
@@ -1103,7 +1180,21 @@ export async function preloadForestAssets(onProgress = null) {
         })
       );
 
-      _forestAssetCache = { species, plants, impostorAtlasTex, manifest, isPreloaded: true };
+      const propIds = ['rock_01', 'rock_02', 'track_barrier', 'marshal_booth', 'grandstand_prop'];
+      const props = {};
+      await Promise.all(
+        propIds.map(async (prId) => {
+          try {
+            const gltf = await gltfLoader.loadAsync(`./models/props/${prId}.glb`);
+            const parsed = parsePropGlbScene(gltf, prId);
+            if (parsed) props[prId] = parsed;
+          } catch {
+            // Optional prop fallback handled gracefully by environmentScenery
+          }
+        })
+      );
+
+      _forestAssetCache = { species, plants, props, impostorAtlasTex, manifest, isPreloaded: true };
       return _forestAssetCache;
     } catch (err) {
       console.warn('Forest GLB asset preload failed; using fallback procedural trees:', err);
@@ -1349,19 +1440,32 @@ export function buildRealisticForestEnvironment(
   const baseQuadGeo = buildImpostorGeometry(1.0, 1.0);
   trackedGeos.push(baseQuadGeo);
 
+  const isSand3DAtlas = Boolean(assetPack.manifest?.sand3d);
   const impostorMat = applyBillboardImpostorShader(
-    new THREE.MeshPhysicalMaterial({
-      map: assetPack.impostorAtlasTex,
-      color: 0xffffff,
-      alphaTest: 0.36,
-      transparent: false,
-      side: THREE.FrontSide,
-      roughness: 0.94,
-      metalness: 0.0,
-      specularIntensity: 0.04,
-      envMapIntensity: 0.20,
-    }),
-    SHARED_WIND_UNIFORMS
+    isSand3DAtlas
+      ? new THREE.MeshStandardMaterial({
+          map: assetPack.impostorAtlasTex,
+          color: 0xffffff,
+          alphaTest: 0.36,
+          transparent: false,
+          side: THREE.FrontSide,
+          roughness: 0.94,
+          metalness: 0.0,
+          envMapIntensity: 0.32,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          map: assetPack.impostorAtlasTex,
+          color: 0xffffff,
+          alphaTest: 0.36,
+          transparent: false,
+          side: THREE.FrontSide,
+          roughness: 0.94,
+          metalness: 0.0,
+          specularIntensity: 0.04,
+          envMapIntensity: 0.20,
+        }),
+    SHARED_WIND_UNIFORMS,
+    { isSand3DAtlas }
   );
   trackedMats.push(impostorMat);
 
@@ -1535,8 +1639,8 @@ export function buildRealisticForestEnvironment(
     }
   }
 
-  // Coarse 300m spatial grid keeps total scene draw calls compact (~75-135 DC) while enabling smooth 4-tier LOD + frustum culling
-  const CELL_SIZE = 300;
+  // Compact 240m spatial grid keeps draw calls low (~90-160 DC) while tightly limiting active LOD0 triangle count
+  const CELL_SIZE = 240;
   const cellsMap = new Map();
   const getOrCreateCell = (x, z) => {
     const cx = Math.round(x / CELL_SIZE);

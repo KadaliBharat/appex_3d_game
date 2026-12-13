@@ -8,7 +8,7 @@ import {
   createSponsorBannerTexture,
 } from './pbrTextures.js';
 import { sampleTerrainHillHeight, seededRand } from './circuitData.js';
-import { buildRealisticForestEnvironment } from './forestEnvironment.js';
+import { buildRealisticForestEnvironment, getLoadedPropAsset } from './forestEnvironment.js';
 
 function isPointClearOfOtherSegments(bx, bz, sampleIdx, samples, minClearDist = 20, minIdxGap = 16) {
   const minD2 = minClearDist * minClearDist;
@@ -626,45 +626,164 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
     },
   });
 
-  // Stratified Granite / Limestone Hillside Boulder Outcrops (spatial grid frustum culled)
+  // Stratified Granite / Limestone Hillside Boulder Outcrops (Sand3D GLBs when loaded, procedural fallback for headless tests)
   let rockTex = null;
   if (validRocks.length > 0) {
-    const rockGeo = buildRockAssetGeometry();
-    rockTex = createRockTexture(256);
-    const rockMat = new THREE.MeshStandardMaterial({
-      map: rockTex,
-      vertexColors: true,
-      roughness: 0.92,
-      metalness: 0.04,
-      envMapIntensity: 0.28,
-    });
-    const rockTints = [new THREE.Color(0x9a9488), new THREE.Color(0xaba496), new THREE.Color(0x888378)];
-    const rockMap = new Map();
-    for (const r of validRocks) {
-      const key = `${Math.round(r.x / 580)},${Math.round(r.z / 580)}`;
-      let list = rockMap.get(key);
-      if (!list) {
-        list = [];
-        rockMap.set(key, list);
-      }
-      list.push(r);
-    }
-    for (const bucket of rockMap.values()) {
-      const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, bucket.length);
-      bucket.forEach((r, idx) => {
-        dummy.position.set(r.x, r.y, r.z);
-        dummy.rotation.set(r.rot * 0.25, r.rot, r.rot * 0.15);
-        dummy.scale.set(r.sx, r.sy, r.sz);
-        dummy.updateMatrix();
-        rockInst.setMatrixAt(idx, dummy.matrix);
-        rockInst.setColorAt(idx, rockTints[Math.floor((r.tint || 0) * rockTints.length) % rockTints.length]);
+    const s3dRock1 = getLoadedPropAsset('rock_01');
+    const s3dRock2 = getLoadedPropAsset('rock_02');
+    const rockTints = [new THREE.Color(0xb2aca0), new THREE.Color(0xc2bbb0), new THREE.Color(0x9e988d)];
+
+    if (s3dRock1 && s3dRock2) {
+      const rockVariants = [s3dRock1, s3dRock2];
+      const rockBuckets = new Map();
+      validRocks.forEach((r, idx) => {
+        const vIdx = idx % 2;
+        const cellKey = `${vIdx}:${Math.round(r.x / 520)},${Math.round(r.z / 520)}`;
+        let entry = rockBuckets.get(cellKey);
+        if (!entry) {
+          entry = { vIdx, items: [] };
+          rockBuckets.set(cellKey, entry);
+        }
+        entry.items.push(r);
       });
-      rockInst.instanceMatrix.needsUpdate = true;
-      if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
-      rockInst.receiveShadow = true;
-      rockInst.computeBoundingSphere();
-      rockInst.frustumCulled = true;
-      group.add(rockInst);
+      for (const { vIdx, items } of rockBuckets.values()) {
+        const asset = rockVariants[vIdx];
+        const rockInst = new THREE.InstancedMesh(asset.geo, asset.mat, items.length);
+        items.forEach((r, idx) => {
+          dummy.position.set(r.x, r.y + 0.24, r.z);
+          dummy.rotation.set(r.rot * 0.14, r.rot, r.rot * 0.10);
+          dummy.scale.set(r.sx * 0.92, r.sy * 0.92, r.sz * 0.92);
+          dummy.updateMatrix();
+          rockInst.setMatrixAt(idx, dummy.matrix);
+          rockInst.setColorAt(idx, rockTints[Math.floor((r.tint || 0) * rockTints.length) % rockTints.length]);
+        });
+        rockInst.instanceMatrix.needsUpdate = true;
+        if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
+        rockInst.receiveShadow = true;
+        rockInst.computeBoundingSphere();
+        rockInst.frustumCulled = true;
+        group.add(rockInst);
+      }
+    } else {
+      const rockGeo = buildRockAssetGeometry();
+      rockTex = createRockTexture(256);
+      const rockMat = new THREE.MeshStandardMaterial({
+        map: rockTex,
+        vertexColors: true,
+        roughness: 0.92,
+        metalness: 0.04,
+        envMapIntensity: 0.28,
+      });
+      const rockMap = new Map();
+      for (const r of validRocks) {
+        const key = `${Math.round(r.x / 580)},${Math.round(r.z / 580)}`;
+        let list = rockMap.get(key);
+        if (!list) {
+          list = [];
+          rockMap.set(key, list);
+        }
+        list.push(r);
+      }
+      for (const bucket of rockMap.values()) {
+        const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, bucket.length);
+        bucket.forEach((r, idx) => {
+          dummy.position.set(r.x, r.y, r.z);
+          dummy.rotation.set(r.rot * 0.25, r.rot, r.rot * 0.15);
+          dummy.scale.set(r.sx, r.sy, r.sz);
+          dummy.updateMatrix();
+          rockInst.setMatrixAt(idx, dummy.matrix);
+          rockInst.setColorAt(idx, rockTints[Math.floor((r.tint || 0) * rockTints.length) % rockTints.length]);
+        });
+        rockInst.instanceMatrix.needsUpdate = true;
+        if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
+        rockInst.receiveShadow = true;
+        rockInst.computeBoundingSphere();
+        rockInst.frustumCulled = true;
+        group.add(rockInst);
+      }
+    }
+  }
+
+  // Sand3D Motorsport Trackside Props (track_barrier, marshal_booth, grandstand_prop) safely outside guardrails
+  const barrierProp = getLoadedPropAsset('track_barrier');
+  const boothProp = getLoadedPropAsset('marshal_booth');
+  const standProp = getLoadedPropAsset('grandstand_prop');
+  if (barrierProp || boothProp || standProp) {
+    const placeTracksideInstanced = (asset, spots, { castShadow = false } = {}) => {
+      if (!asset || !spots.length) return;
+      const inst = new THREE.InstancedMesh(asset.geo, asset.mat, spots.length);
+      spots.forEach((sp, idx) => {
+        dummy.position.set(sp.x, sp.y, sp.z);
+        dummy.rotation.set(0, sp.yaw, 0);
+        dummy.scale.set(sp.scale || 1, sp.scale || 1, sp.scale || 1);
+        dummy.updateMatrix();
+        inst.setMatrixAt(idx, dummy.matrix);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      inst.castShadow = castShadow;
+      inst.receiveShadow = true;
+      inst.computeBoundingSphere();
+      inst.frustumCulled = true;
+      group.add(inst);
+    };
+
+    if (barrierProp) {
+      const barrierSpots = [];
+      for (let i = 4; i < samples.length && barrierSpots.length < 30; i += 6) {
+        const s = samples[i];
+        const curv = s.signedCurvature || 0;
+        if (Math.abs(curv) < 0.014) continue;
+        const side = curv > 0 ? -1 : 1;
+        const bhw = s.getBarrierHalfWidth ? s.getBarrierHalfWidth(side) : 14;
+        const off = bhw + 1.85;
+        const bx = s.point.x + s.right.x * side * off;
+        const bz = s.point.z + s.right.z * side * off;
+        if (isExcludedFacilityFootprint(bx, bz, preset)) continue;
+        if (!isPointClearOfOtherSegments(bx, bz, i, samples, bhw + 1.4, 3)) continue;
+        const by = (getTerrainOnlyHeightAt ? getTerrainOnlyHeightAt(bx, bz) : s.point.y) - 0.05;
+        const tan = s.flatTangent || s.tangent || { x: 1, z: 0 };
+        const yaw = Math.atan2(-tan.z, tan.x);
+        barrierSpots.push({ x: bx, y: by, z: bz, yaw });
+      }
+      placeTracksideInstanced(barrierProp, barrierSpots);
+    }
+
+    if (boothProp) {
+      const boothSpots = [];
+      const bStep = Math.max(10, Math.floor(samples.length / 14));
+      for (let i = 8; i < samples.length && boothSpots.length < 14; i += bStep) {
+        const s = samples[i];
+        const side = boothSpots.length % 2 === 0 ? 1 : -1;
+        const bhw = s.getBarrierHalfWidth ? s.getBarrierHalfWidth(side) : 14;
+        const off = bhw + 4.4;
+        const bx = s.point.x + s.right.x * side * off;
+        const bz = s.point.z + s.right.z * side * off;
+        if (isExcludedFacilityFootprint(bx, bz, preset)) continue;
+        if (!isPointClearOfOtherSegments(bx, bz, i, samples, bhw + 3.4, 3)) continue;
+        const by = (getTerrainOnlyHeightAt ? getTerrainOnlyHeightAt(bx, bz) : s.point.y) - 0.06;
+        const yaw = Math.atan2(-s.right.x * side, -s.right.z * side);
+        boothSpots.push({ x: bx, y: by, z: bz, yaw });
+      }
+      placeTracksideInstanced(boothProp, boothSpots);
+    }
+
+    if (standProp) {
+      const standSpots = [];
+      const gStep = Math.max(18, Math.floor(samples.length / 6));
+      for (let i = 14; i < samples.length && standSpots.length < 6; i += gStep) {
+        const s = samples[i];
+        const side = standSpots.length % 2 === 0 ? 1 : -1;
+        const bhw = s.getBarrierHalfWidth ? s.getBarrierHalfWidth(side) : 14;
+        const off = bhw + 13.5;
+        const sx = s.point.x + s.right.x * side * off;
+        const sz = s.point.z + s.right.z * side * off;
+        if (isExcludedFacilityFootprint(sx, sz, preset)) continue;
+        if (!isPointClearOfOtherSegments(sx, sz, i, samples, bhw + 10.5, 4)) continue;
+        const sy = (getTerrainOnlyHeightAt ? getTerrainOnlyHeightAt(sx, sz) : s.point.y) - 0.08;
+        const yaw = Math.atan2(-s.right.x * side, -s.right.z * side);
+        standSpots.push({ x: sx, y: sy, z: sz, yaw, scale: 1.15 });
+      }
+      placeTracksideInstanced(standProp, standSpots);
     }
   }
 

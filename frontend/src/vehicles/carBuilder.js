@@ -5,8 +5,6 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { SPORTS_CARS, getCarSpec } from './carSpecs.js';
 import {
   createBrakeRotorTextures,
-  createExhaustCoreTexture,
-  createExhaustFlameTexture,
   createHeadlightBeamTexture,
   createScratchDecalTexture,
   createTireSurfaceNormalMap,
@@ -794,55 +792,117 @@ function mergeStaticBodyMeshes(bodyPivot, dynamicPivots) {
   }
 }
 
+const EXHAUST_VERT_SHADER = /* glsl */ `
+uniform float uTime;
+uniform float uSeed;
+varying vec2 vUv;
+
+void main() {
+  vUv = uv;
+  vec3 pos = position;
+  float t = clamp(uv.y, 0.0, 1.0);
+  // Keep nozzle base locked to exhaust mouth; progressively taper and whip downstream
+  float taper = mix(1.0, 0.30, pow(t, 0.72));
+  pos.xy *= taper;
+  float whipPow = pow(t, 1.25);
+  float w1 = sin(t * 9.5 - uTime * 34.0 + uSeed);
+  float w2 = cos(t * 15.0 - uTime * 47.0 + uSeed * 1.7);
+  pos.x += (w1 * 0.026 + w2 * 0.014) * whipPow;
+  pos.y += (w2 * 0.022 - w1 * 0.013) * whipPow;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+}
+`;
+
+const EXHAUST_FRAG_SHADER = /* glsl */ `
+uniform float uTime;
+uniform float uIntensity;
+uniform float uSeed;
+varying vec2 vUv;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm2(vec2 p) {
+  return 0.62 * vnoise(p) + 0.38 * vnoise(p * 2.13 + vec2(4.7, 1.9));
+}
+
+void main() {
+  float t = clamp(vUv.y, 0.0, 1.0);
+  float rad = clamp(abs(vUv.x - 0.5) * 2.0, 0.0, 1.0);
+
+  float n1 = fbm2(vec2(vUv.x * 3.8 + uSeed, t * 3.6 - uTime * 22.0));
+  float n2 = fbm2(vec2(vUv.x * 6.4 - uSeed * 0.7, t * 6.0 - uTime * 34.0));
+  float turb = n1 * 0.64 + n2 * 0.36;
+
+  float entryFade = smoothstep(0.0, 0.08, t);
+  float lenMask = 1.0 - smoothstep(0.30, 0.98, t + (turb - 0.5) * 0.44);
+  float widthEnv = mix(0.90, 0.28, pow(t, 0.75)) + (turb - 0.48) * 0.26;
+  float radialMask = 1.0 - smoothstep(0.08, max(0.18, widthEnv), rad + (n2 - 0.5) * 0.16);
+  float bodyAlpha = entryFade * lenMask * radialMask;
+
+  // Subtle blue hydrocarbon tint right near nozzle outlet
+  float blueZone = smoothstep(0.25, 0.02, t) * entryFade * (1.0 - rad * 0.45);
+  vec3 colBlue = vec3(0.24, 0.54, 1.0);
+
+  // Bright yellow-white incandescent inner core + fiery orange outer flame
+  float coreMask = smoothstep(0.58, 0.05, rad + t * 0.42 + (0.5 - n1) * 0.20) * smoothstep(0.75, 0.05, t);
+  vec3 colOuter = mix(vec3(1.0, 0.40, 0.04), vec3(0.86, 0.16, 0.01), smoothstep(0.20, 0.90, t));
+  vec3 col = mix(colOuter, vec3(1.0, 0.84, 0.26), smoothstep(0.14, 0.62, coreMask));
+  col = mix(col, vec3(1.0, 0.97, 0.84), smoothstep(0.52, 0.90, coreMask));
+  col = mix(col, colBlue, blueZone * 0.46);
+
+  float alpha = clamp(bodyAlpha * (0.68 + 0.44 * turb) * uIntensity, 0.0, 1.0);
+  gl_FragColor = vec4(col * alpha, alpha);
+}
+`;
+
+const NOZZLE_HALO_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const NOZZLE_HALO_FRAG = /* glsl */ `
+uniform float uIntensity;
+varying vec2 vUv;
+void main() {
+  float d = length(vUv - vec2(0.5)) * 2.0;
+  float glow = exp(-d * d * 4.5) * (1.0 - smoothstep(0.65, 1.0, d));
+  vec3 col = mix(vec3(0.32, 0.58, 1.0), vec3(1.0, 0.88, 0.55), exp(-d * d * 6.0));
+  float a = clamp(glow * 0.55 * uIntensity, 0.0, 1.0);
+  gl_FragColor = vec4(col * a, a);
+}
+`;
+
 /**
- * Attaches multi-layer afterfire emitters (outer plume, electric-blue Mach core,
- * and nozzle heat halo) directly at each outlet defined in `spec.exhaustOutlets`.
+ * Attaches shader-driven volumetric racing afterfire emitters directly at each
+ * vehicle-specific outlet defined in `spec.exhaustOutlets`.
  */
 function attachExhaustEmitters(spec, bodyPivot, exhaustMeshes) {
   if (!Array.isArray(spec.exhaustOutlets) || spec.exhaustOutlets.length === 0) return;
 
-  const flameTex = createExhaustFlameTexture(128);
-  const coreTex = createExhaustCoreTexture(128);
-  const outerMat = new THREE.MeshBasicMaterial({
-    map: flameTex || null,
-    color: 0xffdfb0,
-    transparent: true,
-    opacity: 0.9,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    toneMapped: false,
-  });
-  const coreMat = new THREE.MeshBasicMaterial({
-    map: coreTex || null,
-    color: 0xbfeaff,
-    transparent: true,
-    opacity: 0.96,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    toneMapped: false,
-  });
-  const haloMat = new THREE.MeshBasicMaterial({
-    map: coreTex || flameTex || null,
-    color: 0xffaa55,
-    transparent: true,
-    opacity: 0.38,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    toneMapped: false,
-  });
+  // Contoured segmented ribbon geometry locked cleanly at pipe nozzle (z = 0 -> +0.58)
+  const plumeGeo = new THREE.PlaneGeometry(0.24, 0.58, 4, 10);
+  plumeGeo.rotateX(Math.PI * 0.5);
+  plumeGeo.translate(0, 0, 0.29);
 
-  const outerGeo = new THREE.PlaneGeometry(0.28, 0.72);
-  outerGeo.rotateX(Math.PI * 0.5);
-  outerGeo.translate(0, 0, 0.36);
-
-  const coreGeo = new THREE.PlaneGeometry(0.17, 0.44);
-  coreGeo.rotateX(Math.PI * 0.5);
-  coreGeo.translate(0, 0, 0.22);
-
-  const haloGeo = new THREE.PlaneGeometry(0.22, 0.22);
+  const haloGeo = new THREE.PlaneGeometry(0.18, 0.18);
 
   spec.exhaustOutlets.forEach((out, idx) => {
     const exGrp = new THREE.Group();
@@ -854,32 +914,54 @@ function attachExhaustEmitters(spec, bodyPivot, exhaustMeshes) {
       out.z + (out.dirZ ?? -1)
     );
 
-    const outerGrp = new THREE.Group();
-    for (let k = 0; k < 3; k++) {
-      const p = new THREE.Mesh(outerGeo, outerMat);
-      p.rotation.z = (k * Math.PI) / 3;
-      outerGrp.add(p);
-    }
+    const seed = idx * 7.31 + (spec.id?.length || 5) * 1.13;
+    const shaderMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: 0 },
+        uSeed: { value: seed },
+      },
+      vertexShader: EXHAUST_VERT_SHADER,
+      fragmentShader: EXHAUST_FRAG_SHADER,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
 
-    const coreGrp = new THREE.Group();
-    for (let k = 0; k < 2; k++) {
-      const c = new THREE.Mesh(coreGeo, coreMat);
-      c.rotation.z = k * (Math.PI * 0.5) + 0.4;
-      coreGrp.add(c);
+    const haloMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uIntensity: { value: 0 },
+      },
+      vertexShader: NOZZLE_HALO_VERT,
+      fragmentShader: NOZZLE_HALO_FRAG,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+
+    const plumeGrp = new THREE.Group();
+    for (let k = 0; k < 4; k++) {
+      const fin = new THREE.Mesh(plumeGeo, shaderMat);
+      fin.rotation.z = (k * Math.PI) / 4;
+      plumeGrp.add(fin);
     }
 
     const haloMesh = new THREE.Mesh(haloGeo, haloMat);
-    haloMesh.position.z = 0.04;
+    haloMesh.position.z = 0.025;
 
-    exGrp.add(outerGrp, coreGrp, haloMesh);
+    exGrp.add(plumeGrp, haloMesh);
+    const baseScale = out.scale ?? 0.78;
     exGrp.userData = {
-      outerGrp,
-      coreGrp,
+      plumeGrp,
       haloMesh,
-      outerMat,
-      coreMat,
+      shaderMat,
       haloMat,
-      phaseOffset: idx * 2.31,
+      baseScale,
+      phaseOffset: idx * 2.37,
     };
     exGrp.visible = false;
     bodyPivot.add(exGrp);
@@ -1163,7 +1245,6 @@ export function updateCarVisual(
     headlightsOn = true,
     sunsetMode = false,
     brakeTemp = 0,
-    exhaustFlash = 0,
     boosting = false,
     damage = 0,
     wheelRotations = null,
@@ -1258,19 +1339,18 @@ export function updateCarVisual(
     dmat.emissiveIntensity = heatGlow;
   }
 
-  // Nitro continuous multi-stage afterfire + brief gearshift overrun pops
+  // Nitro exhaust afterfire: strictly synchronized with active boost, immediate shutoff
   if (boosting) {
-    d.nitroLevel = Math.min(1, (d.nitroLevel || 0) + dt * 24);
+    d.nitroLevel = Math.min(1, Math.max(0.72, (d.nitroLevel || 0) + dt * 26));
   } else {
-    d.nitroLevel = Math.max(0, (d.nitroLevel || 0) - dt * 18);
+    d.nitroLevel = 0;
   }
 
   const nitroLevel = d.nitroLevel;
-  const popLevel = Math.min(1, Math.max(0, exhaustFlash * 10));
-  const showFlame = nitroLevel > 0.02 || exhaustFlash > 0.005;
+  const showFlame = Boolean(boosting);
 
   if (d.exhaustMeshes?.length) {
-    const speedStretch = 1 + Math.min(0.28, Math.abs(speed) * 0.0045);
+    const speedStretch = 1 + Math.min(0.32, Math.abs(speed) * 0.005);
     const t = d.flickerClock;
     for (const ex of d.exhaustMeshes) {
       ex.visible = showFlame;
@@ -1278,51 +1358,26 @@ export function updateCarVisual(
 
       const ud = ex.userData;
       const ph = ud?.phaseOffset || 0;
-      // Rapid multi-harmonic racing afterfire flicker
-      const waveA = Math.sin(t * 94 + ph);
-      const waveB = Math.sin(t * 157 + ph * 1.7);
-      const waveC = Math.sin(t * 233 + ph * 0.6);
-      const pulse = 0.86 + waveA * 0.12 + waveB * 0.08 + waveC * 0.05;
+      const baseScale = ud?.baseScale ?? 0.78;
+      // Irregular multi-harmonic flicker & natural flame length pulsing
+      const waveA = Math.sin(t * 89 + ph);
+      const waveB = Math.sin(t * 151 + ph * 1.7);
+      const waveC = Math.sin(t * 239 + ph * 0.6);
+      const irregular = 0.86 + waveA * 0.13 + waveB * 0.09 + waveC * 0.06;
 
-      if (nitroLevel > 0.02) {
-        const lenScale = (0.85 + nitroLevel * 0.5) * speedStretch * pulse;
-        const radScale = (0.78 + nitroLevel * 0.34) * (0.92 + waveB * 0.1);
-        ex.scale.set(radScale, radScale, lenScale);
+      const radScale = baseScale * (0.90 + nitroLevel * 0.14) * (0.93 + waveB * 0.08);
+      const lenScale = baseScale * (0.92 + nitroLevel * 0.28) * speedStretch * irregular;
+      ex.scale.set(radScale, radScale, lenScale);
 
-        if (ud?.outerGrp) {
-          ud.outerGrp.rotation.z = t * 14 + ph + waveA * 0.25;
-          ud.outerGrp.scale.set(1, 1, 0.94 + waveC * 0.14);
-        }
-        if (ud?.coreGrp) {
-          ud.coreGrp.rotation.z = -t * 18 + ph;
-          ud.coreGrp.scale.set(
-            0.9 + waveA * 0.12,
-            0.9 + waveA * 0.12,
-            0.92 + waveB * 0.16
-          );
-        }
-        if (ud?.haloMesh) {
-          const haloPulse = 0.9 + waveC * 0.22;
-          ud.haloMesh.scale.set(haloPulse, haloPulse, 1);
-          ud.haloMesh.rotation.z = t * 7 + ph;
-        }
-        if (ud?.outerMat) ud.outerMat.opacity = (0.76 + waveA * 0.14) * nitroLevel;
-        if (ud?.coreMat) ud.coreMat.opacity = (0.88 + waveB * 0.1) * nitroLevel;
-        if (ud?.haloMat) ud.haloMat.opacity = (0.28 + waveC * 0.08) * nitroLevel;
-      } else {
-        // Brief upshift / downshift overrun pop (amber flash, shorter plume)
-        const popScale = (0.42 + popLevel * 0.42) * (0.88 + waveA * 0.14);
-        ex.scale.set(0.68, 0.68, popScale);
-        if (ud?.outerGrp) {
-          ud.outerGrp.rotation.z = t * 11 + ph;
-          ud.outerGrp.scale.set(1, 1, 1);
-        }
-        if (ud?.coreGrp) {
-          ud.coreGrp.scale.set(0.65, 0.65, 0.65);
-        }
-        if (ud?.outerMat) ud.outerMat.opacity = Math.min(0.88, 0.35 + popLevel * 0.55);
-        if (ud?.coreMat) ud.coreMat.opacity = Math.min(0.55, popLevel * 0.5);
-        if (ud?.haloMat) ud.haloMat.opacity = Math.min(0.24, popLevel * 0.22);
+      if (ud?.plumeGrp) {
+        ud.plumeGrp.rotation.z = t * 9.5 + ph + waveA * 0.28;
+      }
+      if (ud?.shaderMat?.uniforms) {
+        ud.shaderMat.uniforms.uTime.value = t;
+        ud.shaderMat.uniforms.uIntensity.value = Math.max(0.65, nitroLevel * (0.88 + waveA * 0.16 + waveC * 0.08));
+      }
+      if (ud?.haloMat?.uniforms) {
+        ud.haloMat.uniforms.uIntensity.value = Math.max(0.55, nitroLevel * (0.82 + waveB * 0.18));
       }
     }
   }
