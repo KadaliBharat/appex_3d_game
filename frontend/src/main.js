@@ -503,6 +503,7 @@ async function bootstrap() {
       engine.updateShadowFocus(playerRacer.slot.x, playerRacer.slot.z);
     }
     engine.invalidateShadows();
+    circuit.prewarmShaders?.(engine.renderer, engine.camera);
     engine.compileScene?.();
     hud.updateRaceTelemetry(mpRaceCtrl.getSnapshot(playerRacer), circuit, 0);
     hud.showScreen('race');
@@ -749,6 +750,7 @@ async function bootstrap() {
       engine.updateShadowFocus(playerRacer.slot.x, playerRacer.slot.z);
     }
     engine.invalidateShadows();
+    circuit.prewarmShaders?.(engine.renderer, engine.camera);
     engine.compileScene?.();
     hud.updateRaceTelemetry(raceManager.getSnapshot(), circuit, 0);
   }
@@ -826,6 +828,7 @@ async function bootstrap() {
     }
   });
   engine.renderer.compile(engine.scene, engine.camera);
+  circuit.prewarmShaders?.(engine.renderer, engine.camera);
   for (const ch of _lodRestore) ch.visible = false;
   engine.invalidateShadows();
 
@@ -918,6 +921,10 @@ async function bootstrap() {
   let smoothedFrameMs = 16.6;
   let smoothedPhysicsMs = 0.8;
   let smoothedRenderMs = 4.0;
+  let smoothedAiMs = 0.2;
+  let smoothedCarVisMs = 0.2;
+  let smoothedHudMs = 0.2;
+  let smoothedJsTotalMs = 6.0;
   let lastState = RACE_STATES.MENU;
 
   function triggerCollisionEffects(pv) {
@@ -989,7 +996,19 @@ async function bootstrap() {
         heapMB,
       });
       if (typeof window !== 'undefined') {
-        window.__APEX_PERF__ = { avgFps, low1Fps, frameMs: smoothedFrameMs, physicsMs: smoothedPhysicsMs, renderMs: smoothedRenderMs, renderStats, heapMB };
+        window.__APEX_PERF__ = {
+          avgFps,
+          low1Fps,
+          frameMs: smoothedFrameMs,
+          jsTotalMs: smoothedJsTotalMs,
+          physicsMs: smoothedPhysicsMs,
+          aiMs: smoothedAiMs,
+          carVisualMs: smoothedCarVisMs,
+          hudMs: smoothedHudMs,
+          renderMs: smoothedRenderMs,
+          renderStats,
+          heapMB,
+        };
       }
       fpsFrames = 0;
       fpsWallMs = 0;
@@ -1295,17 +1314,22 @@ async function bootstrap() {
       }
     }
 
-    for (const ai of aiControllers) {
-      ai.update(visualDt, physics.vehicles, isRacing || isFinished);
-    }
-
+    let aiAccMs = 0;
     const tPhyStart = performance.now();
     const spStep = stepFixedAccumulator(simTiming, rawFrameMs, (dtFixed) => {
+      const tAi0 = performance.now();
+      for (const ai of aiControllers) {
+        ai.update(dtFixed, physics.vehicles, isRacing || isFinished);
+      }
+      aiAccMs += performance.now() - tAi0;
       physics.stepFixed(dtFixed);
     });
-    const phyElapsedMs = performance.now() - tPhyStart;
+    const phyTotalMs = performance.now() - tPhyStart;
+    const phyElapsedMs = Math.max(0, phyTotalMs - aiAccMs);
+    smoothedAiMs = smoothedAiMs * 0.85 + aiAccMs * 0.15;
     smoothedPhysicsMs = smoothedPhysicsMs * 0.85 + phyElapsedMs * 0.15;
 
+    const tCar0 = performance.now();
     const interpAlpha = spStep.interpAlpha;
     const isSunset = engine.getLightingMode?.() === 'sunset';
     for (const r of racers) {
@@ -1332,6 +1356,7 @@ async function bootstrap() {
         wheelSuspensionOffsets: rv.getWheelSuspensionOffsets(),
       });
     }
+    smoothedCarVisMs = smoothedCarVisMs * 0.85 + (performance.now() - tCar0) * 0.15;
 
     const raceEvents = raceManager.update(visualDt);
     if (raceEvents.lapCompletedEvent) {
@@ -1460,7 +1485,9 @@ async function bootstrap() {
       };
     }
 
+    const tHud0 = performance.now();
     hud.updateRaceTelemetry(snapshot, circuit, visualDt, { inTunnel, trackDebug });
+    smoothedHudMs = smoothedHudMs * 0.85 + (performance.now() - tHud0) * 0.15;
 
     if (isRacing || isFinished) {
       tireSmoke.emitFromRacers(racers, visualDt);
@@ -1471,6 +1498,7 @@ async function bootstrap() {
     const tRenEnd = performance.now();
     engine.render();
     smoothedRenderMs = smoothedRenderMs * 0.85 + (performance.now() - tRenEnd) * 0.15;
+    smoothedJsTotalMs = smoothedJsTotalMs * 0.85 + (performance.now() - nowPerf) * 0.15;
   }
 
   tick();

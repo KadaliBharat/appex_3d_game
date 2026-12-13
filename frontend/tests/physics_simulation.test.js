@@ -728,6 +728,8 @@ test('Section M: Left/right track edge steering, banked bowls, pit openings & gr
     });
     try {
       const car = physics.addVehicle(SPORTS_CARS[0], circuit.gridSlots[0]);
+      assert.equal(car.getWheelRotations(), car.getWheelRotations(), `${trackId}: wheel rotation buffer must be reused`);
+      assert.equal(car.getWheelSuspensionOffsets(), car.getWheelSuspensionOffsets(), `${trackId}: wheel suspension buffer must be reused`);
       const probeSamples = trackId === 'daytona-road-course' ? [0, 126, 377, 660] : [0, 160, 280, 560];
       for (const sIdx of probeSamples) {
         const s = circuit.samples[sIdx];

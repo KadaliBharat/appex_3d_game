@@ -419,6 +419,8 @@ export async function createPhysicsWorld(circuit, opts = {}) {
       drivetrainState: createDrivetrainState(effSpec),
       wheelLocalPts: wheelPts,
       wheelSurfaces: ['asphalt', 'asphalt', 'asphalt', 'asphalt'],
+      _wheelRotBuf: [0, 0, 0, 0],
+      _wheelSuspBuf: [0, 0, 0, 0],
       _chassisSurfOut: { nearest: {}, projection: {}, _pitTmp: {} },
       _wheelSurfOut: [
         { nearest: {}, projection: {}, _pitTmp: {} },
@@ -543,24 +545,26 @@ export async function createPhysicsWorld(circuit, opts = {}) {
         outQuat.slerpQuaternions(this.prevQuat, this.currQuat, alpha);
       },
       getWheelRotations() {
-        return [
-          vc.wheelRotation(0) ?? 0,
-          vc.wheelRotation(1) ?? 0,
-          vc.wheelRotation(2) ?? 0,
-          vc.wheelRotation(3) ?? 0,
-        ];
+        const out = this._wheelRotBuf;
+        out[0] = vc.wheelRotation(0) ?? 0;
+        out[1] = vc.wheelRotation(1) ?? 0;
+        out[2] = vc.wheelRotation(2) ?? 0;
+        out[3] = vc.wheelRotation(3) ?? 0;
+        return out;
       },
       getWheelSuspensionOffsets() {
-        const res = [];
+        const out = this._wheelSuspBuf;
+        const baseLen = this.restLen - this.eqSag;
         for (let i = 0; i < 4; i += 1) {
           const len = vc.wheelSuspensionLength(i);
           if (len === null || len === undefined || !vc.wheelIsInContact(i)) {
-            res.push(-0.045);
+            out[i] = -0.045;
           } else {
-            res.push(Math.max(-0.09, Math.min(0.09, (this.restLen - this.eqSag) - len)));
+            const diff = baseLen - len;
+            out[i] = diff < -0.09 ? -0.09 : diff > 0.09 ? 0.09 : diff;
           }
         }
-        return res;
+        return out;
       },
     };
 

@@ -11,12 +11,12 @@ import { sampleTerrainHillHeight, seededRand } from './circuitData.js';
 
 export const TREE_SPECIES = ATLAS_SPECIES_ORDER;
 export const LOD_THRESHOLDS = Object.freeze({
-  lod0Max: 60,
-  lod1Max: 132,
-  lod2Max: 250,
-  shadowMax: 32,
-  bushMax: 84,
-  grassMax: 52,
+  lod0Max: 54,
+  lod1Max: 120,
+  lod2Max: 228,
+  shadowMax: 28,
+  bushMax: 78,
+  grassMax: 44,
   hysteresis: 12,
 });
 
@@ -1783,8 +1783,8 @@ export function buildRealisticForestEnvironment(
     }
   }
 
-  // Balanced 280m spatial grid keeps scene draw calls compact (~75-150 DC) while tightly limiting LOD0 radius
-  const CELL_SIZE = 280;
+  // 200m spatial grid keeps close LOD0/shadow pockets tight while keeping draw calls compact
+  const CELL_SIZE = 200;
   const cellsMap = new Map();
   const getOrCreateCell = (x, z) => {
     const cx = Math.round(x / CELL_SIZE);
@@ -1846,7 +1846,7 @@ export function buildRealisticForestEnvironment(
         trunkInst.visible = false;
         crownInst.visible = false;
         trunkInst.receiveShadow = lod <= 1;
-        crownInst.receiveShadow = lod === 0;
+        crownInst.receiveShadow = false;
         if (lod === 0 && spData.crownDepthMat) {
           crownInst.customDepthMaterial = spData.crownDepthMat;
         }
@@ -2006,7 +2006,7 @@ export function buildRealisticForestEnvironment(
   };
 
   const updateCellLod = (camX, camZ, force = false) => {
-    if (!force && Math.hypot(camX - lastLodCamX, camZ - lastLodCamZ) < 5.0) return;
+    if (!force && Math.hypot(camX - lastLodCamX, camZ - lastLodCamZ) < 6.5) return;
     lastLodCamX = camX;
     lastLodCamZ = camZ;
 
@@ -2060,12 +2060,59 @@ export function buildRealisticForestEnvironment(
 
   updateCellLod(0, 108, true);
 
+  // Collect one representative mesh per distinct shader/LOD variant for upfront compilation
+  const prewarmMeshes = [];
+  const seenShaderKeys = new Set();
+  for (const cell of cells) {
+    for (let lod = 0; lod < 4; lod += 1) {
+      for (const m of cell.lodGroups[lod]) {
+        const key = `${lod}:${m.material?.uuid || ''}:${m.customDepthMaterial ? 1 : 0}`;
+        if (!seenShaderKeys.has(key)) {
+          seenShaderKeys.add(key);
+          prewarmMeshes.push(m);
+        }
+      }
+    }
+    for (const m of cell.bushInsts) {
+      const key = `bush:${m.material?.uuid || ''}`;
+      if (!seenShaderKeys.has(key)) {
+        seenShaderKeys.add(key);
+        prewarmMeshes.push(m);
+      }
+    }
+    for (const m of cell.grassInsts) {
+      const key = `grass:${m.material?.uuid || ''}`;
+      if (!seenShaderKeys.has(key)) {
+        seenShaderKeys.add(key);
+        prewarmMeshes.push(m);
+      }
+    }
+  }
+
   return {
     stats: {
       treeCount: validTrees.length,
       bushCount: validBushes.length,
       grassCount: validGrass.length,
       cellCount: cells.length,
+    },
+    prewarmShaders(renderer, scene, camera) {
+      if (!renderer || !scene || !camera || !prewarmMeshes.length) return;
+      const restoreVis = [];
+      const restoreShadow = [];
+      for (const m of prewarmMeshes) {
+        if (!m.visible) {
+          restoreVis.push(m);
+          m.visible = true;
+        }
+        if (m.customDepthMaterial && !m.castShadow) {
+          restoreShadow.push(m);
+          m.castShadow = true;
+        }
+      }
+      renderer.compile(scene, camera);
+      for (const m of restoreVis) m.visible = false;
+      for (const m of restoreShadow) m.castShadow = false;
     },
     update(elapsedSeconds, cameraPos) {
       SHARED_WIND_UNIFORMS.uWindTime.value = elapsedSeconds;

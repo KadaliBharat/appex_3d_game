@@ -22,6 +22,8 @@ import { TRACK_PRESETS, buildCircuitCoreData } from '../src/tracks/circuit.js';
 import { buildLandscapeScenery } from '../src/tracks/environmentScenery.js';
 import { TREE_SPECIES, buildBotanicalAssetLibrary } from '../src/tracks/forestEnvironment.js';
 import { createPhysicsWorld } from '../src/physics/physicsWorld.js';
+import { QUALITY_PRESETS } from '../src/core/engine.js';
+import { projectWorldToMap } from '../src/ui/trackMap.js';
 
 const FRONTEND_DIR = path.resolve(import.meta.dirname, '..');
 const PUBLIC_AUDIO_DIR = path.join(FRONTEND_DIR, 'public', 'audio');
@@ -681,8 +683,36 @@ test('Realistic Forest Scenery: all 6 tree species, bushes & grass have valid 4-
   }
   assert.ok(checkedInstances > 2000);
 
-  // Verify LOD distance switching + quality toggles + full GPU cleanup
+  // Verify LOD distance switching + quality presets + adaptive tiers + full GPU cleanup
+  assert.ok(
+    QUALITY_PRESETS.low.maxDpr < QUALITY_PRESETS.medium.maxDpr &&
+      QUALITY_PRESETS.medium.maxDpr < QUALITY_PRESETS.high.maxDpr,
+    'Quality presets must scale DPR cleanly from low -> medium -> high'
+  );
+  assert.equal(QUALITY_PRESETS.low.shadows, false, 'Low preset must disable shadows');
+  assert.ok(QUALITY_PRESETS.high.shadowSize > QUALITY_PRESETS.medium.shadowSize, 'High preset must use higher-res shadow map');
+
   scenery.update(2.4, new THREE.Vector3(640, 12, -410));
+  const getVisibleInstCount = () => {
+    let total = 0;
+    for (const obj of group.children) {
+      if (obj.isInstancedMesh && obj.visible) total += obj.count;
+    }
+    return total;
+  };
+  scenery.setQuality('high');
+  const highCount = getVisibleInstCount();
+  scenery.setQuality('auto');
+  scenery.setAdaptiveTier(0);
+  const tier0Count = getVisibleInstCount();
+  scenery.setAdaptiveTier(3);
+  const tier3Count = getVisibleInstCount();
+  assert.ok(tier3Count < tier0Count && tier0Count <= highCount, `Adaptive tier 3 (${tier3Count}) must reduce foliage vs tier 0 (${tier0Count}) and high (${highCount})`);
+
+  const mapOut = { x: 0, y: 0, scale: 1 };
+  const retRef = projectWorldToMap(core.samples[0].point.x, core.samples[0].point.z, { minX: -900, maxX: 900, minZ: -900, maxZ: 900 }, 240, 180, 22, mapOut);
+  assert.equal(retRef, mapOut, 'projectWorldToMap must reuse scratch object when out parameter is provided');
+
   scenery.setQuality('low');
   scenery.setQuality('high');
   scenery.dispose();

@@ -881,6 +881,9 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
 
   return {
     stats: forestCtrl.stats,
+    prewarmShaders(renderer, scene, camera) {
+      forestCtrl.prewarmShaders?.(renderer, scene, camera);
+    },
     update(elapsedSeconds, cameraPos) {
       forestCtrl.update(elapsedSeconds, cameraPos);
     },

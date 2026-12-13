@@ -319,13 +319,13 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     if (currentQuality !== 'auto' || !isInteractive || contextLost) return false;
     if (!Number.isFinite(frameMs) || frameMs <= 0) return false;
     const sampleMs = Math.min(120, frameMs);
-    adaptiveSmoothedMs = adaptiveSmoothedMs * 0.84 + sampleMs * 0.16;
+    adaptiveSmoothedMs = adaptiveSmoothedMs * 0.88 + sampleMs * 0.12;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (adaptiveLastStepMs === 0) {
       adaptiveLastStepMs = now;
       return false;
     }
-    if (adaptiveSmoothedMs > 21.0 && adaptiveTier < 3 && now - adaptiveLastStepMs >= 1100) {
+    if (adaptiveSmoothedMs > 21.0 && adaptiveTier < 3 && now - adaptiveLastStepMs >= 1500) {
       adaptiveTier += 1;
       adaptiveLastStepMs = now;
       applyEffectiveQuality();

@@ -17,18 +17,26 @@ export function computeTrackMapBounds(samples) {
   return { minX, maxX, minZ, maxZ };
 }
 
-export function projectWorldToMap(x, z, bounds, width, height, pad = 22) {
+export function projectWorldToMap(x, z, bounds, width, height, pad = 22, out = null) {
   const spanX = Math.max(1, bounds.maxX - bounds.minX);
   const spanZ = Math.max(1, bounds.maxZ - bounds.minZ);
   const scale = Math.min((width - pad * 2) / spanX, (height - pad * 2) / spanZ);
   const offsetX = (width - spanX * scale) * 0.5;
   const offsetY = (height - spanZ * scale) * 0.5;
+  if (out) {
+    out.x = offsetX + (x - bounds.minX) * scale;
+    out.y = offsetY + (z - bounds.minZ) * scale;
+    out.scale = scale;
+    return out;
+  }
   return {
     x: offsetX + (x - bounds.minX) * scale,
     y: offsetY + (z - bounds.minZ) * scale,
     scale,
   };
 }
+
+const _tmpMapPt = { x: 0, y: 0, scale: 1 };
 
 function hexNumToCss(hex) {
   const n = Number(hex) || 0xe11d48;
@@ -145,7 +153,7 @@ export function renderCircuitPreview(canvas, circuit) {
   // Draw ordered sector dots
   for (const cp of circuit.checkpoints || []) {
     if (cp.index === 0) continue;
-    const cPt = projectWorldToMap(cp.point.x, cp.point.z, bounds, w, h, pad);
+    const cPt = projectWorldToMap(cp.point.x, cp.point.z, bounds, w, h, pad, _tmpMapPt);
     ctx.beginPath();
     ctx.arc(cPt.x, cPt.y, 2.8, 0, Math.PI * 2);
     ctx.fillStyle = '#f59e0b';
@@ -183,7 +191,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
   const activeIdx = snapshot.nextCheckpointIdx % Math.max(1, cps.length);
   for (const cp of cps) {
     if (cp.index === 0) continue;
-    const cPt = projectWorldToMap(cp.point.x, cp.point.z, bounds, w, h, pad);
+    const cPt = projectWorldToMap(cp.point.x, cp.point.z, bounds, w, h, pad, _tmpMapPt);
     const cAng = Math.atan2(cp.right.z, cp.right.x);
     const isNext = cp.index === activeIdx;
 
@@ -225,7 +233,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
   for (const r of racers) {
     if (r.isPlayer || !r.vehicle?.chassisBody) continue;
     const pos = r.vehicle.chassisBody.translation();
-    const pt = projectWorldToMap(pos.x, pos.z, bounds, w, h, pad);
+    const pt = projectWorldToMap(pos.x, pos.z, bounds, w, h, pad, _tmpMapPt);
     const col = hexNumToCss(r.paintHex);
 
     ctx.beginPath();
@@ -249,7 +257,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
     const q = player.vehicle.chassisBody.rotation();
     const fwdX = 2 * (q.x * q.z + q.w * q.y);
     const fwdZ = 1 - 2 * (q.x * q.x + q.y * q.y);
-    const pt = projectWorldToMap(pos.x, pos.z, bounds, w, h, pad);
+    const pt = projectWorldToMap(pos.x, pos.z, bounds, w, h, pad, _tmpMapPt);
     const headingAng = Math.atan2(fwdZ, fwdX);
     const col = hexNumToCss(player.paintHex);
 

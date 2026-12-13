@@ -444,6 +444,9 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
       stadiumCtrl.update(elapsedSeconds, crowdExcitement);
       landscapeCtrl?.update?.(elapsedSeconds, cameraPos);
     },
+    prewarmShaders(renderer, camera) {
+      landscapeCtrl?.prewarmShaders?.(renderer, group.parent || group, camera);
+    },
     setQuality(level) {
       stadiumCtrl.setQuality(level);
       landscapeCtrl?.setQuality?.(level);

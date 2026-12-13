@@ -890,7 +890,9 @@ export class GameHUD {
   }
 
   setCameraLabel(label) {
-    const el = document.getElementById('cam-chip');
+    if (this._lastCamLabel === label) return;
+    this._lastCamLabel = label;
+    const el = this._camChipEl || (this._camChipEl = document.getElementById('cam-chip'));
     if (el) el.textContent = label;
   }
 
@@ -1246,14 +1248,26 @@ export class GameHUD {
       }
     }
 
-    const mpBar = document.getElementById('mp-hud-bar');
+    const mpBar = this._mpBarEl || (this._mpBarEl = document.getElementById('mp-hud-bar'));
     if (mpBar) {
-      mpBar.classList.toggle('hidden', !snapshot.isMultiplayer);
-      if (snapshot.isMultiplayer) {
-        const rmEl = document.getElementById('mp-hud-room');
-        if (rmEl) rmEl.textContent = `ROOM ${snapshot.roomId || '------'}`;
-        const actEl = document.getElementById('mp-hud-active');
-        if (actEl) actEl.textContent = `${snapshot.activeCount || snapshot.totalCars} ACTIVE`;
+      const isMp = Boolean(snapshot.isMultiplayer);
+      if (isMp !== prev.isMp) {
+        prev.isMp = isMp;
+        mpBar.classList.toggle('hidden', !isMp);
+      }
+      if (isMp) {
+        const roomStr = `ROOM ${snapshot.roomId || '------'}`;
+        if (roomStr !== prev.roomStr) {
+          prev.roomStr = roomStr;
+          const rmEl = document.getElementById('mp-hud-room');
+          if (rmEl) rmEl.textContent = roomStr;
+        }
+        const actStr = `${snapshot.activeCount || snapshot.totalCars} ACTIVE`;
+        if (actStr !== prev.actStr) {
+          prev.actStr = actStr;
+          const actEl = document.getElementById('mp-hud-active');
+          if (actEl) actEl.textContent = actStr;
+        }
       }
     }
 
@@ -1292,7 +1306,8 @@ export class GameHUD {
     }
 
     this._uiRedrawAcc += dt;
-    if (circuit && this._uiRedrawAcc >= 0.045) {
+    const mapCadence = this.fullMapVisible ? 0.045 : 0.062;
+    if (circuit && this._uiRedrawAcc >= mapCadence) {
       this._uiRedrawAcc = 0;
       if (!this.minimapBounds) {
         this.minimapBounds = computeTrackMapBounds(circuit.samples);
