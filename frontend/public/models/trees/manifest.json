@@ -1,93 +1,94 @@
 {
   "sand3d": true,
+  "atlasMode": "shared_3x2",
   "trees": {
     "oak": {
-      "width": 9.7,
-      "height": 8.75,
-      "kb": 56.01,
+      "width": 9.98,
+      "height": 8.93,
+      "kb": 51.57,
       "tris": {
-        "lod0": 1398,
-        "lod1": 674,
-        "lod2": 414
+        "lod0": 1064,
+        "lod1": 384,
+        "lod2": 216
       },
-      "impostorSpan": 10.48
+      "impostorSpan": 10.78
     },
     "maple": {
-      "width": 9.01,
-      "height": 10.54,
-      "kb": 57.05,
+      "width": 9.94,
+      "height": 10.36,
+      "kb": 51.85,
       "tris": {
-        "lod0": 1564,
-        "lod1": 586,
-        "lod2": 394
+        "lod0": 1064,
+        "lod1": 384,
+        "lod2": 216
       },
-      "impostorSpan": 11.38
+      "impostorSpan": 11.19
     },
     "pine": {
-      "width": 5.16,
-      "height": 12.59,
-      "kb": 36.24,
+      "width": 8.25,
+      "height": 13.32,
+      "kb": 27.8,
       "tris": {
-        "lod0": 1046,
-        "lod1": 320,
-        "lod2": 164
+        "lod0": 788,
+        "lod1": 116,
+        "lod2": 80
       },
-      "impostorSpan": 13.6
+      "impostorSpan": 14.39
     },
     "birch": {
-      "width": 5.99,
-      "height": 9.56,
-      "kb": 57.99,
+      "width": 8.45,
+      "height": 9.49,
+      "kb": 48.29,
       "tris": {
-        "lod0": 1448,
-        "lod1": 706,
-        "lod2": 492
+        "lod0": 936,
+        "lod1": 340,
+        "lod2": 284
       },
-      "impostorSpan": 10.32
+      "impostorSpan": 10.25
     },
     "acacia": {
-      "width": 10.47,
-      "height": 8.17,
-      "kb": 55.39,
+      "width": 11.7,
+      "height": 7.32,
+      "kb": 70.64,
       "tris": {
-        "lod0": 1860,
-        "lod1": 516,
-        "lod2": 362
+        "lod0": 1736,
+        "lod1": 384,
+        "lod2": 278
       },
-      "impostorSpan": 11.31
+      "impostorSpan": 12.64
     },
     "cypress": {
-      "width": 3.33,
-      "height": 13.81,
-      "kb": 38.54,
+      "width": 4.14,
+      "height": 13.01,
+      "kb": 16.87,
       "tris": {
-        "lod0": 816,
-        "lod1": 352,
-        "lod2": 264
+        "lod0": 440,
+        "lod1": 88,
+        "lod2": 58
       },
-      "impostorSpan": 14.91
+      "impostorSpan": 14.05
     }
   },
   "plants": {
     "shrub_01": {
-      "height": 1.3,
-      "kb": 4.79,
-      "tris": 154
+      "height": 0.88,
+      "kb": 2.74,
+      "tris": 72
     },
     "shrub_02": {
-      "height": 1.43,
-      "kb": 5.88,
-      "tris": 206
+      "height": 0.84,
+      "kb": 2.86,
+      "tris": 80
     },
     "fern_02": {
-      "height": 0.53,
-      "kb": 2.48,
-      "tris": 48
+      "height": 0.49,
+      "kb": 1.96,
+      "tris": 16
     },
     "grass_medium_01": {
-      "height": 0.6,
-      "kb": 2.26,
-      "tris": 36
+      "height": 0.81,
+      "kb": 1.88,
+      "tris": 12
     }
   },
   "props": {
@@ -106,7 +107,7 @@
     "track_barrier": {
       "width": 2.98,
       "height": 0.95,
-      "kb": 1.9,
+      "kb": 1.89,
       "tris": 60
     },
     "marshal_booth": {
@@ -124,7 +125,11 @@
   },
   "impostorAtlas": {
     "file": "tree_impostor_atlas.png",
-    "kb": 227.29,
+    "kb": 232.78,
     "layout": "3x2"
-  }
+  },
+  "foliage_atlas.png": 1286.72,
+  "foliage_plants_atlas.png": 277.06,
+  "bark_atlas.png": 350.27,
+  "bark_normal_atlas.png": 601.5
 }

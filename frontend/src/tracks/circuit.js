@@ -20,17 +20,38 @@ import { buildLandscapeScenery, buildSafetyInfrastructure } from './environmentS
 export { TRACK_PRESETS, getTrackPreset, buildCircuitCoreData };
 
 function buildTerrainMesh(terrainGeo, pbr) {
-  // Lightweight Standard material (diffuse grass map + vertex hills + IBL sky bounce, without per-pixel normal/roughness derivatives)
-  // Realistic PBR alpine meadow terrain with normal-mapped grass relief and vertex slope variation
+  // Realistic PBR alpine meadow terrain with multi-scale world-space macro turf/clover/earth breakup (zero repeating tiles)
   const mat = new THREE.MeshStandardMaterial({
     map: pbr?.grass?.map || null,
     normalMap: pbr?.grass?.normalMap || null,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(0.75, 0.75),
     vertexColors: true,
-    color: 0xffffff,
-    roughness: 0.90,
-    metalness: 0.02,
+    color: 0xd9dfd2,
+    roughness: 0.93,
+    metalness: 0.0,
+    envMapIntensity: 0.28,
   });
+  mat.customProgramCacheKey = () => 'apex-terrain-macro-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vTerrainXZ;')
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvTerrainXZ = (modelMatrix * vec4(transformed, 1.0)).xz;'
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vTerrainXZ;')
+      .replace(
+        '#include <map_fragment>',
+        `
+        #include <map_fragment>
+        float _m1 = sin(vTerrainXZ.x * 0.017) * cos(vTerrainXZ.y * 0.019) * 0.5 + 0.5;
+        float _m2 = sin(vTerrainXZ.x * 0.053 + 1.4) * sin(vTerrainXZ.y * 0.049 - 0.7) * 0.5 + 0.5;
+        vec3 _meadowTone = mix(vec3(0.84, 0.89, 0.77), vec3(1.06, 1.01, 0.88), clamp(_m1 * 0.65 + _m2 * 0.35, 0.0, 1.0));
+        diffuseColor.rgb *= _meadowTone;
+        `
+      );
+  };
 
   const mesh = new THREE.Mesh(terrainGeo, mat);
   mesh.receiveShadow = true;
@@ -190,10 +211,10 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
     normalMap: pbrTextures?.asphalt?.normalMap || null,
     roughnessMap: pbrTextures?.asphalt?.roughnessMap || null,
     color: pbrTextures?.asphalt?.map ? preset.asphaltTint : 0x242933,
-    roughness: 0.56,
-    metalness: 0.12,
-    envMapIntensity: 1.25,
-    normalScale: new THREE.Vector2(1.65, 1.65),
+    roughness: 0.80,
+    metalness: 0.0,
+    envMapIntensity: 0.42,
+    normalScale: new THREE.Vector2(1.9, 1.9),
   });
   const roadMesh = new THREE.Mesh(asphaltGeo, asphaltMat);
   roadMesh.receiveShadow = true;
@@ -228,10 +249,11 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   const shoulderMat = new THREE.MeshStandardMaterial({
     map: pbrTextures?.hillside?.map || null,
     normalMap: pbrTextures?.hillside?.normalMap || null,
-    normalScale: new THREE.Vector2(1.15, 1.15),
-    color: 0x9ec962,
-    roughness: 0.88,
-    metalness: 0.02,
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    color: 0xd0d4c6,
+    roughness: 0.92,
+    metalness: 0.0,
+    envMapIntensity: 0.28,
     polygonOffset: true,
     polygonOffsetFactor: 2,
     polygonOffsetUnits: 2,
@@ -426,14 +448,18 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
       stadiumCtrl.setQuality(level);
       landscapeCtrl?.setQuality?.(level);
     },
+    setAdaptiveTier(tier) {
+      stadiumCtrl.setAdaptiveTier?.(tier);
+      landscapeCtrl?.setAdaptiveTier?.(tier);
+    },
     /**
      * Future-ready wet-weather / sunset surface material response hook.
      */
     setWeatherState({ rainIntensity = 0, lightingMode = 'daylight' } = {}) {
       const wetness = Math.max(0, Math.min(1, rainIntensity));
-      asphaltMat.roughness = 0.66 - wetness * 0.48;
-      asphaltMat.metalness = 0.08 + wetness * 0.25;
-      asphaltMat.envMapIntensity = 1.0 + wetness * 1.1;
+      asphaltMat.roughness = 0.80 - wetness * 0.58;
+      asphaltMat.metalness = wetness * 0.24;
+      asphaltMat.envMapIntensity = 0.42 + wetness * 1.45;
       if (infra?.lampHeadMat) {
         infra.lampHeadMat.emissiveIntensity = lightingMode === 'sunset' ? 2.8 : 0.95;
       }
@@ -453,7 +479,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
 
       shoulderMat.map = dbg ? null : (pbrTextures?.hillside?.map || null);
       shoulderMat.normalMap = dbg ? null : (pbrTextures?.hillside?.normalMap || null);
-      shoulderMat.color.setHex(dbg ? 0x38d962 : 0x9ec962);
+      shoulderMat.color.setHex(dbg ? 0x38d962 : 0xd0d4c6);
       shoulderMat.needsUpdate = true;
 
       if (greenMat) {

@@ -939,7 +939,8 @@ export class GameHUD {
       const chip = document.getElementById('quality-chip');
       if (chip) chip.textContent = perf.renderStats.adaptiveTier > 0 ? `AUTO (${Math.round(perf.renderStats.dpr * 100)}%)` : 'AUTO';
     }
-    el.textContent = `${Math.round(fps)} FPS · FRM ${frameMs}ms${phyMs}${renMs}${mpStats}${cars}${glTxt}${heapTxt}${aud}`;
+    const low1Txt = Number.isFinite(perf.low1Fps) ? ` (1% ${Math.round(perf.low1Fps)})` : '';
+    el.textContent = `${Math.round(fps)} FPS${low1Txt} · FRM ${frameMs}ms${phyMs}${renMs}${mpStats}${cars}${glTxt}${heapTxt}${aud}`;
   }
 
   showScreen(mode) {

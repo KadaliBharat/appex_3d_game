@@ -1667,18 +1667,22 @@ body,
 
 #fps-chip {
   position: fixed;
-  bottom: 58px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 126px;
+  left: 16px;
+  transform: none;
+  max-width: 280px;
+  white-space: normal;
+  line-height: 1.35;
   z-index: 28;
-  font-size: 0.66rem;
-  padding: 0.28rem 0.75rem;
+  font-size: 0.63rem;
+  padding: 0.32rem 0.65rem;
   background: rgba(8, 13, 22, 0.88);
   pointer-events: none;
 }
 
 body:has(#menu-screen:not(.hidden)) #fps-chip {
-  bottom: 118px;
+  top: 64px;
+  max-width: 560px;
 }
 
 .mp-hud-pill {

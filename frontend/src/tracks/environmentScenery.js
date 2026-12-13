@@ -885,6 +885,9 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
     setQuality(level) {
       forestCtrl.setQuality(level);
     },
+    setAdaptiveTier(tier) {
+      forestCtrl.setAdaptiveTier?.(tier);
+    },
     dispose() {
       forestCtrl.dispose();
       rockTex?.dispose();

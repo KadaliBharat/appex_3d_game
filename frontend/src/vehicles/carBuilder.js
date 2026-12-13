@@ -18,6 +18,34 @@ const _gltfLoader = new GLTFLoader();
 _gltfLoader.setDRACOLoader(_dracoLoader);
 
 let _contactShadowTex = null;
+let _sharedRotorTextures = null;
+let _sharedTireNormal = null;
+let _sharedScratchTex = null;
+let _sharedBeamTex = null;
+
+function getSharedRotorTextures() {
+  if (!_sharedRotorTextures) _sharedRotorTextures = createBrakeRotorTextures(256);
+  return _sharedRotorTextures;
+}
+
+function getSharedTireNormal() {
+  if (!_sharedTireNormal) {
+    _sharedTireNormal = createTireSurfaceNormalMap(128);
+    if (_sharedTireNormal) _sharedTireNormal.anisotropy = 4;
+  }
+  return _sharedTireNormal;
+}
+
+function getSharedScratchTex() {
+  if (!_sharedScratchTex) _sharedScratchTex = createScratchDecalTexture(128);
+  return _sharedScratchTex;
+}
+
+function getSharedBeamTex() {
+  if (!_sharedBeamTex) _sharedBeamTex = createHeadlightBeamTexture(128);
+  return _sharedBeamTex;
+}
+
 function getContactShadowTexture() {
   if (_contactShadowTex || typeof document === 'undefined') return _contactShadowTex;
   const size = 128;
@@ -27,10 +55,10 @@ function getContactShadowTexture() {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.14, size * 0.5, size * 0.5, size * 0.49);
-  grad.addColorStop(0.0, 'rgba(3, 6, 12, 0.72)');
-  grad.addColorStop(0.55, 'rgba(3, 6, 12, 0.44)');
-  grad.addColorStop(1.0, 'rgba(3, 6, 12, 0.0)');
+  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.16, size * 0.5, size * 0.5, size * 0.49);
+  grad.addColorStop(0.0, 'rgba(2, 5, 10, 0.88)');
+  grad.addColorStop(0.58, 'rgba(2, 5, 10, 0.56)');
+  grad.addColorStop(1.0, 'rgba(2, 5, 10, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
@@ -287,9 +315,8 @@ function wireVehicleRig(spec, templateScene, { color, lodIndex = 0, allowShadows
   const hasPhysicalPaint = lodIndex <= 1;
   const castMainShadow = Boolean(allowShadows && lodIndex === 0);
 
-  const rotorTextures = isDetailLod ? createBrakeRotorTextures(256) : null;
-  const tireNormal = isDetailLod ? createTireSurfaceNormalMap(128) : null;
-  if (tireNormal) tireNormal.anisotropy = 4;
+  const rotorTextures = isDetailLod ? getSharedRotorTextures() : null;
+  const tireNormal = isDetailLod ? getSharedTireNormal() : null;
 
   modelRoot.traverse((obj) => {
     if (!obj.isMesh) return;
@@ -303,17 +330,17 @@ function wireVehicleRig(spec, templateScene, { color, lodIndex = 0, allowShadows
 
       const mName = orig.name || '';
       if (isPaintMaterialName(mName)) {
-        const baseRough = spec.paintRoughness ?? 0.18;
-        const baseCcRough = spec.paintClearcoatRoughness ?? 0.045;
+        const baseRough = spec.paintRoughness ?? 0.16;
+        const baseCcRough = spec.paintClearcoatRoughness ?? 0.035;
         const cloned = hasPhysicalPaint
           ? new THREE.MeshPhysicalMaterial({
               color: paintColor.clone(),
-              metalness: spec.paintMetalness ?? 0.30,
+              metalness: spec.paintMetalness ?? 0.34,
               roughness: baseRough,
               clearcoat: spec.paintClearcoat ?? 1.0,
               clearcoatRoughness: baseCcRough,
               ior: 1.5,
-              envMapIntensity: 1.22,
+              envMapIntensity: 1.32,
             })
           : new THREE.MeshStandardMaterial({
               color: paintColor.clone(),
@@ -419,9 +446,11 @@ function wireVehicleRig(spec, templateScene, { color, lodIndex = 0, allowShadows
 
       if (isBrakeLightMaterialName(mName)) {
         const cloned = orig.clone();
-        cloned.color = new THREE.Color(0x8a0204);
-        cloned.emissive = new THREE.Color(0xe60004);
-        cloned.emissiveIntensity = 0.68;
+        cloned.color = new THREE.Color(0x4a0307);
+        cloned.emissive = new THREE.Color(0xe60512);
+        cloned.emissiveIntensity = 0.92;
+        if ('roughness' in cloned) cloned.roughness = 0.14;
+        if ('metalness' in cloned) cloned.metalness = 0.16;
         brakeLightMats.push(cloned);
         sharedClonedMats.set(orig.uuid, cloned);
         return cloned;
@@ -472,25 +501,25 @@ function wireVehicleRig(spec, templateScene, { color, lodIndex = 0, allowShadows
         obj.receiveShadow = false;
         const cloned = hasPhysicalPaint
           ? new THREE.MeshPhysicalMaterial({
-              color: new THREE.Color(0x0a1420),
-              metalness: 0.04,
-              roughness: 0.035,
+              color: new THREE.Color(0x060f19),
+              metalness: 0.06,
+              roughness: 0.03,
               transparent: true,
-              opacity: 0.34,
+              opacity: 0.54,
               clearcoat: 1.0,
-              clearcoatRoughness: 0.03,
+              clearcoatRoughness: 0.025,
               ior: 1.52,
-              envMapIntensity: 1.75,
+              envMapIntensity: 1.85,
               depthWrite: false,
               side: THREE.FrontSide,
             })
           : new THREE.MeshStandardMaterial({
-              color: new THREE.Color(0x0b1522),
-              metalness: 0.1,
-              roughness: 0.09,
+              color: new THREE.Color(0x08121e),
+              metalness: 0.12,
+              roughness: 0.08,
               transparent: true,
-              opacity: 0.40,
-              envMapIntensity: 1.3,
+              opacity: 0.58,
+              envMapIntensity: 1.4,
               depthWrite: false,
               side: THREE.FrontSide,
             });
@@ -652,7 +681,7 @@ function wireVehicleRig(spec, templateScene, { color, lodIndex = 0, allowShadows
     attachExhaustEmitters(spec, bodyPivot, exhaustMeshes);
 
     // Reversible clearcoat scrape patches (hidden when undamaged)
-    const scratchTex = createScratchDecalTexture(128);
+    const scratchTex = getSharedScratchTex();
     if (scratchTex) {
       const scuffMat = new THREE.MeshBasicMaterial({
         map: scratchTex,
@@ -678,7 +707,7 @@ function wireVehicleRig(spec, templateScene, { color, lodIndex = 0, allowShadows
       }
     }
 
-    const beamTex = createHeadlightBeamTexture(128);
+    const beamTex = getSharedBeamTex();
     if (beamTex) {
       const beamMat = new THREE.MeshBasicMaterial({
         map: beamTex,
@@ -1016,11 +1045,11 @@ function configureCarInstance(spec, templates, { color, allowShadows = true, lod
   const shadowMat = new THREE.MeshBasicMaterial({
     map: shadowTex,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.88,
     depthWrite: false,
     color: 0xffffff,
   });
-  const shadowGeo = new THREE.PlaneGeometry(spec.width * 1.15, spec.length * 1.12);
+  const shadowGeo = new THREE.PlaneGeometry(spec.width * 1.18, spec.length * 1.14);
   shadowGeo.rotateX(-Math.PI / 2);
   const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
   contactShadow.position.set(0, 0.025, spec.chassisCenterZ || 0);
@@ -1206,8 +1235,8 @@ export function createSportsCar(carId, options = {}) {
   if (options.useLod) {
     const pairs = [
       lod0 ? [lod0, customDistances?.[0] ?? 0] : null,
-      lod1 ? [lod1, customDistances?.[1] ?? 18] : null,
-      lod2 ? [lod2, customDistances?.[2] ?? 45] : null,
+      lod1 ? [lod1, customDistances?.[1] ?? 14] : null,
+      lod2 ? [lod2, customDistances?.[2] ?? 36] : null,
     ].filter(Boolean);
     templates = pairs.map((p) => p[0]);
     if (pairs.length > 1) {

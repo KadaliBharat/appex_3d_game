@@ -703,10 +703,10 @@ let _forestPreloadPromise = null;
 function applyWindShader(
   material,
   windUniforms,
-  { swayAmp = 0.095, flutterAmp = 0.048, isLeafMaterial = false, isDepth = false, preserveVertexColors = false, key = 'leaf' } = {}
+  { swayAmp = 0.095, flutterAmp = 0.048, isLeafMaterial = false, isDepth = false, preserveVertexColors = false, alphaMipBoost = false, key = 'leaf' } = {}
 ) {
   material.customProgramCacheKey = () =>
-    `apex-wind-inst-${key}-${isLeafMaterial ? 'l' : 'b'}-${isDepth ? 'd' : 's'}-${preserveVertexColors ? 'v' : 'm'}`;
+    `apex-wind-inst-${key}-${isLeafMaterial ? 'l' : 'b'}-${isDepth ? 'd' : 's'}-${preserveVertexColors ? 'v' : 'm'}-${alphaMipBoost ? 'a' : 'n'}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniforms.uWindTime;
     shader.uniforms.uWindStrength = windUniforms.uWindStrength;
@@ -752,6 +752,14 @@ function applyWindShader(
           diffuseColor.a = clamp(diffuseColor.a * 1.24, 0.0, 1.0);
           float _leafLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           diffuseColor.rgb = clamp(mix(vec3(_leafLum), diffuseColor.rgb, 1.26) * vec3(0.94, 1.04, 0.82), 0.0, 1.0);
+          `
+        );
+      } else if (alphaMipBoost && shader.fragmentShader.includes('#include <map_fragment>')) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `
+          #include <map_fragment>
+          diffuseColor.a = clamp(diffuseColor.a * 1.25, 0.0, 1.0);
           `
         );
       }
@@ -890,7 +898,7 @@ const PLANT_LEAF_TINT = {
   grass_medium_01: 0xe6f8b2,
 };
 
-function parseTreeGlbScene(gltf, sp, manifestMeta) {
+function parseTreeGlbScene(gltf, sp, manifestMeta, sharedAtlasMats = null) {
   gltf.scene.updateMatrixWorld(true);
   const trunks = [];
   const crowns = [];
@@ -938,9 +946,12 @@ function parseTreeGlbScene(gltf, sp, manifestMeta) {
 
   const srcBarkMat = sortedTrunks[0]?.mat;
   const srcCrownMat = sortedCrowns[0]?.mat;
-  const barkMap = configureTextureQuality(srcBarkMat?.map, true);
-  const barkNormal = configureTextureQuality(srcBarkMat?.normalMap, false);
-  const leafMap = configureTextureQuality(srcCrownMat?.map, true);
+  const usesSharedBark = Boolean(sharedAtlasMats?.barkMat && srcBarkMat?.name?.includes('Sand3D_BarkAtlas'));
+  const usesSharedCrown = Boolean(sharedAtlasMats?.crownMat && srcCrownMat?.name?.includes('Sand3D_FoliageAtlas'));
+
+  const barkMap = usesSharedBark ? null : configureTextureQuality(srcBarkMat?.map, true);
+  const barkNormal = usesSharedBark ? null : configureTextureQuality(srcBarkMat?.normalMap, false);
+  const leafMap = usesSharedCrown ? null : configureTextureQuality(srcCrownMat?.map, true);
 
   const lod0TrunkGeo = pickLod(sortedTrunks, 0);
   const lod0CrownGeo = pickLod(sortedCrowns, 0);
@@ -950,67 +961,73 @@ function parseTreeGlbScene(gltf, sp, manifestMeta) {
   const isSand3DOpaqueBark = !barkMap && hasBarkVertexColors;
   const isSand3DOpaqueCrown = !leafMap && hasLeafVertexColors;
 
-  const trunkMat = applyWindShader(
-    new THREE.MeshStandardMaterial({
-      map: barkMap,
-      normalMap: barkNormal,
-      normalScale: new THREE.Vector2(1.05, 1.05),
-      color: isSand3DOpaqueBark ? 0xffffff : (SPECIES_BARK_TINT[sp] ?? 0xe0d6c8),
-      roughness: 0.94,
-      metalness: 0.0,
-      vertexColors: hasBarkVertexColors,
-      envMapIntensity: 0.22,
-    }),
-    SHARED_WIND_UNIFORMS,
-    { swayAmp: 0.085, flutterAmp: 0.0, isLeafMaterial: false, preserveVertexColors: isSand3DOpaqueBark, key: `glb-bark-${sp}` }
-  );
-
-  const leafAlphaCut = leafMap ? (sp === 'birch' || sp === 'pine' || sp === 'acacia' ? 0.28 : 0.32) : 0;
-  const crownMat = applyWindShader(
-    isSand3DOpaqueCrown
-      ? new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          transparent: false,
-          side: THREE.DoubleSide,
-          roughness: 0.92,
+  const trunkMat = usesSharedBark
+    ? sharedAtlasMats.barkMat
+    : applyWindShader(
+        new THREE.MeshStandardMaterial({
+          map: barkMap,
+          normalMap: barkNormal,
+          normalScale: new THREE.Vector2(1.05, 1.05),
+          color: isSand3DOpaqueBark ? 0xffffff : (SPECIES_BARK_TINT[sp] ?? 0xe0d6c8),
+          roughness: 0.94,
           metalness: 0.0,
-          vertexColors: true,
-          envMapIntensity: 0.34,
-        })
-      : new THREE.MeshPhysicalMaterial({
-          map: leafMap,
-          color: SPECIES_LEAF_TINT[sp] ?? 0xcbe296,
-          alphaTest: leafAlphaCut,
-          transparent: false,
-          side: THREE.DoubleSide,
-          roughness: 0.90,
-          metalness: 0.0,
-          specularIntensity: 0.06,
-          vertexColors: hasLeafVertexColors,
-          envMapIntensity: 0.26,
-        }),
-    SHARED_WIND_UNIFORMS,
-    {
-      swayAmp: sp === 'cypress' ? 0.065 : 0.095,
-      flutterAmp: 0.052,
-      isLeafMaterial: true,
-      preserveVertexColors: isSand3DOpaqueCrown,
-      key: `glb-leaf-${sp}`,
-    }
-  );
-
-  const crownDepthMat = leafMap
-    ? applyWindShader(
-        new THREE.MeshDepthMaterial({
-          depthPacking: THREE.RGBADepthPacking,
-          map: leafMap,
-          alphaTest: leafAlphaCut + 0.04,
-          side: THREE.DoubleSide,
+          vertexColors: hasBarkVertexColors,
+          envMapIntensity: 0.22,
         }),
         SHARED_WIND_UNIFORMS,
-        { swayAmp: sp === 'cypress' ? 0.065 : 0.095, flutterAmp: 0.052, isLeafMaterial: true, isDepth: true, key: `glb-depth-${sp}` }
-      )
-    : undefined;
+        { swayAmp: 0.085, flutterAmp: 0.0, isLeafMaterial: false, preserveVertexColors: isSand3DOpaqueBark, key: `glb-bark-${sp}` }
+      );
+
+  const leafAlphaCut = leafMap ? (sp === 'birch' || sp === 'pine' || sp === 'acacia' ? 0.28 : 0.32) : 0;
+  const crownMat = usesSharedCrown
+    ? sharedAtlasMats.crownMat
+    : applyWindShader(
+        isSand3DOpaqueCrown
+          ? new THREE.MeshStandardMaterial({
+              color: 0xffffff,
+              transparent: false,
+              side: THREE.DoubleSide,
+              roughness: 0.92,
+              metalness: 0.0,
+              vertexColors: true,
+              envMapIntensity: 0.34,
+            })
+          : new THREE.MeshPhysicalMaterial({
+              map: leafMap,
+              color: SPECIES_LEAF_TINT[sp] ?? 0xcbe296,
+              alphaTest: leafAlphaCut,
+              transparent: false,
+              side: THREE.DoubleSide,
+              roughness: 0.90,
+              metalness: 0.0,
+              specularIntensity: 0.06,
+              vertexColors: hasLeafVertexColors,
+              envMapIntensity: 0.26,
+            }),
+        SHARED_WIND_UNIFORMS,
+        {
+          swayAmp: sp === 'cypress' ? 0.065 : 0.095,
+          flutterAmp: 0.052,
+          isLeafMaterial: true,
+          preserveVertexColors: isSand3DOpaqueCrown,
+          key: `glb-leaf-${sp}`,
+        }
+      );
+
+  const crownDepthMat = usesSharedCrown
+    ? sharedAtlasMats.crownDepthMat
+    : leafMap
+      ? applyWindShader(
+          new THREE.MeshDepthMaterial({
+            depthPacking: THREE.RGBADepthPacking,
+            map: leafMap,
+            alphaTest: leafAlphaCut + 0.04,
+            side: THREE.DoubleSide,
+          }),
+          SHARED_WIND_UNIFORMS,
+          { swayAmp: sp === 'cypress' ? 0.065 : 0.095, flutterAmp: 0.052, isLeafMaterial: true, isDepth: true, key: `glb-depth-${sp}` }
+        )
+      : undefined;
 
   const lods = [0, 1, 2].map((i) => ({
     trunkGeo: pickLod(sortedTrunks, i),
@@ -1026,7 +1043,7 @@ function parseTreeGlbScene(gltf, sp, manifestMeta) {
   };
 }
 
-function parsePlantGlbScene(gltf, id) {
+function parsePlantGlbScene(gltf, id, sharedAtlasMats = null) {
   gltf.scene.updateMatrixWorld(true);
   let targetMesh = null;
   gltf.scene.traverse((obj) => {
@@ -1039,6 +1056,21 @@ function parsePlantGlbScene(gltf, id) {
     geo.setAttribute('color', geo.attributes.color_1);
   }
   const srcMat = Array.isArray(targetMesh.material) ? targetMesh.material[0] : targetMesh.material;
+  const usesSharedAtlas = Boolean(
+    sharedAtlasMats?.shrubMat &&
+      (srcMat?.name?.includes('Sand3D_FoliageAtlas') || srcMat?.name?.includes('Sand3D_PlantsAtlas'))
+  );
+  if (usesSharedAtlas) {
+    geo.computeBoundingBox();
+    if (geo.boundingBox && geo.boundingBox.min.y < -0.02) {
+      geo.translate(0, -geo.boundingBox.min.y - 0.01, 0);
+      geo.computeBoundingSphere();
+    }
+    return {
+      geo,
+      mat: id === 'grass_medium_01' ? sharedAtlasMats.grassMat || sharedAtlasMats.shrubMat : sharedAtlasMats.shrubMat,
+    };
+  }
   const map = configureTextureQuality(srcMat?.map, true);
   const normalMap = configureTextureQuality(srcMat?.normalMap, false);
   const hasVertexColors = Boolean(geo.attributes.color);
@@ -1162,11 +1194,123 @@ export async function preloadForestAssets(onProgress = null) {
       configureTextureQuality(impostorAtlasTex, true);
       tick();
 
+      const loadOptionalTex = async (fileName, isColor) => {
+        try {
+          const t = await texLoader.loadAsync(`${base}${fileName}`);
+          return configureTextureQuality(t, isColor);
+        } catch {
+          return null;
+        }
+      };
+
+      const [foliageAtlasTex, plantsAtlasTex, barkAtlasTex, barkNormalTex] = await Promise.all([
+        loadOptionalTex('foliage_atlas.png', true),
+        loadOptionalTex('foliage_plants_atlas.png', true),
+        loadOptionalTex('bark_atlas.png', true),
+        loadOptionalTex('bark_normal_atlas.png', false),
+      ]);
+
+      const sharedAtlasMats =
+        foliageAtlasTex && barkAtlasTex
+          ? {
+              barkMat: applyWindShader(
+                new THREE.MeshStandardMaterial({
+                  map: barkAtlasTex,
+                  normalMap: barkNormalTex,
+                  normalScale: new THREE.Vector2(1.15, 1.15),
+                  color: 0xffffff,
+                  roughness: 0.92,
+                  metalness: 0.0,
+                  vertexColors: true,
+                  envMapIntensity: 0.28,
+                }),
+                SHARED_WIND_UNIFORMS,
+                { swayAmp: 0.085, flutterAmp: 0.0, isLeafMaterial: false, preserveVertexColors: true, key: 's3d-atlas-bark' }
+              ),
+              crownMat: applyWindShader(
+                new THREE.MeshStandardMaterial({
+                  map: foliageAtlasTex,
+                  color: 0xffffff,
+                  alphaTest: 0.40,
+                  transparent: false,
+                  side: THREE.DoubleSide,
+                  roughness: 0.86,
+                  metalness: 0.0,
+                  vertexColors: true,
+                  envMapIntensity: 0.36,
+                }),
+                SHARED_WIND_UNIFORMS,
+                {
+                  swayAmp: 0.092,
+                  flutterAmp: 0.050,
+                  isLeafMaterial: true,
+                  preserveVertexColors: true,
+                  alphaMipBoost: true,
+                  key: 's3d-atlas-leaf',
+                }
+              ),
+              crownDepthMat: applyWindShader(
+                new THREE.MeshDepthMaterial({
+                  depthPacking: THREE.RGBADepthPacking,
+                  map: foliageAtlasTex,
+                  alphaTest: 0.44,
+                  side: THREE.DoubleSide,
+                }),
+                SHARED_WIND_UNIFORMS,
+                { swayAmp: 0.092, flutterAmp: 0.050, isLeafMaterial: true, isDepth: true, key: 's3d-atlas-depth' }
+              ),
+              shrubMat: applyWindShader(
+                new THREE.MeshStandardMaterial({
+                  map: plantsAtlasTex || foliageAtlasTex,
+                  color: 0xffffff,
+                  alphaTest: 0.40,
+                  transparent: false,
+                  side: THREE.DoubleSide,
+                  roughness: 0.88,
+                  metalness: 0.0,
+                  vertexColors: true,
+                  envMapIntensity: 0.34,
+                }),
+                SHARED_WIND_UNIFORMS,
+                {
+                  swayAmp: 0.045,
+                  flutterAmp: 0.036,
+                  isLeafMaterial: true,
+                  preserveVertexColors: true,
+                  alphaMipBoost: true,
+                  key: 's3d-atlas-shrub',
+                }
+              ),
+              grassMat: applyWindShader(
+                new THREE.MeshStandardMaterial({
+                  map: plantsAtlasTex || foliageAtlasTex,
+                  color: 0xffffff,
+                  alphaTest: 0.38,
+                  transparent: false,
+                  side: THREE.DoubleSide,
+                  roughness: 0.86,
+                  metalness: 0.0,
+                  vertexColors: true,
+                  envMapIntensity: 0.32,
+                }),
+                SHARED_WIND_UNIFORMS,
+                {
+                  swayAmp: 0.13,
+                  flutterAmp: 0.08,
+                  isLeafMaterial: false,
+                  preserveVertexColors: true,
+                  alphaMipBoost: true,
+                  key: 's3d-atlas-grass',
+                }
+              ),
+            }
+          : null;
+
       const species = {};
       await Promise.all(
         TREE_SPECIES.map(async (sp) => {
           const gltf = await gltfLoader.loadAsync(`${base}${sp}.glb`);
-          species[sp] = parseTreeGlbScene(gltf, sp, manifest.trees?.[sp]);
+          species[sp] = parseTreeGlbScene(gltf, sp, manifest.trees?.[sp], sharedAtlasMats);
           tick();
         })
       );
@@ -1175,7 +1319,7 @@ export async function preloadForestAssets(onProgress = null) {
       await Promise.all(
         plantIds.map(async (pid) => {
           const gltf = await gltfLoader.loadAsync(`${base}${pid}.glb`);
-          plants[pid] = parsePlantGlbScene(gltf, pid);
+          plants[pid] = parsePlantGlbScene(gltf, pid, sharedAtlasMats);
           tick();
         })
       );
@@ -1639,8 +1783,8 @@ export function buildRealisticForestEnvironment(
     }
   }
 
-  // Compact 240m spatial grid keeps draw calls low (~90-160 DC) while tightly limiting active LOD0 triangle count
-  const CELL_SIZE = 240;
+  // Balanced 280m spatial grid keeps scene draw calls compact (~75-150 DC) while tightly limiting LOD0 radius
+  const CELL_SIZE = 280;
   const cellsMap = new Map();
   const getOrCreateCell = (x, z) => {
     const cx = Math.round(x / CELL_SIZE);
@@ -1810,21 +1954,67 @@ export function buildRealisticForestEnvironment(
     }
   }
 
+  let qualityLevel = 'auto';
+  let adaptiveTier = 0;
   let qualityDensity = 1.0;
   let shadowsAllowed = true;
   let lastLodCamX = Infinity;
   let lastLodCamZ = Infinity;
+  const activeThresholds = { ...LOD_THRESHOLDS };
+
+  const recomputeForestBudget = () => {
+    const effLow = qualityLevel === 'low' || (qualityLevel === 'auto' && adaptiveTier >= 3);
+    const effMed = qualityLevel === 'medium' || (qualityLevel === 'auto' && adaptiveTier >= 1);
+    if (effLow) {
+      qualityDensity = 0.48;
+      shadowsAllowed = false;
+      activeThresholds.lod0Max = 38;
+      activeThresholds.lod1Max = 96;
+      activeThresholds.lod2Max = 190;
+      activeThresholds.shadowMax = 0;
+      activeThresholds.bushMax = 54;
+      activeThresholds.grassMax = 0;
+      SHARED_WIND_UNIFORMS.uWindStrength.value = 0.60;
+    } else if (effMed) {
+      const tScale = qualityLevel === 'auto' && adaptiveTier >= 2 ? 0.78 : 0.90;
+      qualityDensity = qualityLevel === 'auto' && adaptiveTier >= 2 ? 0.68 : 0.85;
+      shadowsAllowed = true;
+      activeThresholds.lod0Max = Math.round(LOD_THRESHOLDS.lod0Max * tScale);
+      activeThresholds.lod1Max = Math.round(LOD_THRESHOLDS.lod1Max * tScale);
+      activeThresholds.lod2Max = Math.round(LOD_THRESHOLDS.lod2Max * tScale);
+      activeThresholds.shadowMax = Math.round(LOD_THRESHOLDS.shadowMax * tScale);
+      activeThresholds.bushMax = Math.round(LOD_THRESHOLDS.bushMax * tScale);
+      activeThresholds.grassMax = Math.round(LOD_THRESHOLDS.grassMax * tScale);
+      SHARED_WIND_UNIFORMS.uWindStrength.value = 0.90;
+    } else {
+      qualityDensity = 1.0;
+      shadowsAllowed = true;
+      activeThresholds.lod0Max = qualityLevel === 'high' ? 105 : LOD_THRESHOLDS.lod0Max;
+      activeThresholds.lod1Max = qualityLevel === 'high' ? 215 : LOD_THRESHOLDS.lod1Max;
+      activeThresholds.lod2Max = qualityLevel === 'high' ? 360 : LOD_THRESHOLDS.lod2Max;
+      activeThresholds.shadowMax = qualityLevel === 'high' ? 65 : LOD_THRESHOLDS.shadowMax;
+      activeThresholds.bushMax = qualityLevel === 'high' ? 165 : LOD_THRESHOLDS.bushMax;
+      activeThresholds.grassMax = qualityLevel === 'high' ? 110 : LOD_THRESHOLDS.grassMax;
+      SHARED_WIND_UNIFORMS.uWindStrength.value = 1.0;
+    }
+    for (const entry of instancedEntries) {
+      const nextCount = Math.max(1, Math.min(entry.maxCount, Math.round(entry.maxCount * qualityDensity)));
+      entry.inst.count = nextCount;
+      if (entry.impGeo) entry.impGeo.instanceCount = nextCount;
+    }
+    updateCellLod(lastLodCamX, lastLodCamZ, true);
+  };
 
   const updateCellLod = (camX, camZ, force = false) => {
     if (!force && Math.hypot(camX - lastLodCamX, camZ - lastLodCamZ) < 5.0) return;
     lastLodCamX = camX;
     lastLodCamZ = camZ;
 
-    const h = LOD_THRESHOLDS.hysteresis;
-    const t0 = LOD_THRESHOLDS.lod0Max;
-    const t1 = LOD_THRESHOLDS.lod1Max;
-    const t2 = LOD_THRESHOLDS.lod2Max;
-    const tSh = LOD_THRESHOLDS.shadowMax;
+    const h = activeThresholds.hysteresis;
+    const t0 = activeThresholds.lod0Max;
+    const t1 = activeThresholds.lod1Max;
+    const t2 = activeThresholds.lod2Max;
+    const tSh = activeThresholds.shadowMax;
 
     for (const cell of cells) {
       const half = CELL_SIZE * 0.5;
@@ -1861,9 +2051,9 @@ export function buildRealisticForestEnvironment(
         for (const m of cell.shadowCasters) m.castShadow = wantShadow;
       }
 
-      const showBush = dist < LOD_THRESHOLDS.bushMax;
+      const showBush = dist < activeThresholds.bushMax;
       for (const m of cell.bushInsts) m.visible = showBush;
-      const showGrass = qualityDensity >= 0.7 && dist < LOD_THRESHOLDS.grassMax;
+      const showGrass = activeThresholds.grassMax > 0 && qualityDensity >= 0.65 && dist < activeThresholds.grassMax;
       for (const m of cell.grassInsts) m.visible = showGrass;
     }
   };
@@ -1884,15 +2074,16 @@ export function buildRealisticForestEnvironment(
       }
     },
     setQuality(level) {
-      qualityDensity = level === 'low' ? 0.55 : level === 'medium' || level === 'auto' ? 0.85 : 1.0;
-      shadowsAllowed = level !== 'low';
-      SHARED_WIND_UNIFORMS.uWindStrength.value = level === 'low' ? 0.65 : 1.0;
-      for (const entry of instancedEntries) {
-        const nextCount = Math.max(1, Math.min(entry.maxCount, Math.round(entry.maxCount * qualityDensity)));
-        entry.inst.count = nextCount;
-        if (entry.impGeo) entry.impGeo.instanceCount = nextCount;
+      qualityLevel = level || 'auto';
+      if (level !== 'auto') adaptiveTier = 0;
+      recomputeForestBudget();
+    },
+    setAdaptiveTier(tier) {
+      const next = Math.max(0, Math.min(3, Number(tier) || 0));
+      if (next !== adaptiveTier) {
+        adaptiveTier = next;
+        if (qualityLevel === 'auto') recomputeForestBudget();
       }
-      updateCellLod(lastLodCamX, lastLodCamZ, true);
     },
     dispose() {
       for (const g of trackedGeos) g.dispose();

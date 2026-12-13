@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 export const QUALITY_PRESETS = Object.freeze({
-  auto: { label: 'AUTO', maxDpr: 1.15, shadowSize: 1024, shadows: true, envIntensity: 1.12, fogDensity: 0.00072, cameraFar: 980, shadowInterval: 1 },
-  low: { label: 'LOW', maxDpr: 0.85, shadowSize: 512, shadows: false, envIntensity: 0.72, fogDensity: 0.00095, cameraFar: 750, shadowInterval: 0 },
-  medium: { label: 'MEDIUM', maxDpr: 1.05, shadowSize: 1024, shadows: true, envIntensity: 1.12, fogDensity: 0.00072, cameraFar: 980, shadowInterval: 1 },
-  high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 2048, shadows: true, envIntensity: 1.2, fogDensity: 0.00062, cameraFar: 1180, shadowInterval: 1 },
+  auto: { label: 'AUTO', maxDpr: 1.15, shadowSize: 1024, shadows: true, envIntensity: 1.05, fogDensity: 0.00076, cameraFar: 920, shadowInterval: 1 },
+  low: { label: 'LOW', maxDpr: 0.85, shadowSize: 512, shadows: false, envIntensity: 0.72, fogDensity: 0.00105, cameraFar: 640, shadowInterval: 0 },
+  medium: { label: 'MEDIUM', maxDpr: 1.0, shadowSize: 1024, shadows: true, envIntensity: 1.05, fogDensity: 0.00076, cameraFar: 900, shadowInterval: 1 },
+  high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 2048, shadows: true, envIntensity: 1.18, fogDensity: 0.00062, cameraFar: 1150, shadowInterval: 1 },
 });
 
 export const LIGHTING_THEMES = Object.freeze({
@@ -14,14 +14,14 @@ export const LIGHTING_THEMES = Object.freeze({
     topColor: 0x164b8d,
     horizonColor: 0xc8dff0,
     groundColor: 0x465a38,
-    sunColor: 0xfff4df,
-    fogColor: 0xc0d6e6,
+    sunColor: 0xfff3db,
+    fogColor: 0xc2d8e8,
     sunDir: [0.42, 0.72, 0.36],
-    sunIntensity: 3.18,
+    sunIntensity: 2.92,
     hemiSky: 0xd0e9ff,
     hemiGround: 0x4b5c37,
-    hemiIntensity: 0.96,
-    exposure: 1.12,
+    hemiIntensity: 0.76,
+    exposure: 1.02,
   },
   sunset: {
     label: 'SUNSET',
@@ -283,6 +283,11 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     applyEffectiveQuality();
   };
 
+  let onAdaptiveChangeCb = null;
+  const setOnAdaptiveChange = (cb) => {
+    onAdaptiveChangeCb = typeof cb === 'function' ? cb : null;
+  };
+
   const adaptQuality = (frameMs, isInteractive = true) => {
     if (currentQuality !== 'auto' || !isInteractive || contextLost) return false;
     if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 250) return false;
@@ -292,16 +297,18 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
       adaptiveLastStepMs = now;
       return false;
     }
-    if (adaptiveSmoothedMs > 23.5 && adaptiveTier < 3 && now - adaptiveLastStepMs >= 2200) {
+    if (adaptiveSmoothedMs > 23.5 && adaptiveTier < 3 && now - adaptiveLastStepMs >= 2000) {
       adaptiveTier += 1;
       adaptiveLastStepMs = now;
       applyEffectiveQuality();
+      onAdaptiveChangeCb?.(adaptiveTier);
       return true;
     }
-    if (adaptiveSmoothedMs < 15.2 && adaptiveTier > 0 && now - adaptiveLastStepMs >= 4500) {
+    if (adaptiveSmoothedMs < 15.2 && adaptiveTier > 0 && now - adaptiveLastStepMs >= 4000) {
       adaptiveTier -= 1;
       adaptiveLastStepMs = now;
       applyEffectiveQuality();
+      onAdaptiveChangeCb?.(adaptiveTier);
       return true;
     }
     return false;
@@ -366,6 +373,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
       return currentQuality;
     },
     adaptQuality,
+    setOnAdaptiveChange,
     compileScene,
     updateSky(time) {
       sky.uniforms.uTime.value = time;

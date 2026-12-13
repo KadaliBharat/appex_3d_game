@@ -327,6 +327,9 @@ async function bootstrap() {
 
   hud.setLoadingProgress(0.08, 'Initializing WebGL2 Engine...');
   engine = createRenderEngine(canvas, hud.selectedQuality);
+  engine?.setOnAdaptiveChange?.((tier) => {
+    circuit?.setAdaptiveTier?.(tier);
+  });
   if (circuit?.setQuality) circuit.setQuality(hud.selectedQuality);
   if (!engine) {
     document.getElementById('loading-overlay')?.classList.add('hidden');
@@ -889,6 +892,10 @@ async function bootstrap() {
   const simTiming = { accumulator: 0 };
   let prevPerfNow = performance.now();
   let elapsed = 0;
+  const frameHistory = new Float32Array(120);
+  const frameSortTmp = new Float32Array(120);
+  let frameHistIdx = 0;
+  let frameHistCount = 0;
   let fpsFrames = 0;
   let fpsWallMs = 0;
   let smoothedFrameMs = 16.6;
@@ -923,10 +930,22 @@ async function bootstrap() {
     const visualDt = Math.min(0.085, realDt);
     elapsed += realDt;
     smoothedFrameMs = smoothedFrameMs * 0.88 + rawFrameMs * 0.12;
+    frameHistory[frameHistIdx] = rawFrameMs;
+    frameHistIdx = (frameHistIdx + 1) % 120;
+    if (frameHistCount < 120) frameHistCount += 1;
     if (collisionAudioCooldown > 0) collisionAudioCooldown = Math.max(0, collisionAudioCooldown - realDt);
     fpsFrames += 1;
     fpsWallMs += rawFrameMs;
     if (fpsWallMs >= 400) {
+      let low1Fps = (fpsFrames * 1000) / fpsWallMs;
+      if (frameHistCount >= 10) {
+        for (let k = 0; k < frameHistCount; k += 1) frameSortTmp[k] = frameHistory[k];
+        const slice = frameSortTmp.subarray(0, frameHistCount);
+        slice.sort();
+        const p99Ms = slice[Math.min(frameHistCount - 1, Math.floor(frameHistCount * 0.99))];
+        low1Fps = 1000 / Math.max(1, p99Ms);
+      }
+      const avgFps = (fpsFrames * 1000) / fpsWallMs;
       const mpActive = isMultiplayerActive();
       const mpMetrics = mpClient.getNetworkMetrics?.() || {};
       const remoteCount = mpActive ? remoteRegistry.getRemoteRacers().length : 0;
@@ -934,7 +953,9 @@ async function bootstrap() {
         typeof performance !== 'undefined' && performance.memory?.usedJSHeapSize
           ? performance.memory.usedJSHeapSize / 1048576
           : null;
-      hud.updateFps((fpsFrames * 1000) / fpsWallMs, {
+      const renderStats = hud.fpsVisible ? engine.getRenderStats?.() : null;
+      hud.updateFps(avgFps, {
+        low1Fps,
         frameMs: smoothedFrameMs,
         physicsMs: smoothedPhysicsMs,
         renderMs: smoothedRenderMs,
@@ -947,9 +968,12 @@ async function bootstrap() {
         rxHz: mpMetrics.rxHz,
         txHz: mpMetrics.txHz,
         interpDelayMs: remoteRegistry.currentInterpDelayMs,
-        renderStats: hud.fpsVisible ? engine.getRenderStats?.() : null,
+        renderStats,
         heapMB,
       });
+      if (typeof window !== 'undefined') {
+        window.__APEX_PERF__ = { avgFps, low1Fps, frameMs: smoothedFrameMs, physicsMs: smoothedPhysicsMs, renderMs: smoothedRenderMs, renderStats, heapMB };
+      }
       fpsFrames = 0;
       fpsWallMs = 0;
     }

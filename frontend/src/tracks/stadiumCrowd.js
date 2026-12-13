@@ -1101,7 +1101,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
     if (!items.length) return;
     const zones = new Map();
     for (const it of items) {
-      const key = `${Math.round(it.pos.x / 68)},${Math.round(it.pos.z / 68)}`;
+      const key = `${Math.round(it.pos.x / 155)},${Math.round(it.pos.z / 155)}`;
       let list = zones.get(key);
       if (!list) {
         list = [];
@@ -1186,7 +1186,13 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       crowdUniforms.uCrowdTime.value = elapsedSeconds * (0.95 + Math.min(0.65, crowdExcitement * 0.35));
     },
     setQuality(level) {
-      const ratio = level === 'low' ? 0.35 : level === 'medium' || level === 'auto' ? 0.58 : 1.0;
+      const ratio = level === 'low' ? 0.16 : level === 'medium' || level === 'auto' ? 0.36 : 0.72;
+      for (const entry of instancedCrowdMeshes) {
+        entry.mesh.count = Math.max(1, Math.floor(entry.maxCount * ratio));
+      }
+    },
+    setAdaptiveTier(tier) {
+      const ratio = tier >= 3 ? 0.18 : tier === 2 ? 0.26 : tier === 1 ? 0.32 : 0.36;
       for (const entry of instancedCrowdMeshes) {
         entry.mesh.count = Math.max(1, Math.floor(entry.maxCount * ratio));
       }
