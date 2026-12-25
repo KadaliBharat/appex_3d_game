@@ -1670,8 +1670,8 @@ body,
   top: 126px;
   left: 16px;
   transform: none;
-  max-width: 280px;
-  white-space: normal;
+  max-width: 390px;
+  white-space: pre-line;
   line-height: 1.35;
   z-index: 28;
   font-size: 0.63rem;

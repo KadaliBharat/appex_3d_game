@@ -8,7 +8,7 @@ export const QUALITY_PRESETS = Object.freeze({
   low: { label: 'LOW', maxDpr: 0.75, shadowSize: 512, cascades: 0, shadows: false, envIntensity: 0.68, fogDensity: 0.00105, cameraFar: 540, shadowInterval: 0 },
   medium: { label: 'MEDIUM', maxDpr: 0.88, shadowSize: 768, cascades: 0, shadows: true, envIntensity: 0.94, fogDensity: 0.00084, cameraFar: 740, shadowInterval: 5 },
   high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 1536, cascades: 2, shadows: true, envIntensity: 1.18, fogDensity: 0.00062, cameraFar: 1150, shadowInterval: 2 },
-  ultra: { label: 'ULTRA', maxDpr: 1.5, shadowSize: 2048, cascades: 3, shadows: true, envIntensity: 1.24, fogDensity: 0.00056, cameraFar: 1350, shadowInterval: 1 },
+  ultra: { label: 'ULTRA', maxDpr: 2.0, shadowSize: 2048, cascades: 3, shadows: true, envIntensity: 1.24, fogDensity: 0.00054, cameraFar: 1450, shadowInterval: 1 },
 });
 
 export const SHARED_GFX_UNIFORMS = Object.freeze({
@@ -57,7 +57,7 @@ export function resolveFeatureFlags(quality = 'auto', gpuClass = 'integrated_ent
     };
   }
   if (quality === 'high') {
-    const isDedicated = gpuClass === 'dedicated';
+    const isDedicated = gpuClass === 'dedicated' || gpuClass === 'dedicated_ultra';
     return {
       flakeStrength: 1.0,
       pomDepth: 0.026,
@@ -66,7 +66,8 @@ export function resolveFeatureFlags(quality = 'auto', gpuClass = 'integrated_ent
       // Dedicated GPUs run 2-cascade CSM; integrated GPUs use a crisp single shadow map to avoid 2x depth passes
       csmCascades: isDedicated ? 2 : 0,
       dynamicReflections: true,
-      reflectionSize: 128,
+      reflectionSize: isDedicated ? 256 : 128,
+      anisotropy: isDedicated ? 8 : 4,
       waterRipples: 1.0,
       volumetricSmoke: 1.0,
       heatHaze: 0.85,
@@ -75,6 +76,7 @@ export function resolveFeatureFlags(quality = 'auto', gpuClass = 'integrated_ent
     };
   }
   if (quality === 'ultra') {
+    const isDedicatedUltra = gpuClass === 'dedicated_ultra';
     return {
       flakeStrength: 1.2,
       pomDepth: 0.032,
@@ -82,7 +84,8 @@ export function resolveFeatureFlags(quality = 'auto', gpuClass = 'integrated_ent
       leafTranslucency: 1.15,
       csmCascades: 3,
       dynamicReflections: true,
-      reflectionSize: 256,
+      reflectionSize: isDedicatedUltra ? 512 : 256,
+      anisotropy: 16,
       waterRipples: 1.15,
       volumetricSmoke: 1.2,
       heatHaze: 1.0,
@@ -99,6 +102,7 @@ export function resolveFeatureFlags(quality = 'auto', gpuClass = 'integrated_ent
       csmCascades: 0,
       dynamicReflections: false,
       reflectionSize: 128,
+      anisotropy: adaptiveTier >= 2 ? 2 : 4,
       waterRipples: 0.75,
       volumetricSmoke: 0.85,
       heatHaze: 0.0,
@@ -115,11 +119,29 @@ export function resolveFeatureFlags(quality = 'auto', gpuClass = 'integrated_ent
       csmCascades: 0,
       dynamicReflections: false,
       reflectionSize: 128,
+      anisotropy: adaptiveTier === 0 ? 6 : 4,
       waterRipples: 0.90,
       volumetricSmoke: 0.95,
       heatHaze: adaptiveTier === 0 ? 0.65 : 0.0,
       godRays: 0.0,
       motionBlur: 0.0,
+    };
+  }
+  if (gpuClass === 'dedicated_ultra') {
+    return {
+      flakeStrength: 1.2,
+      pomDepth: adaptiveTier <= 1 ? 0.032 : 0.022,
+      pomSteps: adaptiveTier === 0 ? 14 : adaptiveTier === 1 ? 10 : 0,
+      leafTranslucency: 1.15,
+      csmCascades: adaptiveTier === 0 ? 3 : adaptiveTier === 1 ? 2 : 0,
+      dynamicReflections: adaptiveTier <= 1,
+      reflectionSize: adaptiveTier === 0 ? 512 : 256,
+      anisotropy: adaptiveTier <= 1 ? 16 : 8,
+      waterRipples: 1.15,
+      volumetricSmoke: 1.2,
+      heatHaze: adaptiveTier <= 1 ? 1.0 : 0.0,
+      godRays: adaptiveTier === 0 ? 1.0 : adaptiveTier === 1 ? 0.75 : 0.0,
+      motionBlur: adaptiveTier === 0 ? 1.0 : adaptiveTier === 1 ? 0.55 : 0.0,
     };
   }
   return {
@@ -129,7 +151,8 @@ export function resolveFeatureFlags(quality = 'auto', gpuClass = 'integrated_ent
     leafTranslucency: 0.95,
     csmCascades: adaptiveTier === 0 ? 2 : 0,
     dynamicReflections: adaptiveTier === 0,
-    reflectionSize: 128,
+    reflectionSize: 256,
+    anisotropy: adaptiveTier === 0 ? 8 : 4,
     waterRipples: 1.0,
     volumetricSmoke: 1.0,
     heatHaze: adaptiveTier === 0 ? 0.85 : 0.0,
@@ -216,43 +239,160 @@ function createFallbackSkyDome() {
  * Core WebGL2 rendering engine with equirectangular .hdr sky IBL reflections,
  * ACES Filmic tone mapping, player-centered PCFSoftShadowMap, and runtime quality presets.
  */
-let _cachedGpuClass = null;
-function classifyGpuHardware() {
-  if (_cachedGpuClass) return _cachedGpuClass;
-  if (typeof document === 'undefined') return 'integrated_entry';
+export function classifyGpuRenderer(rendererString = '', limits = {}) {
+  const ren = String(rendererString || '').trim();
+  const maxTex = Number(limits.maxTextureSize || 0);
+  const isSoftware = /SwiftShader|llvmpipe|Software|Microsoft Basic Render|Subzero/i.test(ren);
+  if (isSoftware) {
+    return { gpuClass: 'integrated_entry', hardwareAccelerated: false, shortName: 'Software WebGL' };
+  }
+
+  let shortName = ren
+    .replace(/^ANGLE\s*\([^,]*,\s*/i, '')
+    .replace(/\s*\(0x[0-9a-f]+\).*$/i, '')
+    .replace(/\s*Direct3D\d+.*$/i, '')
+    .replace(/\s*OpenGL.*$/i, '')
+    .replace(/\s*Vulkan.*$/i, '')
+    .replace(/\s*\)$/i, '')
+    .trim();
+  if (!shortName) shortName = 'Unknown GPU';
+  if (shortName.length > 34) shortName = `${shortName.slice(0, 31)}...`;
+
+  const isIntelArcIGpu = /Intel.*Arc(?:\(TM\))?\s*(?:1[34]\d[VT]|Graphics)/i.test(ren);
+  const isIntelArcDiscrete = /Intel.*Arc(?:\(TM\))?\s*[AB]\d{3}/i.test(ren) && !isIntelArcIGpu;
+  const isIntelIntegrated = /Intel.*(UHD|HD\s*Graphics|Iris)/i.test(ren) || isIntelArcIGpu;
+  const isAmdIntegrated = /AMD\s*Radeon(\(TM\))?\s*(Graphics|Vega\s*[3-9]|6[68]0M|7[468]0M|8[89]0M)/i.test(ren);
+  const isNvidiaRtx = /NVIDIA.*(RTX\s*(20|30|40|50|A\d{3,4}|PRO)|GeForce\s*RTX|Quadro\s*RTX)/i.test(ren);
+  const isAmdRxUltra = /AMD.*Radeon\s*(RX\s*[6789]\d{3}|PRO\s*W[67]\d{3})/i.test(ren);
+
+  if (isIntelArcDiscrete || isNvidiaRtx || isAmdRxUltra) {
+    const canUltra = maxTex === 0 || maxTex >= 8192;
+    return { gpuClass: canUltra ? 'dedicated_ultra' : 'dedicated', hardwareAccelerated: true, shortName };
+  }
+  if (/Intel.*Iris.*(Xe|Plus)/i.test(ren) || isIntelArcIGpu || isAmdIntegrated) {
+    return { gpuClass: 'integrated_capable', hardwareAccelerated: true, shortName };
+  }
+  if (isIntelIntegrated) {
+    return { gpuClass: 'integrated_entry', hardwareAccelerated: true, shortName };
+  }
+  if (/NVIDIA|AMD|Radeon|GeForce|Intel.*Arc|Apple\s*M\d\s*(Pro|Max|Ultra)/i.test(ren)) {
+    return { gpuClass: 'dedicated', hardwareAccelerated: true, shortName };
+  }
+  return { gpuClass: maxTex >= 16384 ? 'dedicated' : 'integrated_entry', hardwareAccelerated: true, shortName };
+}
+
+let _cachedGpuProfile = null;
+function probeGpuCapabilities() {
+  if (_cachedGpuProfile) return _cachedGpuProfile;
+  const webgpuAvailable = typeof navigator !== 'undefined' && Boolean(navigator.gpu);
+  if (typeof document === 'undefined') {
+    return {
+      gpuClass: 'integrated_entry',
+      gpuRenderer: 'Headless',
+      shortName: 'Headless',
+      hardwareAccelerated: false,
+      webgpuAvailable,
+      webgpuAdapter: null,
+      maxTextureSize: 0,
+      maxRenderbufferSize: 0,
+      maxTextureUnits: 0,
+      maxUniformBindings: 0,
+      maxAnisotropy: 1,
+    };
+  }
   try {
     const probe = document.createElement('canvas');
     probe.width = 1;
     probe.height = 1;
     const gl = probe.getContext('webgl2') || probe.getContext('webgl');
     if (!gl) {
-      _cachedGpuClass = 'integrated_entry';
-      return _cachedGpuClass;
+      _cachedGpuProfile = {
+        gpuClass: 'integrated_entry',
+        gpuRenderer: 'No WebGL',
+        shortName: 'No WebGL',
+        hardwareAccelerated: false,
+        webgpuAvailable,
+        webgpuAdapter: null,
+        maxTextureSize: 0,
+        maxRenderbufferSize: 0,
+        maxTextureUnits: 0,
+        maxUniformBindings: 0,
+        maxAnisotropy: 1,
+      };
+      return _cachedGpuProfile;
     }
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const ren = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
-    if (/Intel.*Iris.*(Xe|Plus)|AMD\s*Radeon(\(TM\))?\s*(Graphics|Vega\s*[6-9]|6[68]0M|7[468]0M)/i.test(ren)) {
-      _cachedGpuClass = 'integrated_capable';
-    } else if (/Intel.*(UHD|HD\s*Graphics)|SwiftShader|llvmpipe|Software|Microsoft Basic Render/i.test(ren)) {
-      _cachedGpuClass = 'integrated_entry';
-    } else {
-      _cachedGpuClass = 'dedicated';
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const anisoExt =
+      gl.getExtension('EXT_texture_filter_anisotropic') ||
+      gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic') ||
+      gl.getExtension('MOZ_EXT_texture_filter_anisotropic');
+    const gpuRenderer = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+    const maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE) || 0);
+    const maxRenderbufferSize = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 0);
+    const maxTextureUnits = Number(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) || 0);
+    const maxUniformBindings = gl.MAX_UNIFORM_BUFFER_BINDINGS
+      ? Number(gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS) || 0)
+      : 0;
+    const maxAnisotropy = anisoExt ? Number(gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1) : 1;
+    const cls = classifyGpuRenderer(gpuRenderer, { maxTextureSize });
+    _cachedGpuProfile = {
+      gpuClass: cls.gpuClass,
+      gpuRenderer,
+      shortName: cls.shortName,
+      hardwareAccelerated: cls.hardwareAccelerated,
+      webgpuAvailable,
+      webgpuAdapter: null,
+      maxTextureSize,
+      maxRenderbufferSize,
+      maxTextureUnits,
+      maxUniformBindings,
+      maxAnisotropy,
+    };
+    if (webgpuAvailable && typeof navigator.gpu.requestAdapter === 'function') {
+      navigator.gpu
+        .requestAdapter({ powerPreference: 'high-performance' })
+        .then((adapter) => {
+          if (!adapter) return;
+          const info = adapter.info || null;
+          _cachedGpuProfile.webgpuAdapter = {
+            vendor: info?.vendor || '',
+            architecture: info?.architecture || '',
+            device: info?.device || '',
+            isFallback: Boolean(adapter.isFallbackAdapter),
+            maxTextureDimension2D: adapter.limits?.maxTextureDimension2D || 0,
+          };
+        })
+        .catch(() => {});
     }
-    return _cachedGpuClass;
+    return _cachedGpuProfile;
   } catch {
-    _cachedGpuClass = 'integrated_entry';
-    return _cachedGpuClass;
+    _cachedGpuProfile = {
+      gpuClass: 'integrated_entry',
+      gpuRenderer: 'WebGL Probe Error',
+      shortName: 'Unknown GPU',
+      hardwareAccelerated: false,
+      webgpuAvailable,
+      webgpuAdapter: null,
+      maxTextureSize: 0,
+      maxRenderbufferSize: 0,
+      maxTextureUnits: 0,
+      maxUniformBindings: 0,
+      maxAnisotropy: 1,
+    };
+    return _cachedGpuProfile;
   }
 }
 
 export function createRenderEngine(canvas, initialQuality = 'auto') {
   let currentQuality = QUALITY_PRESETS[initialQuality] ? initialQuality : 'auto';
   let preset = QUALITY_PRESETS[currentQuality];
-  const gpuClass = classifyGpuHardware();
-  const lowBandwidthGpu = gpuClass !== 'dedicated';
+  const gpuProfile = probeGpuCapabilities();
+  const gpuClass = gpuProfile.gpuClass;
+  const isDedicatedGpu = gpuClass === 'dedicated' || gpuClass === 'dedicated_ultra';
+  const lowBandwidthGpu = !isDedicatedGpu;
   const aaParam = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('aa') : null;
   const useAntialias =
-    aaParam === '0' ? false : aaParam === '1' ? true : currentQuality === 'high' ? true : currentQuality !== 'low' && !lowBandwidthGpu;
+    aaParam === '0' ? false : aaParam === '1' ? true : currentQuality === 'high' || currentQuality === 'ultra' ? true : currentQuality !== 'low' && isDedicatedGpu;
   let contextLost = false;
   let hdrTextureRef = null;
   let adaptiveTier = 0;
@@ -276,9 +416,15 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   const resolveTargetDpr = () => {
     const rawDpr = window.devicePixelRatio || 1;
     if (currentQuality === 'auto') {
-      // Integrated GPUs keep static scaled DPR so DXGI/WebGL never reallocates SwapChain mid-race
+      // Dedicated Ultra GPUs get full HiDPI up to 2.0x; integrated GPUs keep static scaled DPR so DXGI never reallocates SwapChain mid-race
       const cap =
-        gpuClass === 'integrated_entry' ? 0.78 : gpuClass === 'integrated_capable' ? 0.88 : preset.maxDpr;
+        gpuClass === 'integrated_entry'
+          ? 0.78
+          : gpuClass === 'integrated_capable'
+            ? 0.88
+            : gpuClass === 'dedicated_ultra'
+              ? 2.0
+              : 1.5;
       return Math.min(rawDpr, cap);
     }
     return Math.min(rawDpr, preset.maxDpr);
@@ -479,16 +625,26 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     const shadowsEnabled = resolveShadowsEnabled();
     const effFar =
       currentQuality === 'auto'
-        ? adaptiveTier >= 3
-          ? 560
-          : adaptiveTier === 2
-            ? 640
-            : adaptiveTier === 1
-              ? 700
-              : preset.cameraFar
+        ? gpuClass === 'dedicated_ultra' && adaptiveTier === 0
+          ? 1450
+          : gpuClass === 'dedicated' && adaptiveTier === 0
+            ? 1150
+            : adaptiveTier >= 3
+              ? 560
+              : adaptiveTier === 2
+                ? 640
+                : adaptiveTier === 1
+                  ? 700
+                  : preset.cameraFar
         : preset.cameraFar;
     const effShadowSize =
-      currentQuality === 'high' && lowBandwidthGpu ? 1024 : preset.shadowSize || 768;
+      currentQuality === 'high' && lowBandwidthGpu
+        ? 1024
+        : currentQuality === 'auto' && gpuClass === 'dedicated_ultra' && adaptiveTier === 0
+          ? 2048
+          : currentQuality === 'auto' && gpuClass === 'dedicated' && adaptiveTier === 0
+            ? 1536
+            : preset.shadowSize || 768;
     scene.environmentIntensity = preset.envIntensity * (currentLighting === 'sunset' ? 0.68 : 1.0);
     scene.fog.density = preset.fogDensity;
     if (camera.far !== effFar) {
@@ -578,7 +734,15 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
           minFilter: THREE.LinearMipmapLinearFilter,
           type: THREE.HalfFloatType,
         });
-        cubeCamera = new THREE.CubeCamera(0.45, lowBandwidthGpu ? 260 : 420, cubeRT);
+        cubeCamera = new THREE.CubeCamera(
+          0.45,
+          currentQuality === 'ultra' || (currentQuality === 'auto' && gpuClass === 'dedicated_ultra')
+            ? 520
+            : lowBandwidthGpu
+              ? 260
+              : 420,
+          cubeRT
+        );
         cubeSizeActive = sz;
       }
     }
@@ -591,7 +755,31 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     }
     reflectionDirty = true;
     shadowDirty = shadowsEnabled;
+    applySceneAnisotropy();
   };
+
+  let activeAnisotropy = 4;
+  function applySceneAnisotropy() {
+    const hwMax = Math.max(1, renderer.capabilities?.getMaxAnisotropy?.() || gpuProfile.maxAnisotropy || 1);
+    const desired = activeFeatureFlags.anisotropy || 4;
+    const target = Math.max(1, Math.min(hwMax, desired));
+    if (target === activeAnisotropy && activeAnisotropy > 0) return;
+    activeAnisotropy = target;
+    scene.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (m?.map && m.map.anisotropy !== target) {
+          m.map.anisotropy = target;
+          m.map.needsUpdate = true;
+        }
+        if (m?.normalMap && m.normalMap.anisotropy !== Math.min(target, 8)) {
+          m.normalMap.anisotropy = Math.min(target, 8);
+          m.normalMap.needsUpdate = true;
+        }
+      }
+    });
+  }
 
   function attachCsmMaterialSafe(mat) {
     if (!csm || !mat || !mat.isMaterial || mat.isShaderMaterial) return;
@@ -611,6 +799,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   }
 
   function syncCsmToScene() {
+    applySceneAnisotropy();
     if (!csm) return;
     scene.traverse((obj) => {
       if (!obj.isMesh || !obj.receiveShadow) return;
@@ -788,7 +977,8 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
         const reflMovedSq =
           (reflectRoot.position.x - lastCubeX) ** 2 + (reflectRoot.position.z - lastCubeZ) ** 2;
         const reflRotDot = reflectRoot.quaternion ? Math.abs(reflectRoot.quaternion.dot(lastCubeQuat)) : 1;
-        const faceInterval = lowBandwidthGpu ? 4 : 2;
+        const faceInterval =
+          lowBandwidthGpu ? 4 : currentQuality === 'ultra' || gpuClass === 'dedicated_ultra' ? 1 : 2;
         const shouldInit = reflectionDirty;
         const shouldRefreshFace =
           !shouldInit &&
@@ -869,6 +1059,22 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     },
     getRenderStats() {
       const info = renderer.info;
+      const effectiveTier =
+        currentQuality !== 'auto'
+          ? currentQuality.toUpperCase()
+          : gpuClass === 'dedicated_ultra'
+            ? adaptiveTier === 0
+              ? 'ULTRA'
+              : adaptiveTier === 1
+                ? 'HIGH'
+                : 'MED'
+            : gpuClass === 'dedicated'
+              ? adaptiveTier === 0
+                ? 'HIGH'
+                : 'MED'
+              : gpuClass === 'integrated_capable'
+                ? 'iGPU+'
+                : 'iGPU';
       return {
         calls: info.render?.calls || 0,
         triangles: info.render?.triangles || 0,
@@ -876,10 +1082,24 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
         textures: info.memory?.textures || 0,
         programs: info.programs?.length || 0,
         dpr: renderer.getPixelRatio(),
+        width: canvas.width || 0,
+        height: canvas.height || 0,
         quality: currentQuality,
+        effectiveTier,
         adaptiveTier,
         gpuClass,
+        gpuRenderer: gpuProfile.gpuRenderer,
+        shortGpuName: gpuProfile.shortName,
+        hardwareAccelerated: gpuProfile.hardwareAccelerated,
+        webgpuAvailable: gpuProfile.webgpuAvailable,
+        webgpuAdapter: gpuProfile.webgpuAdapter,
+        maxTextureSize: gpuProfile.maxTextureSize,
+        maxAnisotropy: Math.max(1, renderer.capabilities?.getMaxAnisotropy?.() || gpuProfile.maxAnisotropy || 1),
+        anisotropy: activeAnisotropy,
       };
+    },
+    getGpuCapabilities() {
+      return { ...gpuProfile };
     },
     isIntegratedGpu() {
       return lowBandwidthGpu;

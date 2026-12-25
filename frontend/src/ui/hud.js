@@ -934,17 +934,32 @@ export class GameHUD {
     }
     const aud = perf.audioLabel ? ` · ${perf.audioLabel}` : '';
     let glTxt = '';
+    let hwTxt = '';
     if (perf.renderStats) {
       const s = perf.renderStats;
-      glTxt = ` · ${s.calls}DC ${(s.triangles / 1000).toFixed(0)}kT G${s.geometries}/X${s.textures} ${s.dpr.toFixed(2)}x`;
+      const resTxt = s.width && s.height ? `${s.width}×${s.height}` : `${Math.round(s.dpr * 100)}%`;
+      glTxt = ` · ${s.calls}DC ${(s.triangles / 1000).toFixed(0)}kT G${s.geometries}/X${s.textures} ${resTxt} @${s.dpr.toFixed(2)}x`;
+      const tierTxt =
+        s.quality === 'auto' && s.effectiveTier ? `AUTO→${s.effectiveTier}` : (s.effectiveTier || String(s.quality || '').toUpperCase());
+      const gpuTxt = s.shortGpuName || s.gpuClass || 'GPU';
+      const apiTxt = s.webgpuAvailable ? 'WGPU+GL2' : 'GL2';
+      const hwWarn = s.hardwareAccelerated === false ? ' [SW]' : '';
+      hwTxt = `\n${tierTxt} · ${gpuTxt}${hwWarn} · ${apiTxt}`;
     }
     const heapTxt = Number.isFinite(perf.heapMB) ? ` · ${perf.heapMB.toFixed(0)}MB` : '';
     if (this.selectedQuality === 'auto' && perf.renderStats) {
       const chip = document.getElementById('quality-chip');
-      if (chip) chip.textContent = perf.renderStats.adaptiveTier > 0 ? `AUTO (${Math.round(perf.renderStats.dpr * 100)}%)` : 'AUTO';
+      if (chip) {
+        chip.textContent =
+          perf.renderStats.adaptiveTier > 0
+            ? `AUTO (${Math.round(perf.renderStats.dpr * 100)}%)`
+            : perf.renderStats.effectiveTier
+              ? `AUTO (${perf.renderStats.effectiveTier})`
+              : 'AUTO';
+      }
     }
     const low1Txt = Number.isFinite(perf.low1Fps) ? ` (1% ${Math.round(perf.low1Fps)})` : '';
-    el.textContent = `${Math.round(fps)} FPS${low1Txt} · FRM ${frameMs}ms${phyMs}${renMs}${mpStats}${cars}${glTxt}${heapTxt}${aud}`;
+    el.textContent = `${Math.round(fps)} FPS${low1Txt} · FRM ${frameMs}ms${phyMs}${renMs}${mpStats}${cars}${glTxt}${heapTxt}${aud}${hwTxt}`;
   }
 
   showScreen(mode) {
