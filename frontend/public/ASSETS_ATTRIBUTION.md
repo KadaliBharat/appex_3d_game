@@ -100,3 +100,13 @@ All 6 tree species (with multi-tier `LOD0`/`LOD1`/`LOD2` meshes + baked `tree_im
 - **`shrub_01.glb` & `shrub_02.glb`** — Woodland broadleaf bushes textured with Poly Haven `island_tree_01` & `tree_small_02` botanical sprig bakes, **CC0 1.0**.
 - **`fern_02.glb` & `grass_medium_01.glb`** — Decimated Poly Haven photogrammetry woodland fern rosette (`219` tris) & roadside wild grass clusters (`322` tris), **CC0 1.0** via Poly Haven (`https://polyhaven.com/a/fern_02`, `https://polyhaven.com/a/grass_medium_01`).
 - **`tree_impostor_atlas.png` (`1536x1024`, `3x2`)** — Direct orthographic RGBA renders of the 6 finished `LOD0` `.glb` trees for seamless `LOD3` cylindrical billboards.
+
+## 7. Photogrammetry Props, Height Maps & 7th GT3 Car (`porsche-911-gt3-r`)
+- **`porsche-911-gt3-r.glb`, `_lod1.glb`, `_lod2.glb`** (`2024 Porsche 992 GT3 R`)
+  - **Base Mesh Author**: Dave (`https://sketchfab.com/Tyler_Dave`, via `pissang/mutracer-assets`)
+  - **License**: **CC-BY 4.0** (`http://creativecommons.org/licenses/by/4.0/`)
+  - **Modifications**: Scaled to 1:1 GT3 R dimensions, normalized wheel/caliper rig, welded/smoothed body topology, Draco `LOD0`/`LOD1`/`LOD2` export (`tools/build_porsche_gt3.py`), and flat-six motorsport engine audio bank (`tools/build_gt3_audio.py`).
+- **Photogrammetry Props (`frontend/public/models/props/`)**:
+  - `concrete_barrier_scan.glb` (`concrete_road_barrier`), `boulder_scan_01.glb` (`boulder_01`), `boulder_scan_02.glb` (`namaqualand_boulder_02`) — **CC0 1.0** Poly Haven photogrammetry scans (`tools/build_photogrammetry_assets.py`).
+- **Parallax Occlusion Height Maps (`frontend/public/textures/pbr/`)**:
+  - `asphalt_track_disp_1k.jpg`, `concrete_barrier_disp_1k.jpg` (`chipped_concrete`), `aerial_grass_rock_disp_1k.jpg` — **CC0 1.0** Poly Haven scans.

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createTimingBoardTexture, createSponsorBannerTexture } from './pbrTextures.js';
 import { seededRand } from './circuitData.js';
 import { getLoadedStadiumAsset } from './forestEnvironment.js';
+import { SHARED_GFX_UNIFORMS } from '../core/engine.js';
 
 function emitStadiumInstancedAsset(group, asset, matrices, castShadow = false) {
   if (!asset || !asset.parts?.length || !matrices?.length) return [];
@@ -1077,11 +1078,45 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
     const lakeMat = new THREE.MeshPhysicalMaterial({
       map: lakeWaterTex,
       color: lakeWaterTex ? 0xffffff : 0x0b3e5e,
-      roughness: 0.16,
-      metalness: 0.14,
-      clearcoat: 0.88,
-      envMapIntensity: 1.35,
+      roughness: 0.14,
+      metalness: 0.16,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.45,
     });
+    lakeMat.customProgramCacheKey = () => 'apex-lake-ripples-v1';
+    lakeMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = SHARED_GFX_UNIFORMS.uTime;
+      shader.uniforms.uRippleIntensity = SHARED_GFX_UNIFORMS.uRippleIntensity;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uRippleIntensity;\nvarying vec3 vLakeWorldPos;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vec4 _lakeWp = modelMatrix * vec4(transformed, 1.0);
+          float _radialD = length(_lakeWp.xz - vec2(295.0, -268.0));
+          float _swell = sin(_radialD * 0.42 - uTime * 2.4) * 0.025 + sin(_lakeWp.x * 0.18 + _lakeWp.z * 0.14 + uTime * 1.4) * 0.02;
+          transformed.y += _swell * uRippleIntensity;
+          vLakeWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uRippleIntensity;\nvarying vec3 vLakeWorldPos;')
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          if (uRippleIntensity > 0.01) {
+            vec2 _p = vLakeWorldPos.xz;
+            vec2 _fountainVec = _p - vec2(295.0, -268.0);
+            float _fDist = max(0.5, length(_fountainVec));
+            vec2 _fDir = _fountainVec / _fDist;
+            float _ring = cos(_fDist * 0.85 - uTime * 3.6) * exp(-_fDist * 0.008) * 0.24;
+            float _w1 = cos(_p.x * 0.55 + _p.y * 0.35 + uTime * 2.2) * 0.11;
+            float _w2 = sin(_p.x * 0.28 - _p.y * 0.62 - uTime * 1.7) * 0.11;
+            vec3 _rPerturb = vec3(_fDir.x * _ring + _w1, 0.0, _fDir.y * _ring + _w2) * uRippleIntensity;
+            normal = normalize(normal + (viewMatrix * vec4(_rPerturb, 0.0)).xyz);
+          }`
+        );
+    };
     const lakeMesh = new THREE.Mesh(lakeGeo, lakeMat);
     lakeMesh.position.set(295, -0.14, -268);
     lakeMesh.receiveShadow = true;

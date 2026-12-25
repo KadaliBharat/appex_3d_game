@@ -39,6 +39,12 @@ All vehicle engine stems are built exclusively from Creative Commons Attribution
 - Ford Mustang GT with modified exhaust — YouTube 3iVvHi5mXLg — Artist: Summit Auto 4K Reviews — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
 - **Substitution Note**: S550 Mustang 5.0L Coyote V8 substituted for Multimatic 5.4L flat-plane/race-header Mustang GT3 race stems.
 
+### Porsche 911 (992) GT3 R (High-Rev 4.2L Flat-Six / Motorsport Family) (`porsche-911-gt3-r`)
+- BMW M3 GTR - engine and exhaust sound — YouTube r4qL2wTGcFM — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
+- Lamborghini Huracan Fi Exhaust — Artist: FiExhaust — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
+- Ferrari 296 / F8 Fi Exhaust — Artist: FiExhaust — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons
+- **Substitution Note**: Straight-cut motorsport gear-whine M3 GTR onboard layered with high-RPM metallic Fi exhaust stems EQ-sculpted to 992 GT3 R 4.2L NA flat-six.
+
 ## Surface, Start-Crank & Impact SFX
 - Tire screech, gravel rumble, collision impacts, wind, and boost: OpenGameArt / VDrift / Stunt Rally CC0 & CC-BY 3.0 SFX bank.
 - Mechanical shift & starter cranks: OpenGameArt CC0 / Stunt Rally starter/bump recordings combined with each vehicle's real engine flare.

@@ -14,8 +14,8 @@ import { MAX_SPEEDO_KMH, computeAnalogDialState } from '../src/ui/speedometer.js
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(__dirname, '../public');
 
-test('all 6 car classes reference existing binary GLB files and complete specs', () => {
-  assert.equal(SPORTS_CARS.length, 6);
+test('all 7 car classes reference existing binary GLB files and complete specs', () => {
+  assert.equal(SPORTS_CARS.length, 7);
   assert.equal(AI_DRIVER_NAMES.length, 5);
   for (const car of SPORTS_CARS) {
     assert.ok(car.modelUrl.startsWith('./models/') && car.modelUrl.endsWith('.glb'));

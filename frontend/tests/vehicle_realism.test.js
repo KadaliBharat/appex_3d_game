@@ -71,8 +71,8 @@ function measureGlbMeshBounds(json, targetPrefix = null) {
   return { nodeNames, minX, maxX, minY, maxY, minZ, maxZ };
 }
 
-test('GT3 Fleet Parity: all 6 GLB & LOD assets, verified dimensions, wheel/rotor audit & unique specs', () => {
-  assert.equal(SPORTS_CARS.length, 6);
+test('GT3 Fleet Parity: all 7 GLB & LOD assets, verified dimensions, wheel/rotor audit & unique specs', () => {
+  assert.equal(SPORTS_CARS.length, 7);
 
   const uniqueMass = new Set();
   const uniqueForce = new Set();
@@ -117,10 +117,10 @@ test('GT3 Fleet Parity: all 6 GLB & LOD assets, verified dimensions, wheel/rotor
     assert.ok(Array.isArray(spec.exhaustOutlets) && spec.exhaustOutlets.length >= 2, `${spec.id} needs exhaustOutlets`);
   }
 
-  assert.equal(uniqueMass.size, 6, 'All 6 GT3 cars must have distinct masses');
-  assert.equal(uniqueForce.size, 6, 'All 6 GT3 cars must have distinct engine force ratings');
-  assert.ok(uniqueFinalDrive.size >= 5, 'Gear/final drive ratios must vary realistically across GT3 platforms');
-  assert.equal(uniqueEqMidHz.size, 6, 'All 6 cars must have distinct architectural audio EQ curves');
+  assert.equal(uniqueMass.size, 7, 'All 7 GT3 cars must have distinct masses');
+  assert.equal(uniqueForce.size, 7, 'All 7 GT3 cars must have distinct engine force ratings');
+  assert.ok(uniqueFinalDrive.size >= 6, 'Gear/final drive ratios must vary realistically across GT3 platforms');
+  assert.equal(uniqueEqMidHz.size, 7, 'All 7 cars must have distinct architectural audio EQ curves');
 });
 
 test('Functional GT3 Setups: clamping, effective ratings & distinct speed vs downforce physics curves', () => {
@@ -355,6 +355,7 @@ test('Nitro Exhaust Flames: all 6 cars ignite immediately on Nitro, flicker, and
     'mercedes-amg-gt3': 2,
     'bentley-continental-gt3': 2,
     'ford-mustang-gt3': 2,
+    'porsche-911-gt3-r': 2,
   };
 
   for (const spec of SPORTS_CARS) {

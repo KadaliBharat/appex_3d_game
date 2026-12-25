@@ -22,7 +22,7 @@ import { TRACK_PRESETS, buildCircuitCoreData } from '../src/tracks/circuit.js';
 import { buildLandscapeScenery } from '../src/tracks/environmentScenery.js';
 import { TREE_SPECIES, buildBotanicalAssetLibrary } from '../src/tracks/forestEnvironment.js';
 import { createPhysicsWorld } from '../src/physics/physicsWorld.js';
-import { QUALITY_PRESETS } from '../src/core/engine.js';
+import { QUALITY_PRESETS, resolveFeatureFlags } from '../src/core/engine.js';
 import { projectWorldToMap } from '../src/ui/trackMap.js';
 
 const FRONTEND_DIR = path.resolve(import.meta.dirname, '..');
@@ -63,7 +63,7 @@ test('Audio Bank: all 6 GT3 vehicles have unique profiles and all 89 OGG stems e
   ];
 
   const basePaths = new Set();
-  assert.equal(SPORTS_CARS.length, 6);
+  assert.equal(SPORTS_CARS.length, 7);
 
   for (const car of SPORTS_CARS) {
     assert.ok(car.audioProfile, `${car.id} must define audioProfile`);
@@ -683,14 +683,23 @@ test('Realistic Forest Scenery: all 6 tree species, bushes & grass have valid 4-
   }
   assert.ok(checkedInstances > 2000);
 
-  // Verify LOD distance switching + quality presets + adaptive tiers + full GPU cleanup
+  // Verify LOD distance switching + quality presets (Low -> Medium -> High -> Ultra) + adaptive tiers + full GPU cleanup
   assert.ok(
     QUALITY_PRESETS.low.maxDpr < QUALITY_PRESETS.medium.maxDpr &&
-      QUALITY_PRESETS.medium.maxDpr < QUALITY_PRESETS.high.maxDpr,
-    'Quality presets must scale DPR cleanly from low -> medium -> high'
+      QUALITY_PRESETS.medium.maxDpr < QUALITY_PRESETS.high.maxDpr &&
+      QUALITY_PRESETS.high.maxDpr < QUALITY_PRESETS.ultra.maxDpr,
+    'Quality presets must scale DPR cleanly from low -> medium -> high -> ultra'
   );
   assert.equal(QUALITY_PRESETS.low.shadows, false, 'Low preset must disable shadows');
   assert.ok(QUALITY_PRESETS.high.shadowSize > QUALITY_PRESETS.medium.shadowSize, 'High preset must use higher-res shadow map');
+  assert.equal(QUALITY_PRESETS.ultra.cascades, 3, 'Ultra preset must configure 3 CSM cascades');
+
+  const uhdAuto = resolveFeatureFlags('auto', 'integrated_entry', 0);
+  assert.equal(uhdAuto.pomSteps, 0, 'Intel UHD AUTO must disable POM raymarching for FPS');
+  assert.equal(uhdAuto.csmCascades, 0, 'Intel UHD AUTO must disable CSM passes');
+  assert.equal(uhdAuto.dynamicReflections, false, 'Intel UHD AUTO must disable live CubeCamera');
+  const ultraFlags = resolveFeatureFlags('ultra', 'dedicated', 0);
+  assert.ok(ultraFlags.pomSteps >= 12 && ultraFlags.csmCascades === 3 && ultraFlags.dynamicReflections && ultraFlags.godRays > 0 && ultraFlags.heatHaze > 0 && ultraFlags.motionBlur > 0);
 
   scenery.update(2.4, new THREE.Vector3(640, 12, -410));
   const getVisibleInstCount = () => {

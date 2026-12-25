@@ -25,7 +25,7 @@ test('Section J (1-8, 11, 13): Rapier3D collisions, CCD, barrier bounds, off-roa
 
   try {
     // 1. Spawn all 6 racing cars on staggered grid slots (no initial overlap)
-    const vehicles = SPORTS_CARS.map((spec, idx) => physics.addVehicle(spec, circuit.gridSlots[idx]));
+    const vehicles = SPORTS_CARS.slice(0, 6).map((spec, idx) => physics.addVehicle(spec, circuit.gridSlots[idx]));
     assert.equal(vehicles.length, 6);
 
     // Let suspension settle cleanly for 15 frames and check wheel ground contact + Y level
@@ -157,7 +157,7 @@ test('Section J (9, 10, 12): Authoritative RaceManager snapshot, live positions,
   const physics = await createPhysicsWorld(circuit);
 
   try {
-    const vehicles = SPORTS_CARS.map((spec, idx) => physics.addVehicle(spec, circuit.gridSlots[idx]));
+    const vehicles = SPORTS_CARS.slice(0, 6).map((spec, idx) => physics.addVehicle(spec, circuit.gridSlots[idx]));
     const racers = vehicles.map((vehicle, idx) => ({
       id: SPORTS_CARS[idx].id,
       name: idx === 0 ? 'PLAYER' : AI_DRIVER_NAMES[idx - 1],
@@ -612,7 +612,7 @@ test('Daytona International Speedway: 20-deg banked bowls, high-speed containmen
   const physics = await createPhysicsWorld(circuit);
 
   try {
-    const cars = SPORTS_CARS.map((spec, idx) => physics.addVehicle(spec, circuit.gridSlots[idx]));
+    const cars = SPORTS_CARS.slice(0, 6).map((spec, idx) => physics.addVehicle(spec, circuit.gridSlots[idx]));
     const aiList = cars.map((v, idx) => new AIRacerController(v, circuit, idx));
     const rm = new RaceManager(circuit, { totalLaps: 2 });
     const entries = cars.map((v, idx) => ({

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  applyParallaxOcclusionShader,
   createApexChevronTexture,
   createArmcoTexture,
   createCatchFenceTexture,
@@ -89,6 +90,7 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     color: 0xbfc7d2,
     roughness: 0.82,
   });
+  applyParallaxOcclusionShader(wallMat, pbr?.concrete?.displacementMap, { depthScale: 1.05, key: 'wall-conc' });
 
   const fenceTex = createCatchFenceTexture(128);
   const fenceMat = new THREE.MeshLambertMaterial({
@@ -715,13 +717,22 @@ function buildRockAssetGeometry() {
  * Builds natural landscape environment: realistic multi-species 4-tier LOD forest ecosystem,
  * understory shrubs & roadside grass, stratified rock outcrops, perimeter service access road, and distant mountains.
  */
-export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeightAt = null) {
+export function buildLandscapeScenery(group, samples, preset, groundContext = null) {
+  const getTerrainOnlyHeightAt =
+    typeof groundContext === 'function' ? groundContext : groundContext?.getTerrainOnlyHeightAt || null;
+  const getSurfaceInfoAt = typeof groundContext === 'object' ? groundContext?.getSurfaceInfoAt || null : null;
+  const terrainGeo = typeof groundContext === 'object' ? groundContext?.terrainGeo || null : null;
+  const shoulderGeo = typeof groundContext === 'object' ? groundContext?.shoulderGeo || null : null;
   const validRocks = [];
   const hillAmp = preset?.hillAmplitude ?? 1.05;
   const dummy = new THREE.Object3D();
 
   const forestCtrl = buildRealisticForestEnvironment(group, samples, preset, {
     isExcludedFacilityFootprint,
+    getTerrainOnlyHeightAt,
+    getSurfaceInfoAt,
+    terrainGeo,
+    shoulderGeo,
     onRockCandidate(tx, ty, tz, minDist, i) {
       if (validRocks.length < 340 && minDist >= 28 && (ty > 3.2 || minDist < 72) && seededRand(i, 79) > 0.66) {
         const rx = tx + (seededRand(i, 83) - 0.5) * 6;
@@ -746,13 +757,17 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
   if (validRocks.length > 0) {
     const s3dRock1 = getLoadedPropAsset('rock_01');
     const s3dRock2 = getLoadedPropAsset('rock_02');
+    const scanBoulder1 = getLoadedPropAsset('boulder_scan_01');
+    const scanBoulder2 = getLoadedPropAsset('boulder_scan_02');
     const rockTints = [new THREE.Color(0xb2aca0), new THREE.Color(0xc2bbb0), new THREE.Color(0x9e988d)];
+    const scanRockTints = [new THREE.Color(0xf6f3ee), new THREE.Color(0xebe7df), new THREE.Color(0xffffff)];
 
-    if (s3dRock1 && s3dRock2) {
-      const rockVariants = [s3dRock1, s3dRock2];
+    const loadedRocks = [scanBoulder1, scanBoulder2, s3dRock1, s3dRock2].filter(Boolean);
+    if (loadedRocks.length > 0) {
+      const rockVariants = loadedRocks;
       const rockBuckets = new Map();
       validRocks.forEach((r, idx) => {
-        const vIdx = idx % 2;
+        const vIdx = idx % rockVariants.length;
         const cellKey = `${vIdx}:${Math.round(r.x / 520)},${Math.round(r.z / 520)}`;
         let entry = rockBuckets.get(cellKey);
         if (!entry) {
@@ -763,14 +778,16 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
       });
       for (const { vIdx, items } of rockBuckets.values()) {
         const asset = rockVariants[vIdx];
+        const isScan = asset === scanBoulder1 || asset === scanBoulder2;
+        const palette = isScan ? scanRockTints : rockTints;
         const rockInst = new THREE.InstancedMesh(asset.geo, asset.mat, items.length);
         items.forEach((r, idx) => {
-          dummy.position.set(r.x, r.y + 0.24, r.z);
+          dummy.position.set(r.x, r.y + (isScan ? 0.04 : 0.24), r.z);
           dummy.rotation.set(r.rot * 0.14, r.rot, r.rot * 0.10);
           dummy.scale.set(r.sx * 0.92, r.sy * 0.92, r.sz * 0.92);
           dummy.updateMatrix();
           rockInst.setMatrixAt(idx, dummy.matrix);
-          rockInst.setColorAt(idx, rockTints[Math.floor((r.tint || 0) * rockTints.length) % rockTints.length]);
+          rockInst.setColorAt(idx, palette[Math.floor((r.tint || 0) * palette.length) % palette.length]);
         });
         rockInst.instanceMatrix.needsUpdate = true;
         if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
@@ -819,11 +836,12 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
     }
   }
 
-  // Sand3D Motorsport Trackside Props (track_barrier, Sand3D camera_platform & covered corner grandstand bays)
+  // Sand3D & Photogrammetry Trackside Props (concrete_barrier_scan, track_barrier, Sand3D camera_platform & covered corner grandstand bays)
+  const scanBarrierProp = getLoadedPropAsset('concrete_barrier_scan');
   const barrierProp = getLoadedPropAsset('track_barrier');
   const camAsset = getLoadedStadiumAsset('camera_platform');
   const bayAsset = getLoadedStadiumAsset('grandstand_bay');
-  if (barrierProp || camAsset || bayAsset) {
+  if (scanBarrierProp || barrierProp || camAsset || bayAsset) {
     const placeTracksideInstanced = (asset, spots, { castShadow = false } = {}) => {
       if (!asset || !spots.length) return;
       const inst = new THREE.InstancedMesh(asset.geo, asset.mat, spots.length);
@@ -862,12 +880,13 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
       }
     };
 
-    if (barrierProp) {
+    if (scanBarrierProp || barrierProp) {
+      const scanBarrierSpots = [];
       const barrierSpots = [];
-      for (let i = 4; i < samples.length && barrierSpots.length < 30; i += 6) {
+      for (let i = 4; i < samples.length && (scanBarrierSpots.length + barrierSpots.length) < 42; i += 5) {
         const s = samples[i];
         const curv = s.signedCurvature || 0;
-        if (Math.abs(curv) < 0.014) continue;
+        if (Math.abs(curv) < 0.012) continue;
         const side = curv > 0 ? -1 : 1;
         const bhw = s.getBarrierHalfWidth ? s.getBarrierHalfWidth(side) : 14;
         const off = bhw + 1.85;
@@ -878,9 +897,14 @@ export function buildLandscapeScenery(group, samples, preset, getTerrainOnlyHeig
         const by = (getTerrainOnlyHeightAt ? getTerrainOnlyHeightAt(bx, bz) : s.point.y) - 0.05;
         const tan = s.flatTangent || s.tangent || { x: 1, z: 0 };
         const yaw = Math.atan2(-tan.z, tan.x);
-        barrierSpots.push({ x: bx, y: by, z: bz, yaw });
+        if (scanBarrierProp && (i % 2 === 0 || !barrierProp)) {
+          scanBarrierSpots.push({ x: bx, y: by, z: bz, yaw });
+        } else if (barrierProp) {
+          barrierSpots.push({ x: bx, y: by, z: bz, yaw });
+        }
       }
-      placeTracksideInstanced(barrierProp, barrierSpots);
+      if (scanBarrierProp && scanBarrierSpots.length) placeTracksideInstanced(scanBarrierProp, scanBarrierSpots);
+      if (barrierProp && barrierSpots.length) placeTracksideInstanced(barrierProp, barrierSpots);
     }
 
     if (camAsset) {

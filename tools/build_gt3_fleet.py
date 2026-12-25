@@ -967,7 +967,8 @@ def finalize_wheel_groups(
 
 def render_studio_sheet(car_id: str, target_center: mathutils.Vector, out_path: pathlib.Path) -> None:
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_EEVEE_NEXT"
+    avail_engines = {e.identifier for e in scene.render.bl_rna.properties["engine"].enum_items}
+    scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in avail_engines else "BLENDER_EEVEE"
     scene.render.resolution_x = 960
     scene.render.resolution_y = 540
     scene.render.resolution_percentage = 100

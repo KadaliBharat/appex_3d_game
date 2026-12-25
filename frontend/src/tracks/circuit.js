@@ -9,6 +9,7 @@ import {
   getTrackPreset,
 } from './circuitData.js';
 import {
+  applyParallaxOcclusionShader,
   createGravelTexture,
   createGreenRunoffTexture,
   createKerbTexture,
@@ -161,6 +162,7 @@ function buildTunnels(group, samples, tunnelSegments, pbr) {
     roughness: 0.82,
     side: THREE.DoubleSide,
   });
+  applyParallaxOcclusionShader(innerConcreteMat, pbr?.concrete?.displacementMap, { depthScale: 1.0, key: 'tunnel-conc' });
   const portalMat = new THREE.MeshStandardMaterial({
     map: pbr?.concrete?.map || null,
     color: 0x64748b,
@@ -304,6 +306,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit',
     envMapIntensity: 0.42,
     normalScale: new THREE.Vector2(1.9, 1.9),
   });
+  applyParallaxOcclusionShader(asphaltMat, pbrTextures?.asphalt?.displacementMap, { depthScale: 0.92, key: 'track-asphalt' });
   addChunkedSurfaceMeshes(group, asphaltGeo, asphaltMat, 2, 2, { receiveShadow: true });
 
   const markingsTex = createRoadMarkingsTexture();
@@ -519,7 +522,12 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit',
   buildTunnels(group, samples, tunnelSegments, pbrTextures);
 
   // 10. Natural Multi-Species Trees, Shrubs, Rocks, Perimeter Roads & Horizon Mountains
-  const landscapeCtrl = buildLandscapeScenery(group, samples, preset, core.getTerrainOnlyHeightAt);
+  const landscapeCtrl = buildLandscapeScenery(group, samples, preset, {
+    getTerrainOnlyHeightAt: core.getTerrainOnlyHeightAt,
+    getSurfaceInfoAt: core.getSurfaceInfoAt,
+    terrainGeo,
+    shoulderGeo,
+  });
 
   return {
     ...core,

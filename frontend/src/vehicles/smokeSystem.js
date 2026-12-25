@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { SHARED_GFX_UNIFORMS } from '../core/engine.js';
 
-const MAX_PUFFS = 112;
+const MAX_PUFFS = 136;
 const _tmpQuat = new THREE.Quaternion();
 const _tmpMat = new THREE.Matrix4();
 const _tmpPos = new THREE.Vector3();
@@ -41,9 +42,66 @@ export function createTireSmokeSystem(scene) {
     map: tex,
     transparent: true,
     depthWrite: false,
-    opacity: 0.72,
+    opacity: 0.78,
     color: 0xffffff,
   });
+  mat.customProgramCacheKey = () => 'apex-volumetric-smoke-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = SHARED_GFX_UNIFORMS.uTime;
+    shader.uniforms.uSunDir = SHARED_GFX_UNIFORMS.uSunDir;
+    shader.uniforms.uSmokeDetail = SHARED_GFX_UNIFORMS.uSmokeDetail;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vSmokeUv;\nvarying vec3 vSmokeWorldPos;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vSmokeUv = uv;
+        vec4 _swp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          _swp = instanceMatrix * _swp;
+        #endif
+        vSmokeWorldPos = (modelMatrix * _swp).xyz;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform float uSmokeDetail;
+        varying vec2 vSmokeUv;
+        varying vec3 vSmokeWorldPos;
+        float _sHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float _sNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(_sHash(i), _sHash(i + vec2(1.0, 0.0)), f.x),
+            mix(_sHash(i + vec2(0.0, 1.0)), _sHash(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        if (uSmokeDetail > 0.05) {
+          vec2 _cUv = vSmokeUv - 0.5;
+          float _rad = length(_cUv);
+          float _seed = floor(vSmokeWorldPos.x * 0.5) + floor(vSmokeWorldPos.z * 0.5) * 3.1;
+          vec2 _flow = _cUv * 4.2 + vec2(uTime * 0.45 + _seed, -uTime * 0.65);
+          float _fbm = _sNoise(_flow) * 0.6 + _sNoise(_flow * 2.1 + 4.3) * 0.4;
+          float _wisp = mix(1.0, smoothstep(0.24, 0.88, _fbm + (0.5 - _rad) * 0.55), clamp(uSmokeDetail * 0.65, 0.0, 0.75));
+          // Self-shadowed volumetric lobe shading along sunlight elevation
+          float _sunShade = 0.76 + 0.34 * clamp(_cUv.y * 1.8 + _fbm * 0.45 * clamp(uSunDir.y + 0.4, 0.2, 1.2), -0.4, 1.0);
+          diffuseColor.rgb *= mix(1.0, _sunShade, min(1.0, uSmokeDetail));
+          diffuseColor.a *= _wisp;
+        }`
+      );
+  };
 
   const mesh = new THREE.InstancedMesh(geo, mat, MAX_PUFFS);
   _tmpMat.makeScale(0, 0, 0);
@@ -118,7 +176,7 @@ export function createTireSmokeSystem(scene) {
     emitFromRacers(racers, dt) {
       spawnCooldown -= dt;
       if (spawnCooldown > 0) return;
-      spawnCooldown = 0.045;
+      spawnCooldown = 0.032;
 
       for (let i = 0; i < racers.length; i += 1) {
         const r = racers[i];

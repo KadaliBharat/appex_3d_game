@@ -502,7 +502,13 @@ async function bootstrap() {
       cameraRig.snap(playerRacer.mesh, circuit.getGroundHeightAt);
       hud.setCameraLabel(cameraRig.getModeLabel());
       engine.updateShadowFocus(playerRacer.slot.x, playerRacer.slot.z);
+      engine.setDynamicReflectionTarget?.(playerRacer.mesh, playerRacer.mesh.userData?.reflectionMats || []);
     }
+    engine.registerDynamicCarRoots?.([
+      ...(playerRacer ? [playerRacer.mesh] : []),
+      ...remoteRegistry.getRacers().map((r) => r.mesh),
+    ]);
+    engine.syncCsmMaterials?.();
     engine.invalidateShadows();
     circuit.prewarmShaders?.(engine.renderer, engine.camera);
     engine.compileScene?.();
@@ -748,10 +754,13 @@ async function bootstrap() {
     });
 
     raceManager.setupGrid(racers);
+    engine.registerDynamicCarRoots?.(racers.map((r) => r.mesh));
     if (playerRacer) {
       cameraRig.snap(playerRacer.mesh, circuit.getGroundHeightAt);
       engine.updateShadowFocus(playerRacer.slot.x, playerRacer.slot.z);
+      engine.setDynamicReflectionTarget?.(playerRacer.mesh, playerRacer.mesh.userData?.reflectionMats || []);
     }
+    engine.syncCsmMaterials?.();
     engine.invalidateShadows();
     // Pre-warm all AI LOD meshes & hidden car effects (exhaust flames) across both GP & Daytona track loads
     const lodRestore = [];
@@ -1228,7 +1237,13 @@ async function bootstrap() {
       tireSmoke.update(visualDt, engine.camera);
       engine.updateSky(elapsed);
       const tRenStart = performance.now();
-      engine.render();
+      const pvMp = playerRacer?.vehicle;
+      engine.render(true, {
+        playerSpeedNorm: pvMp ? Math.min(1, Math.abs(pvMp.actualSpeedMs || 0) / 76) : 0,
+        playerBoost: pvMp?.boosting ? 1.0 : 0.0,
+        playerMesh: playerRacer?.mesh || null,
+        playerExhausts: playerRacer?.carSpec?.exhaustOutlets || null,
+      });
       smoothedRenderMs = smoothedRenderMs * 0.85 + (performance.now() - tRenStart) * 0.15;
       return;
     }
@@ -1533,7 +1548,13 @@ async function bootstrap() {
 
     engine.updateSky(elapsed);
     const tRenEnd = performance.now();
-    engine.render();
+    const pvSp = playerRacer?.vehicle;
+    engine.render(true, {
+      playerSpeedNorm: pvSp ? Math.min(1, Math.abs(pvSp.actualSpeedMs || 0) / 76) : 0,
+      playerBoost: pvSp?.boosting ? 1.0 : 0.0,
+      playerMesh: playerRacer?.mesh || null,
+      playerExhausts: playerRacer?.carSpec?.exhaustOutlets || null,
+    });
     smoothedRenderMs = smoothedRenderMs * 0.85 + (performance.now() - tRenEnd) * 0.15;
     smoothedJsTotalMs = smoothedJsTotalMs * 0.85 + (performance.now() - nowPerf) * 0.15;
   }

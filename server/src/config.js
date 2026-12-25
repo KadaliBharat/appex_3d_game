@@ -39,6 +39,7 @@ export const ALLOWED_CAR_IDS = Object.freeze([
   'mercedes-amg-gt3',
   'bentley-continental-gt3',
   'ford-mustang-gt3',
+  'porsche-911-gt3-r',
 ]);
 
 export const ALLOWED_TRACK_IDS = Object.freeze([

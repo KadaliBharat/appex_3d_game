@@ -17,6 +17,8 @@ Run via Blender Python (`aud` + `numpy`):
 
 import json
 import os
+import sys
+import bpy  # noqa: E402
 import aud
 import numpy as np
 
@@ -93,6 +95,16 @@ ATTRIBUTION_RECORDS = [
         ],
         "substitution_note": "S550 Mustang 5.0L Coyote V8 substituted for Multimatic 5.4L flat-plane/race-header Mustang GT3 race stems.",
     },
+    {
+        "car_id": "porsche-911-gt3-r",
+        "car_name": "Porsche 911 (992) GT3 R (High-Rev 4.2L Flat-Six / Motorsport Family)",
+        "sources": [
+            "BMW M3 GTR - engine and exhaust sound — YouTube r4qL2wTGcFM — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons",
+            "Lamborghini Huracan Fi Exhaust — Artist: FiExhaust — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons",
+            "Ferrari 296 / F8 Fi Exhaust — Artist: FiExhaust — License: CC BY 3.0 (https://creativecommons.org/licenses/by/3.0) via Wikimedia Commons",
+        ],
+        "substitution_note": "Straight-cut motorsport gear-whine M3 GTR onboard layered with high-RPM metallic Fi exhaust stems EQ-sculpted to 992 GT3 R 4.2L NA flat-six.",
+    },
 ]
 
 
@@ -147,6 +159,12 @@ def sculpt_gt3_character(sig, car_id):
     elif car_id == "ford-mustang-gt3":
         gain += 0.11 * np.exp(-0.5 * ((freqs - 150.0) / 68.0) ** 2)
         gain += 0.12 * np.exp(-0.5 * ((freqs - 900.0) / 400.0) ** 2)
+    elif car_id == "porsche-911-gt3-r":
+        # Flat-6 hollow midrange boxer bark (~380Hz + ~1.55kHz) + 4.2kHz metallic intake howl
+        gain -= 0.05 * np.exp(-0.5 * ((freqs - 95.0) / 50.0) ** 2)
+        gain += 0.11 * np.exp(-0.5 * ((freqs - 390.0) / 170.0) ** 2)
+        gain += 0.13 * np.exp(-0.5 * ((freqs - 1550.0) / 600.0) ** 2)
+        gain += 0.09 * np.exp(-0.5 * ((freqs - 4100.0) / 1100.0) ** 2)
 
     return np.fft.irfft(spec * gain, n=len(sig))
 
@@ -732,14 +750,38 @@ def main():
                 ("overrun", ["mustang_gt_s550.opus"], 62, 125, 88.0, 2.15, 0.148),
             ],
         },
+        "porsche-911-gt3-r": {
+            "crank": start_crank_b,
+            "crank_p": 1.18,
+            "pop_file": ("ferrari_296.opus", 22.0),
+            "files": ["bmw_m3_gtr.opus", "bmw_m4_gts_fi.opus", "ferrari_296.opus", "huracan_fi_1.opus"],
+            "bands": [
+                ("idle", ["bmw_m4_gts_fi.opus", "bmw_m3_gtr.opus"], 48, 86, 64.0, 2.20, 0.145),
+                ("low", ["bmw_m3_gtr.opus", "bmw_m4_gts_fi.opus"], 90, 148, 120.0, 2.15, 0.155),
+                ("mid", ["bmw_m3_gtr.opus", "huracan_fi_1.opus"], 148, 224, 188.0, 2.10, 0.160),
+                ("high", ["bmw_m3_gtr.opus", "huracan_fi_1.opus"], 218, 322, 274.0, 2.05, 0.162),
+                ("redline", ["huracan_fi_1.opus", "bmw_m3_gtr.opus"], 300, 440, 368.0, 2.00, 0.165),
+                ("accel_load", ["bmw_m3_gtr.opus", "huracan_fi_1.opus"], 158, 248, 208.0, 2.05, 0.158),
+                ("decel", ["bmw_m3_gtr.opus", "ferrari_296.opus"], 110, 186, 150.0, 2.10, 0.150),
+                ("overrun", ["bmw_m3_gtr.opus", "bmw_m4_gts_fi.opus"], 75, 138, 108.0, 2.15, 0.148),
+            ],
+        },
     }
 
-    manifest = {"engines": {}, "sfx": {}}
+    manifest_fp = os.path.join(OUT_ROOT, "manifest.json")
+    only_cars = set(sys.argv[1:]) if len(sys.argv) > 1 else None
+    if only_cars and os.path.exists(manifest_fp):
+        with open(manifest_fp, "r", encoding="utf-8") as mf:
+            manifest = json.load(mf)
+    else:
+        manifest = {"engines": {}, "sfx": {}}
     total_bytes = 0
     worst_seam = 0.0
     worst_mod = 0.0
 
     for car_id, cfg in cars_cfg.items():
+        if only_cars and car_id not in only_cars:
+            continue
         manifest["engines"][car_id] = {}
         cores = {}
         used_times = {}
@@ -805,6 +847,13 @@ def main():
                 "bytes": sz,
                 "dur": round(len(arr) / SR, 3),
             }
+
+    if only_cars:
+        with open(manifest_fp, "w", encoding="utf-8") as f:
+            json.dump(manifest, f, indent=2)
+        write_attribution_doc()
+        print(f"\nDONE incremental {sorted(only_cars)} -> {total_bytes / 1024:.1f} KB OGG")
+        return
 
     # SFX & Environment Stems (clean seamless loops + zero tanh)
     tyre_squeal_raw = load_mono(os.path.join(SRC_ROOT, "oga_tires_squeal.wav"))

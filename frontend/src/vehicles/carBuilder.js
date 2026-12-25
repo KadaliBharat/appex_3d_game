@@ -3,8 +3,10 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SPORTS_CARS, getCarSpec } from './carSpecs.js';
+import { SHARED_GFX_UNIFORMS } from '../core/engine.js';
 import {
   createBrakeRotorTextures,
+  createCarPaintFlakeNormalMap,
   createHeadlightBeamTexture,
   createScratchDecalTexture,
   createTireSurfaceNormalMap,
@@ -22,6 +24,69 @@ let _sharedRotorTextures = null;
 let _sharedTireNormal = null;
 let _sharedScratchTex = null;
 let _sharedBeamTex = null;
+let _sharedFlakeNormal = null;
+
+function getSharedFlakeNormal() {
+  if (!_sharedFlakeNormal) _sharedFlakeNormal = createCarPaintFlakeNormalMap(256);
+  return _sharedFlakeNormal;
+}
+
+/**
+ * Injects dual-scale metallic clearcoat flake micro-normals and sunlight sparkle
+ * gated smoothly by SHARED_GFX_UNIFORMS.uFlakeStrength (zero runtime recompile).
+ */
+function applyClearcoatFlakeShader(mat) {
+  if (!mat || !mat.isMeshPhysicalMaterial) return mat;
+  const flakeNorm = getSharedFlakeNormal();
+  if (flakeNorm) {
+    mat.clearcoatNormalMap = flakeNorm;
+    mat.clearcoatNormalScale = new THREE.Vector2(0.06, 0.06);
+  }
+  const prevKey = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey.bind(mat) : null;
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|apex-flake-v1`;
+  const prevCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) prevCompile(shader, renderer);
+    shader.uniforms.uFlakeStrength = SHARED_GFX_UNIFORMS.uFlakeStrength;
+    shader.uniforms.uSunDir = SHARED_GFX_UNIFORMS.uSunDir;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFlakeWorldPos;\nvarying vec3 vFlakeWorldNorm;')
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvFlakeWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvFlakeWorldNorm = normalize(mat3(modelMatrix) * objectNormal);'
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uFlakeStrength;
+        uniform vec3 uSunDir;
+        varying vec3 vFlakeWorldPos;
+        varying vec3 vFlakeWorldNorm;
+        vec3 _flakeHash33(vec3 p3) {
+          p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
+          p3 += dot(p3, p3.yxz + 33.33);
+          return fract((p3.xxy + p3.yxx) * p3.zyx);
+        }`
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        if (uFlakeStrength > 0.01) {
+          vec3 _cellA = floor(vFlakeWorldPos * 290.0);
+          vec3 _rndA = _flakeHash33(_cellA) * 2.0 - 1.0;
+          vec3 _fNorm = normalize(normalize(vFlakeWorldNorm) + _rndA * 0.28);
+          vec3 _viewW = normalize(cameraPosition - vFlakeWorldPos);
+          vec3 _halfV = normalize(normalize(uSunDir) + _viewW);
+          float _sparkle = pow(max(0.0, dot(_fNorm, _halfV)), 42.0);
+          float _glint = step(0.58, fract(_rndA.x * 13.7 + _rndA.y * 7.3)) * _sparkle;
+          float _fres = 0.25 + 0.75 * pow(1.0 - max(0.0, dot(normalize(vFlakeWorldNorm), _viewW)), 2.0);
+          reflectedLight.directSpecular += vec3(0.95, 0.96, 1.0) * (_glint * 0.78 * _fres * uFlakeStrength);
+        }`
+      );
+  };
+  return mat;
+}
 
 function getSharedRotorTextures() {
   if (!_sharedRotorTextures) _sharedRotorTextures = createBrakeRotorTextures(256);
@@ -353,6 +418,7 @@ function wireVehicleRig(spec, templateScene, { color, lodIndex = 0, allowShadows
             });
         cloned.name = mName;
         cloned.userData = { baseRoughness: baseRough, baseClearcoatRoughness: baseCcRough };
+        applyClearcoatFlakeShader(cloned);
         primaryPaintMat = cloned;
         paintMats.push(cloned);
         sharedClonedMats.set(orig.uuid, cloned);
@@ -749,10 +815,10 @@ function wireVehicleRig(spec, templateScene, { color, lodIndex = 0, allowShadows
     wingPivot,
     primaryPaintMat,
     paintMats,
+    glassMats,
     brakeLightMats,
     headlightMats,
     brakeDiscMats,
-    glassMats,
     reverseMats,
     exhaustMeshes,
     damageScuffs,
@@ -1092,11 +1158,12 @@ function configureCarInstance(spec, templates, { color, allowShadows = true, lod
     wingPivots,
     paintMat: paintMats[0] || null,
     paintMats,
+    glassMats,
+    reflectionMats: [...paintMats, ...glassMats],
     brakeLightMats,
     headlightMat: headlightMats[0] || null,
     headlightMats,
     brakeDiscMats,
-    glassMats,
     reverseMats,
     exhaustMeshes,
     damageScuffs,

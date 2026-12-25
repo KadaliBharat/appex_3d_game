@@ -237,6 +237,7 @@ export class GameHUD {
               <button type="button" class="pill-opt" data-qual="low">LOW</button>
               <button type="button" class="pill-opt" data-qual="medium">MED</button>
               <button type="button" class="pill-opt" data-qual="high">HIGH</button>
+              <button type="button" class="pill-opt" data-qual="ultra">ULTRA</button>
             </div>
           </div>
         </div>
@@ -393,6 +394,7 @@ export class GameHUD {
             <button type="button" class="pill-opt" data-pause-qual="low">QUALITY: LOW</button>
             <button type="button" class="pill-opt" data-pause-qual="medium">QUALITY: MED</button>
             <button type="button" class="pill-opt" data-pause-qual="high">QUALITY: HIGH</button>
+            <button type="button" class="pill-opt" data-pause-qual="ultra">QUALITY: ULTRA</button>
           </div>
           <div class="audio-mixer-card">
             <div class="mixer-row">

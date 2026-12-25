@@ -881,6 +881,153 @@
         "bytes": 6903,
         "dur": 0.76
       }
+    },
+    "porsche-911-gt3-r": {
+      "idle": {
+        "path": "./audio/engines/porsche-911-gt3-r/idle.ogg",
+        "bytes": 24172,
+        "dur": 2.932,
+        "loopStart": 0.15764,
+        "loopEnd": 2.76943,
+        "srcFreqHz": 73.5,
+        "targetHz": 64.0,
+        "resampleFactor": 0.871,
+        "sourceFile": "bmw_m4_gts_fi.opus",
+        "sourceTime": 3.8,
+        "postOggEnvMod": 0.225,
+        "postOggSeamStep": 0.0001,
+        "postOggPeak": 0.502
+      },
+      "low": {
+        "path": "./audio/engines/porsche-911-gt3-r/low.ogg",
+        "bytes": 22388,
+        "dur": 2.522,
+        "loopStart": 0.15927,
+        "loopEnd": 2.36073,
+        "srcFreqHz": 123.4,
+        "targetHz": 120.0,
+        "resampleFactor": 0.973,
+        "sourceFile": "bmw_m3_gtr.opus",
+        "sourceTime": 46.8,
+        "postOggEnvMod": 0.071,
+        "postOggSeamStep": 0.0004,
+        "postOggPeak": 0.429
+      },
+      "mid": {
+        "path": "./audio/engines/porsche-911-gt3-r/mid.ogg",
+        "bytes": 22908,
+        "dur": 2.607,
+        "loopStart": 0.15619,
+        "loopEnd": 2.44349,
+        "srcFreqHz": 184.4,
+        "targetHz": 188.0,
+        "resampleFactor": 1.02,
+        "sourceFile": "huracan_fi_1.opus",
+        "sourceTime": 277.4,
+        "postOggEnvMod": 0.217,
+        "postOggSeamStep": 0.0002,
+        "postOggPeak": 0.488
+      },
+      "high": {
+        "path": "./audio/engines/porsche-911-gt3-r/high.ogg",
+        "bytes": 22951,
+        "dur": 2.444,
+        "loopStart": 0.15927,
+        "loopEnd": 2.28113,
+        "srcFreqHz": 276.0,
+        "targetHz": 274.0,
+        "resampleFactor": 0.993,
+        "sourceFile": "bmw_m3_gtr.opus",
+        "sourceTime": 148.4,
+        "postOggEnvMod": 0.08,
+        "postOggSeamStep": 0.0012,
+        "postOggPeak": 0.415
+      },
+      "redline": {
+        "path": "./audio/engines/porsche-911-gt3-r/redline.ogg",
+        "bytes": 26207,
+        "dur": 2.74,
+        "loopStart": 0.15637,
+        "loopEnd": 2.5834,
+        "srcFreqHz": 368.6,
+        "targetHz": 368.0,
+        "resampleFactor": 0.998,
+        "sourceFile": "huracan_fi_1.opus",
+        "sourceTime": 401.4,
+        "postOggEnvMod": 0.077,
+        "postOggSeamStep": 0.0008,
+        "postOggPeak": 0.533
+      },
+      "accel_load": {
+        "path": "./audio/engines/porsche-911-gt3-r/accel_load.ogg",
+        "bytes": 32605,
+        "dur": 3.338,
+        "loopStart": 0.16154,
+        "loopEnd": 3.17998,
+        "srcFreqHz": 204.8,
+        "targetHz": 208.0,
+        "resampleFactor": 1.016,
+        "sourceFile": "bmw_m3_gtr.opus",
+        "sourceTime": 394.8,
+        "postOggEnvMod": 0.103,
+        "postOggSeamStep": 0.0001,
+        "postOggPeak": 0.476
+      },
+      "decel": {
+        "path": "./audio/engines/porsche-911-gt3-r/decel.ogg",
+        "bytes": 22217,
+        "dur": 2.428,
+        "loopStart": 0.15619,
+        "loopEnd": 2.27234,
+        "srcFreqHz": 153.3,
+        "targetHz": 150.0,
+        "resampleFactor": 0.978,
+        "sourceFile": "bmw_m3_gtr.opus",
+        "sourceTime": 83.8,
+        "postOggEnvMod": 0.075,
+        "postOggSeamStep": 0.0004,
+        "postOggPeak": 0.491
+      },
+      "overrun": {
+        "path": "./audio/engines/porsche-911-gt3-r/overrun.ogg",
+        "bytes": 25846,
+        "dur": 2.614,
+        "loopStart": 0.15619,
+        "loopEnd": 2.45002,
+        "srcFreqHz": 108.1,
+        "targetHz": 108.0,
+        "resampleFactor": 0.999,
+        "sourceFile": "bmw_m3_gtr.opus",
+        "sourceTime": 464.6,
+        "postOggEnvMod": 0.068,
+        "postOggSeamStep": 0.0006,
+        "postOggPeak": 0.336
+      },
+      "upshift": {
+        "path": "./audio/engines/porsche-911-gt3-r/upshift.ogg",
+        "bytes": 5322,
+        "dur": 0.23
+      },
+      "downshift": {
+        "path": "./audio/engines/porsche-911-gt3-r/downshift.ogg",
+        "bytes": 6023,
+        "dur": 0.35
+      },
+      "backfire": {
+        "path": "./audio/engines/porsche-911-gt3-r/backfire.ogg",
+        "bytes": 6016,
+        "dur": 0.38
+      },
+      "start": {
+        "path": "./audio/engines/porsche-911-gt3-r/start.ogg",
+        "bytes": 13231,
+        "dur": 1.29
+      },
+      "stop": {
+        "path": "./audio/engines/porsche-911-gt3-r/stop.ogg",
+        "bytes": 7722,
+        "dur": 0.76
+      }
     }
   },
   "sfx": {

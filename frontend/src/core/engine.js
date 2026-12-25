@@ -1,12 +1,140 @@
 import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
+import { CSM } from 'three/examples/jsm/csm/CSM.js';
+import { createPostEffectsPipeline } from './postEffects.js';
 
 export const QUALITY_PRESETS = Object.freeze({
-  auto: { label: 'AUTO', maxDpr: 1.0, shadowSize: 768, shadows: true, envIntensity: 0.96, fogDensity: 0.00080, cameraFar: 740, shadowInterval: 4 },
-  low: { label: 'LOW', maxDpr: 0.75, shadowSize: 512, shadows: false, envIntensity: 0.68, fogDensity: 0.00105, cameraFar: 540, shadowInterval: 0 },
-  medium: { label: 'MEDIUM', maxDpr: 0.88, shadowSize: 768, shadows: true, envIntensity: 0.94, fogDensity: 0.00084, cameraFar: 740, shadowInterval: 5 },
-  high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 2048, shadows: true, envIntensity: 1.18, fogDensity: 0.00062, cameraFar: 1150, shadowInterval: 1 },
+  auto: { label: 'AUTO', maxDpr: 1.0, shadowSize: 768, cascades: 0, shadows: true, envIntensity: 0.96, fogDensity: 0.00080, cameraFar: 740, shadowInterval: 4 },
+  low: { label: 'LOW', maxDpr: 0.75, shadowSize: 512, cascades: 0, shadows: false, envIntensity: 0.68, fogDensity: 0.00105, cameraFar: 540, shadowInterval: 0 },
+  medium: { label: 'MEDIUM', maxDpr: 0.88, shadowSize: 768, cascades: 0, shadows: true, envIntensity: 0.94, fogDensity: 0.00084, cameraFar: 740, shadowInterval: 5 },
+  high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 1536, cascades: 2, shadows: true, envIntensity: 1.18, fogDensity: 0.00062, cameraFar: 1150, shadowInterval: 1 },
+  ultra: { label: 'ULTRA', maxDpr: 1.5, shadowSize: 2048, cascades: 3, shadows: true, envIntensity: 1.24, fogDensity: 0.00056, cameraFar: 1350, shadowInterval: 1 },
 });
+
+export const SHARED_GFX_UNIFORMS = Object.freeze({
+  uTime: { value: 0 },
+  uSunDir: { value: new THREE.Vector3(0.55, 0.56, 0.45).normalize() },
+  uSunColor: { value: new THREE.Color(0xfff1da) },
+  uFlakeStrength: { value: 0.7 },
+  uPomDepth: { value: 0.0 },
+  uPomSteps: { value: 0.0 },
+  uLeafTranslucency: { value: 0.55 },
+  uRippleIntensity: { value: 0.7 },
+  uSmokeDetail: { value: 0.85 },
+});
+
+export function resolveFeatureFlags(quality = 'auto', gpuClass = 'integrated_entry', adaptiveTier = 0) {
+  if (quality === 'low') {
+    return {
+      flakeStrength: 0.0,
+      pomDepth: 0.0,
+      pomSteps: 0,
+      leafTranslucency: 0.0,
+      csmCascades: 0,
+      dynamicReflections: false,
+      reflectionSize: 128,
+      waterRipples: 0.25,
+      volumetricSmoke: 0.45,
+      heatHaze: 0.0,
+      godRays: 0.0,
+      motionBlur: 0.0,
+    };
+  }
+  if (quality === 'medium') {
+    return {
+      flakeStrength: 0.65,
+      pomDepth: 0.0,
+      pomSteps: 0,
+      leafTranslucency: 0.55,
+      csmCascades: 0,
+      dynamicReflections: false,
+      reflectionSize: 128,
+      waterRipples: 0.70,
+      volumetricSmoke: 0.80,
+      heatHaze: 0.0,
+      godRays: 0.0,
+      motionBlur: 0.0,
+    };
+  }
+  if (quality === 'high') {
+    return {
+      flakeStrength: 1.0,
+      pomDepth: 0.026,
+      pomSteps: 10,
+      leafTranslucency: 0.95,
+      csmCascades: 2,
+      dynamicReflections: true,
+      reflectionSize: 128,
+      waterRipples: 1.0,
+      volumetricSmoke: 1.0,
+      heatHaze: 0.85,
+      godRays: 0.85,
+      motionBlur: 0.45,
+    };
+  }
+  if (quality === 'ultra') {
+    return {
+      flakeStrength: 1.2,
+      pomDepth: 0.032,
+      pomSteps: 14,
+      leafTranslucency: 1.15,
+      csmCascades: 3,
+      dynamicReflections: true,
+      reflectionSize: 256,
+      waterRipples: 1.15,
+      volumetricSmoke: 1.2,
+      heatHaze: 1.0,
+      godRays: 1.0,
+      motionBlur: 1.0,
+    };
+  }
+  if (gpuClass === 'integrated_entry') {
+    return {
+      flakeStrength: adaptiveTier >= 2 ? 0.0 : 0.65,
+      pomDepth: 0.0,
+      pomSteps: 0,
+      leafTranslucency: adaptiveTier >= 2 ? 0.0 : 0.55,
+      csmCascades: 0,
+      dynamicReflections: false,
+      reflectionSize: 128,
+      waterRipples: 0.75,
+      volumetricSmoke: 0.85,
+      heatHaze: 0.0,
+      godRays: 0.0,
+      motionBlur: 0.0,
+    };
+  }
+  if (gpuClass === 'integrated_capable') {
+    return {
+      flakeStrength: 0.85,
+      pomDepth: adaptiveTier === 0 ? 0.022 : 0.0,
+      pomSteps: adaptiveTier === 0 ? 8 : 0,
+      leafTranslucency: 0.78,
+      csmCascades: 0,
+      dynamicReflections: false,
+      reflectionSize: 128,
+      waterRipples: 0.90,
+      volumetricSmoke: 0.95,
+      heatHaze: adaptiveTier === 0 ? 0.65 : 0.0,
+      godRays: 0.0,
+      motionBlur: 0.0,
+    };
+  }
+  return {
+    flakeStrength: 1.0,
+    pomDepth: adaptiveTier <= 1 ? 0.026 : 0.0,
+    pomSteps: adaptiveTier <= 1 ? 10 : 0,
+    leafTranslucency: 0.95,
+    csmCascades: adaptiveTier === 0 ? 2 : 0,
+    dynamicReflections: adaptiveTier === 0,
+    reflectionSize: 128,
+    waterRipples: 1.0,
+    volumetricSmoke: 1.0,
+    heatHaze: adaptiveTier === 0 ? 0.85 : 0.0,
+    godRays: adaptiveTier === 0 ? 0.80 : 0.0,
+    motionBlur: adaptiveTier === 0 ? 0.55 : 0.0,
+  };
+}
 
 export const LIGHTING_THEMES = Object.freeze({
   daylight: {
@@ -194,9 +322,23 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   // Illuminated afternoon sun casting crisp stadium & car shadows without darkening pit grid
   let currentLighting = 'daylight';
   let hasHdrBg = false;
+  const postEffects = createPostEffectsPipeline(renderer);
+  let activeFeatureFlags = resolveFeatureFlags(currentQuality, gpuClass, adaptiveTier);
+
+  let csm = null;
+  let csmCascadesActive = 0;
+  let reflectRoot = null;
+  let reflectMats = [];
+  let reflectionDirty = true;
+  let cubeRT = null;
+  let cubeCamera = null;
+  let cubeSizeActive = 0;
+  const _reflOffset = new THREE.Vector3();
+
   let lastShadowX = 0;
   let lastShadowZ = 108;
   let shadowFrame = 0;
+  let renderFrame = 0;
   let shadowDirty = true;
   let pendingShadowX = 0;
   let pendingShadowZ = 108;
@@ -255,8 +397,18 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     const theme = LIGHTING_THEMES[mode] || LIGHTING_THEMES.daylight;
     currentLighting = LIGHTING_THEMES[mode] ? mode : 'daylight';
     sunDir.set(...theme.sunDir).normalize();
+    SHARED_GFX_UNIFORMS.uSunDir.value.copy(sunDir);
+    SHARED_GFX_UNIFORMS.uSunColor.value.setHex(theme.sunColor);
     sunLight.color.setHex(theme.sunColor);
     sunLight.intensity = theme.sunIntensity;
+    if (csm) {
+      csm.lightDirection.copy(sunDir).negate();
+      csm.lightIntensity = theme.sunIntensity;
+      for (const l of csm.lights) {
+        l.color.setHex(theme.sunColor);
+        l.intensity = theme.sunIntensity;
+      }
+    }
     hemiLight.color.setHex(theme.hemiSky);
     hemiLight.groundColor.setHex(theme.hemiGround);
     hemiLight.intensity = theme.hemiIntensity;
@@ -344,8 +496,110 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
         sunLight.shadow.map = null;
       }
     }
+    activeFeatureFlags = resolveFeatureFlags(currentQuality, gpuClass, adaptiveTier);
+    SHARED_GFX_UNIFORMS.uFlakeStrength.value = activeFeatureFlags.flakeStrength;
+    SHARED_GFX_UNIFORMS.uPomDepth.value = activeFeatureFlags.pomDepth;
+    SHARED_GFX_UNIFORMS.uPomSteps.value = activeFeatureFlags.pomSteps;
+    SHARED_GFX_UNIFORMS.uLeafTranslucency.value = activeFeatureFlags.leafTranslucency;
+    SHARED_GFX_UNIFORMS.uRippleIntensity.value = activeFeatureFlags.waterRipples;
+    SHARED_GFX_UNIFORMS.uSmokeDetail.value = activeFeatureFlags.volumetricSmoke;
+
+    // Cascaded Shadow Maps (#6): active on HIGH (2 cascades), ULTRA (3 cascades), or dedicated AUTO
+    const wantCascades = shadowsEnabled ? activeFeatureFlags.csmCascades : 0;
+    if (wantCascades <= 0) {
+      if (csm) {
+        for (const l of csm.lights) l.visible = false;
+      }
+      csmCascadesActive = 0;
+      sunLight.visible = true;
+    } else {
+      if (!csm || csm.cascades !== wantCascades) {
+        if (csm) {
+          for (const l of csm.lights) {
+            l.shadow?.map?.dispose();
+            scene.remove(l.target);
+            scene.remove(l);
+          }
+          csm.dispose();
+          csm = null;
+        }
+        const theme = LIGHTING_THEMES[currentLighting] || LIGHTING_THEMES.daylight;
+        csm = new CSM({
+          camera,
+          parent: scene,
+          cascades: wantCascades,
+          maxFar: 280,
+          mode: 'practical',
+          shadowMapSize: Math.min(2048, effShadowSize),
+          lightDirection: sunDir.clone().negate(),
+          lightIntensity: theme.sunIntensity,
+          lightNear: 2,
+          lightFar: 360,
+          lightMargin: 120,
+          shadowBias: -0.00045,
+        });
+        csm.fade = true;
+        for (const l of csm.lights) {
+          l.color.setHex(theme.sunColor);
+          l.shadow.normalBias = 0.02;
+        }
+      }
+      for (const l of csm.lights) l.visible = true;
+      csmCascadesActive = wantCascades;
+      sunLight.visible = false;
+      syncCsmToScene();
+    }
+
+    // Dynamic CubeCamera Reflections (#3): active on HIGH / ULTRA / dedicated AUTO
+    if (activeFeatureFlags.dynamicReflections) {
+      const sz = activeFeatureFlags.reflectionSize || 128;
+      if (!cubeRT || cubeSizeActive !== sz) {
+        cubeRT?.dispose();
+        cubeRT = new THREE.WebGLCubeRenderTarget(sz, {
+          generateMipmaps: true,
+          minFilter: THREE.LinearMipmapLinearFilter,
+          type: THREE.HalfFloatType,
+        });
+        cubeCamera = new THREE.CubeCamera(0.45, 420, cubeRT);
+        cubeSizeActive = sz;
+      }
+    }
+    const targetEnv = activeFeatureFlags.dynamicReflections && cubeRT ? cubeRT.texture : null;
+    for (const mat of reflectMats) {
+      if (mat && mat.envMap !== targetEnv) {
+        mat.envMap = targetEnv;
+        mat.needsUpdate = true;
+      }
+    }
+    reflectionDirty = true;
     shadowDirty = shadowsEnabled;
   };
+
+  function attachCsmMaterialSafe(mat) {
+    if (!csm || !mat || !mat.isMaterial || mat.isShaderMaterial) return;
+    if (mat.userData?._csmAttachedFor === csm) return;
+    const prevCompile = mat.onBeforeCompile;
+    const prevKey = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey.bind(mat) : null;
+    csm.setupMaterial(mat);
+    const csmCompile = mat.onBeforeCompile;
+    mat.onBeforeCompile = (shader, r) => {
+      if (prevCompile && prevCompile !== csmCompile) prevCompile(shader, r);
+      csmCompile(shader, r);
+    };
+    mat.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|csm${csm.cascades}`;
+    mat.userData = mat.userData || {};
+    mat.userData._csmAttachedFor = csm;
+    mat.needsUpdate = true;
+  }
+
+  function syncCsmToScene() {
+    if (!csm) return;
+    scene.traverse((obj) => {
+      if (!obj.isMesh || !obj.receiveShadow) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) attachCsmMaterialSafe(m);
+    });
+  }
 
   const setQuality = (level) => {
     if (!QUALITY_PRESETS[level]) return;
@@ -452,25 +706,72 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     compileScene,
     updateSky(time) {
       sky.uniforms.uTime.value = time;
+      SHARED_GFX_UNIFORMS.uTime.value = time;
+    },
+    getFeatureFlags() {
+      return activeFeatureFlags;
+    },
+    registerDynamicCarRoots(roots) {
+      postEffects.registerDynamicCarRoots(roots);
+    },
+    setDynamicReflectionTarget(carRoot, mats = []) {
+      reflectRoot = carRoot || null;
+      reflectMats = Array.isArray(mats) ? mats.filter(Boolean) : [];
+      reflectionDirty = true;
+      const targetEnv = activeFeatureFlags.dynamicReflections && cubeRT ? cubeRT.texture : null;
+      for (const mat of reflectMats) {
+        if (mat && mat.envMap !== targetEnv) {
+          mat.envMap = targetEnv;
+          mat.needsUpdate = true;
+        }
+      }
+    },
+    syncCsmMaterials() {
+      syncCsmToScene();
     },
     updateShadowFocus(x, z) {
       updateSunTarget(x, z);
     },
-    render(periodicShadow = true) {
+    render(periodicShadow = true, frameHints = null) {
       if (contextLost) return;
       shadowFrame += 1;
+      renderFrame += 1;
       const baseInterval = preset.shadowInterval;
       const interval =
         currentQuality === 'auto' && baseInterval > 0
           ? baseInterval + adaptiveTier * 2
           : baseInterval;
       const shadowsOn = resolveShadowsEnabled();
-      if (shadowsOn && (shadowDirty || (periodicShadow && interval > 0 && shadowFrame % interval === 0))) {
+      if (shadowsOn && csmCascadesActive > 0 && csm) {
+        csm.update();
+        renderer.shadowMap.needsUpdate = true;
+        shadowDirty = false;
+      } else if (shadowsOn && (shadowDirty || (periodicShadow && interval > 0 && shadowFrame % interval === 0))) {
         applySunTarget(pendingShadowX, pendingShadowZ);
         renderer.shadowMap.needsUpdate = true;
         shadowDirty = false;
       }
-      renderer.render(scene, camera);
+      if (activeFeatureFlags.dynamicReflections && cubeCamera && reflectRoot && (reflectionDirty || renderFrame % 3 === 0)) {
+        const wasVisible = reflectRoot.visible;
+        reflectRoot.visible = false;
+        _reflOffset.set(0, 0.72, 0).add(reflectRoot.position);
+        cubeCamera.position.copy(_reflOffset);
+        cubeCamera.update(renderer, scene);
+        reflectRoot.visible = wasVisible;
+        reflectionDirty = false;
+      }
+      postEffects.render(scene, camera, {
+        time: SHARED_GFX_UNIFORMS.uTime.value,
+        sunDir: SHARED_GFX_UNIFORMS.uSunDir.value,
+        sunColor: SHARED_GFX_UNIFORMS.uSunColor.value,
+        heatHaze: activeFeatureFlags.heatHaze,
+        godRays: activeFeatureFlags.godRays,
+        motionBlur: activeFeatureFlags.motionBlur,
+        playerSpeedNorm: frameHints?.playerSpeedNorm ?? 0,
+        playerBoost: frameHints?.playerBoost ?? 0,
+        playerMesh: frameHints?.playerMesh ?? reflectRoot,
+        playerExhausts: frameHints?.playerExhausts ?? null,
+      });
     },
     invalidateShadows() {
       shadowDirty = true;
@@ -503,6 +804,9 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
       sky.mesh.geometry.dispose();
       sky.material.dispose();
       sunLight.shadow.map?.dispose();
+      csm?.dispose();
+      cubeRT?.dispose();
+      postEffects.dispose();
       renderer.dispose();
     },
   };

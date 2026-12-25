@@ -93,6 +93,192 @@
           ]
         }
       ]
+    },
+    "grass_dense_cluster": {
+      "file": "grass_dense_cluster.glb",
+      "bytes": 3832,
+      "kb": 3.74,
+      "totalTris": 64,
+      "width": 0.76,
+      "height": 0.54,
+      "minY": -0.03,
+      "meshes": [
+        {
+          "name": "dc_outer",
+          "tris": 64,
+          "attrs": [
+            "COLOR_0",
+            "COLOR_1",
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -0.415,
+            -0.03,
+            -0.492
+          ],
+          "max": [
+            0.241,
+            0.51,
+            0.272
+          ]
+        }
+      ]
+    },
+    "grass_mondo": {
+      "file": "grass_mondo.glb",
+      "bytes": 3312,
+      "kb": 3.23,
+      "totalTris": 52,
+      "width": 0.7,
+      "height": 0.4,
+      "minY": -0.03,
+      "meshes": [
+        {
+          "name": "mg_outer",
+          "tris": 52,
+          "attrs": [
+            "COLOR_0",
+            "COLOR_1",
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -0.138,
+            -0.03,
+            -0.411
+          ],
+          "max": [
+            0.292,
+            0.37,
+            0.29
+          ]
+        }
+      ]
+    },
+    "grass_timothy": {
+      "file": "grass_timothy.glb",
+      "bytes": 4204,
+      "kb": 4.11,
+      "totalTris": 80,
+      "width": 0.74,
+      "height": 0.87,
+      "minY": -0.03,
+      "meshes": [
+        {
+          "name": "tm_leaf",
+          "tris": 80,
+          "attrs": [
+            "COLOR_0",
+            "COLOR_1",
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -0.266,
+            -0.03,
+            -0.36
+          ],
+          "max": [
+            0.47,
+            0.84,
+            0.347
+          ]
+        }
+      ]
+    },
+    "grass_rushes": {
+      "file": "grass_rushes.glb",
+      "bytes": 4236,
+      "kb": 4.14,
+      "totalTris": 70,
+      "width": 0.6,
+      "height": 1.08,
+      "minY": -0.03,
+      "meshes": [
+        {
+          "name": "ru_tall",
+          "tris": 70,
+          "attrs": [
+            "COLOR_0",
+            "COLOR_1",
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -0.207,
+            -0.03,
+            -0.303
+          ],
+          "max": [
+            0.39,
+            1.05,
+            0.3
+          ]
+        }
+      ]
+    },
+    "grass_lemongrass": {
+      "file": "grass_lemongrass.glb",
+      "bytes": 3072,
+      "kb": 3.0,
+      "totalTris": 44,
+      "width": 0.91,
+      "height": 0.72,
+      "minY": -0.03,
+      "meshes": [
+        {
+          "name": "lg_outer",
+          "tris": 44,
+          "attrs": [
+            "COLOR_0",
+            "COLOR_1",
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -0.604,
+            -0.03,
+            -0.473
+          ],
+          "max": [
+            0.309,
+            0.687,
+            0.352
+          ]
+        }
+      ]
+    },
+    "ground_cover": {
+      "file": "ground_cover.glb",
+      "bytes": 2632,
+      "kb": 2.57,
+      "totalTris": 32,
+      "width": 0.88,
+      "height": 0.19,
+      "minY": -0.025,
+      "meshes": [
+        {
+          "name": "gc_outer",
+          "tris": 32,
+          "attrs": [
+            "COLOR_0",
+            "COLOR_1",
+            "NORMAL",
+            "POSITION"
+          ],
+          "min": [
+            -0.279,
+            -0.025,
+            -0.451
+          ],
+          "max": [
+            0.292,
+            0.163,
+            0.425
+          ]
+        }
+      ]
     }
   },
   "stadium": {

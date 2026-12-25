@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SHARED_GFX_UNIFORMS } from '../core/engine.js';
 
 /**
  * Loads Poly Haven CC0 1K PBR texture sets (asphalt, grass, hillside rock-grass, concrete barrier)
@@ -79,6 +80,7 @@ export function loadCircuitPBRTextures() {
     safeLoad('./textures/pbr/asphalt_track_diff_1k.jpg', { isColor: true, repeatX: 4.5, repeatY: 880 }),
     safeLoad('./textures/pbr/asphalt_track_nor_gl_1k.jpg', { isColor: false, repeatX: 4.5, repeatY: 880 }),
     safeLoad('./textures/pbr/asphalt_track_rough_1k.jpg', { isColor: false, repeatX: 4.5, repeatY: 880 }),
+    safeLoad('./textures/pbr/asphalt_track_disp_1k.jpg', { isColor: false, repeatX: 4.5, repeatY: 880 }),
     safeLoad('./textures/pbr/sparse_grass_diff_1k.jpg', { isColor: true, repeatX: 175, repeatY: 175 }),
     safeLoad('./textures/pbr/sparse_grass_nor_gl_1k.jpg', { isColor: false, repeatX: 175, repeatY: 175 }),
     safeLoad('./textures/pbr/sparse_grass_rough_1k.jpg', { isColor: false, repeatX: 175, repeatY: 175 }),
@@ -86,12 +88,14 @@ export function loadCircuitPBRTextures() {
     safeLoad('./textures/pbr/aerial_grass_rock_nor_gl_1k.jpg', { isColor: false, repeatX: 1.6, repeatY: 520 }),
     safeLoad('./textures/pbr/concrete_barrier_diff_1k.jpg', { isColor: true, repeatX: 6, repeatY: 1 }),
     safeLoad('./textures/pbr/concrete_barrier_nor_gl_1k.jpg', { isColor: false, repeatX: 6, repeatY: 1 }),
+    safeLoad('./textures/pbr/concrete_barrier_disp_1k.jpg', { isColor: false, repeatX: 6, repeatY: 1 }),
   ])
     .then(
       ([
         asphaltDiff,
         asphaltNorm,
         asphaltRough,
+        asphaltDisp,
         grassDiff,
         grassNorm,
         grassRough,
@@ -99,11 +103,12 @@ export function loadCircuitPBRTextures() {
         rockGrassNorm,
         concreteDiff,
         concreteNorm,
+        concreteDisp,
       ]) => ({
-        asphalt: { map: asphaltDiff, normalMap: asphaltNorm, roughnessMap: asphaltRough },
+        asphalt: { map: asphaltDiff, normalMap: asphaltNorm, roughnessMap: asphaltRough, displacementMap: asphaltDisp },
         grass: { map: grassDiff, normalMap: grassNorm, roughnessMap: grassRough },
         hillside: { map: rockGrassDiff, normalMap: rockGrassNorm },
-        concrete: { map: concreteDiff, normalMap: concreteNorm },
+        concrete: { map: concreteDiff, normalMap: concreteNorm, displacementMap: concreteDisp },
       })
     )
     .catch((err) => {
@@ -428,6 +433,83 @@ let _cachedFlakeNormal = null;
 /**
  * Fine metallic flake normal map for sports-car clearcoat paint reflections.
  */
+/**
+ * Injects cotangent-space Parallax Occlusion Mapping (POM) driven cleanly by
+ * SHARED_GFX_UNIFORMS (uPomDepth / uPomSteps) with zero runtime recompiles.
+ */
+export function applyParallaxOcclusionShader(mat, heightTex, { depthScale = 1.0, key = 'pom' } = {}) {
+  if (!mat || !heightTex) return mat;
+  const prevKey = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey.bind(mat) : null;
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|apex-pom-${key}`;
+  const prevCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) prevCompile(shader, renderer);
+    shader.uniforms.uPomHeightMap = { value: heightTex };
+    shader.uniforms.uPomDepth = SHARED_GFX_UNIFORMS.uPomDepth;
+    shader.uniforms.uPomSteps = SHARED_GFX_UNIFORMS.uPomSteps;
+    shader.uniforms.uPomScale = { value: depthScale };
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uPomHeightMap;
+        uniform float uPomDepth;
+        uniform float uPomSteps;
+        uniform float uPomScale;
+        vec2 _computePomOffset(vec2 uv, vec3 viewPos, vec3 surfNormal) {
+          float depth = uPomDepth * uPomScale;
+          if (depth <= 0.0005 || uPomSteps < 1.0) return vec2(0.0);
+          float camDist = length(viewPos);
+          if (camDist > 95.0) return vec2(0.0);
+          float distFade = 1.0 - smoothstep(45.0, 95.0, camDist);
+          depth *= distFade;
+          vec3 dp1 = dFdx(-viewPos);
+          vec3 dp2 = dFdy(-viewPos);
+          vec2 duv1 = dFdx(uv);
+          vec2 duv2 = dFdy(uv);
+          vec3 dp2perp = cross(dp2, surfNormal);
+          vec3 dp1perp = cross(surfNormal, dp1);
+          vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+          vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+          float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-8);
+          mat3 TBN = mat3(T * invmax, B * invmax, surfNormal);
+          vec3 vDirTS = normalize(transpose(TBN) * normalize(viewPos));
+          int numSteps = int(clamp(uPomSteps, 2.0, 14.0));
+          float layerDepth = 1.0 / float(numSteps);
+          vec2 P = (vDirTS.xy / max(0.22, abs(vDirTS.z))) * depth;
+          vec2 deltaUv = P / float(numSteps);
+          vec2 curUv = uv;
+          float curH = 1.0 - texture2D(uPomHeightMap, curUv).r;
+          float curLayer = 0.0;
+          for (int i = 0; i < 14; i++) {
+            if (i >= numSteps || curLayer >= curH) break;
+            curUv -= deltaUv;
+            curH = 1.0 - texture2D(uPomHeightMap, curUv).r;
+            curLayer += layerDepth;
+          }
+          vec2 prevUv = curUv + deltaUv;
+          float afterD = curH - curLayer;
+          float beforeD = (1.0 - texture2D(uPomHeightMap, prevUv).r) - (curLayer - layerDepth);
+          float w = clamp(afterD / max(0.0001, afterD - beforeD), 0.0, 1.0);
+          vec2 finalUv = mix(curUv, prevUv, w);
+          return finalUv - uv;
+        }`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `vec2 _pomOffset = vec2(0.0);
+        #ifdef USE_MAP
+          _pomOffset = _computePomOffset(vMapUv, vViewPosition, normalize(vNormal));
+          vec4 sampledDiffuseColor = texture2D( map, vMapUv + _pomOffset );
+          diffuseColor *= sampledDiffuseColor;
+        #endif`
+      )
+      .replace('texture2D( normalMap, vNormalMapUv )', 'texture2D( normalMap, vNormalMapUv + _pomOffset )')
+      .replace('texture2D( roughnessMap, vRoughnessMapUv )', 'texture2D( roughnessMap, vRoughnessMapUv + _pomOffset )');
+  };
+  return mat;
+}
+
 export function createCarPaintFlakeNormalMap(size = 128) {
   if (_cachedFlakeNormal || typeof document === 'undefined') return _cachedFlakeNormal;
   const heightBuf = new Float32Array(size * size);
