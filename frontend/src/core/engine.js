@@ -7,7 +7,7 @@ export const QUALITY_PRESETS = Object.freeze({
   auto: { label: 'AUTO', maxDpr: 1.0, shadowSize: 768, cascades: 0, shadows: true, envIntensity: 0.96, fogDensity: 0.00080, cameraFar: 740, shadowInterval: 4 },
   low: { label: 'LOW', maxDpr: 0.75, shadowSize: 512, cascades: 0, shadows: false, envIntensity: 0.68, fogDensity: 0.00105, cameraFar: 540, shadowInterval: 0 },
   medium: { label: 'MEDIUM', maxDpr: 0.88, shadowSize: 768, cascades: 0, shadows: true, envIntensity: 0.94, fogDensity: 0.00084, cameraFar: 740, shadowInterval: 5 },
-  high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 1536, cascades: 2, shadows: true, envIntensity: 1.18, fogDensity: 0.00062, cameraFar: 1150, shadowInterval: 1 },
+  high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 1536, cascades: 2, shadows: true, envIntensity: 1.18, fogDensity: 0.00062, cameraFar: 1150, shadowInterval: 2 },
   ultra: { label: 'ULTRA', maxDpr: 1.5, shadowSize: 2048, cascades: 3, shadows: true, envIntensity: 1.24, fogDensity: 0.00056, cameraFar: 1350, shadowInterval: 1 },
 });
 
@@ -57,12 +57,14 @@ export function resolveFeatureFlags(quality = 'auto', gpuClass = 'integrated_ent
     };
   }
   if (quality === 'high') {
+    const isDedicated = gpuClass === 'dedicated';
     return {
       flakeStrength: 1.0,
       pomDepth: 0.026,
       pomSteps: 10,
       leafTranslucency: 0.95,
-      csmCascades: 2,
+      // Dedicated GPUs run 2-cascade CSM; integrated GPUs use a crisp single shadow map to avoid 2x depth passes
+      csmCascades: isDedicated ? 2 : 0,
       dynamicReflections: true,
       reflectionSize: 128,
       waterRipples: 1.0,
@@ -333,6 +335,12 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   let cubeRT = null;
   let cubeCamera = null;
   let cubeSizeActive = 0;
+  let cubeFaceIdx = 0;
+  let lastCubeX = Infinity;
+  let lastCubeZ = Infinity;
+  const lastCubeQuat = new THREE.Quaternion();
+  let lastShadowUpdateX = Infinity;
+  let lastShadowUpdateZ = Infinity;
   const _reflOffset = new THREE.Vector3();
 
   let lastShadowX = 0;
@@ -366,7 +374,8 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   );
 
   const applySunTarget = (x, z) => {
-    const effShadowSize = preset.shadowSize || 768;
+    const effShadowSize =
+      currentQuality === 'high' && lowBandwidthGpu ? 1024 : preset.shadowSize || 768;
     const texelWorldSize = (span * 2) / Math.max(512, effShadowSize);
     const sx = Math.round(x / texelWorldSize) * texelWorldSize;
     const sz = Math.round(z / texelWorldSize) * texelWorldSize;
@@ -478,7 +487,8 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
               ? 700
               : preset.cameraFar
         : preset.cameraFar;
-    const effShadowSize = preset.shadowSize || 768;
+    const effShadowSize =
+      currentQuality === 'high' && lowBandwidthGpu ? 1024 : preset.shadowSize || 768;
     scene.environmentIntensity = preset.envIntensity * (currentLighting === 'sunset' ? 0.68 : 1.0);
     scene.fog.density = preset.fogDensity;
     if (camera.far !== effFar) {
@@ -489,6 +499,14 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     if (sunLight.castShadow !== shadowsEnabled) sunLight.castShadow = shadowsEnabled;
     if (renderer.shadowMap.enabled !== shadowsEnabled) renderer.shadowMap.enabled = shadowsEnabled;
 
+    const effSpan = currentQuality === 'high' ? 46 : 34;
+    if (sunLight.shadow.camera.right !== effSpan) {
+      sunLight.shadow.camera.left = -effSpan;
+      sunLight.shadow.camera.right = effSpan;
+      sunLight.shadow.camera.top = effSpan;
+      sunLight.shadow.camera.bottom = -effSpan;
+      sunLight.shadow.camera.updateProjectionMatrix();
+    }
     if (sunLight.shadow.mapSize.width !== effShadowSize) {
       sunLight.shadow.mapSize.set(effShadowSize, effShadowSize);
       if (sunLight.shadow.map) {
@@ -528,14 +546,14 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
           camera,
           parent: scene,
           cascades: wantCascades,
-          maxFar: 280,
+          maxFar: currentQuality === 'high' ? 180 : 280,
           mode: 'practical',
           shadowMapSize: Math.min(2048, effShadowSize),
           lightDirection: sunDir.clone().negate(),
           lightIntensity: theme.sunIntensity,
           lightNear: 2,
           lightFar: 360,
-          lightMargin: 120,
+          lightMargin: 96,
           shadowBias: -0.00045,
         });
         csm.fade = true;
@@ -560,7 +578,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
           minFilter: THREE.LinearMipmapLinearFilter,
           type: THREE.HalfFloatType,
         });
-        cubeCamera = new THREE.CubeCamera(0.45, 420, cubeRT);
+        cubeCamera = new THREE.CubeCamera(0.45, lowBandwidthGpu ? 260 : 420, cubeRT);
         cubeSizeActive = sz;
       }
     }
@@ -736,30 +754,103 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
       if (contextLost) return;
       shadowFrame += 1;
       renderFrame += 1;
-      const baseInterval = preset.shadowInterval;
+    const baseInterval = preset.shadowInterval;
       const interval =
         currentQuality === 'auto' && baseInterval > 0
           ? baseInterval + adaptiveTier * 2
-          : baseInterval;
+          : currentQuality === 'high' && lowBandwidthGpu
+            ? 3
+            : baseInterval;
       const shadowsOn = resolveShadowsEnabled();
+      const shadowMovedSq =
+        (pendingShadowX - lastShadowUpdateX) ** 2 + (pendingShadowZ - lastShadowUpdateZ) ** 2;
       if (shadowsOn && csmCascadesActive > 0 && csm) {
-        csm.update();
-        renderer.shadowMap.needsUpdate = true;
-        shadowDirty = false;
-      } else if (shadowsOn && (shadowDirty || (periodicShadow && interval > 0 && shadowFrame % interval === 0))) {
+        if (shadowDirty || shadowMovedSq >= 2.25 || (periodicShadow && interval > 0 && shadowFrame % interval === 0)) {
+          csm.update();
+          renderer.shadowMap.needsUpdate = true;
+          lastShadowUpdateX = pendingShadowX;
+          lastShadowUpdateZ = pendingShadowZ;
+          shadowDirty = false;
+        }
+      } else if (
+        shadowsOn &&
+        (shadowDirty ||
+          (periodicShadow && interval > 0 && shadowFrame % interval === 0 && (currentQuality !== 'high' || shadowMovedSq >= 0.36)))
+      ) {
         applySunTarget(pendingShadowX, pendingShadowZ);
         renderer.shadowMap.needsUpdate = true;
+        lastShadowUpdateX = pendingShadowX;
+        lastShadowUpdateZ = pendingShadowZ;
         shadowDirty = false;
       }
-      if (activeFeatureFlags.dynamicReflections && cubeCamera && reflectRoot && (reflectionDirty || renderFrame % 3 === 0)) {
-        const wasVisible = reflectRoot.visible;
-        reflectRoot.visible = false;
-        _reflOffset.set(0, 0.72, 0).add(reflectRoot.position);
-        cubeCamera.position.copy(_reflOffset);
-        cubeCamera.update(renderer, scene);
-        reflectRoot.visible = wasVisible;
-        reflectionDirty = false;
+
+      if (activeFeatureFlags.dynamicReflections && cubeCamera && reflectRoot) {
+        const reflMovedSq =
+          (reflectRoot.position.x - lastCubeX) ** 2 + (reflectRoot.position.z - lastCubeZ) ** 2;
+        const reflRotDot = reflectRoot.quaternion ? Math.abs(reflectRoot.quaternion.dot(lastCubeQuat)) : 1;
+        const faceInterval = lowBandwidthGpu ? 4 : 2;
+        const shouldInit = reflectionDirty;
+        const shouldRefreshFace =
+          !shouldInit &&
+          renderFrame % faceInterval === 0 &&
+          (reflMovedSq >= 36.0 || reflRotDot < 0.992 || cubeFaceIdx !== 0);
+
+        if (shouldInit) {
+          const prevShadowNeeds = renderer.shadowMap.needsUpdate;
+          const prevTarget = renderer.getRenderTarget();
+          const wasVisible = reflectRoot.visible;
+          try {
+            reflectRoot.visible = false;
+            renderer.shadowMap.needsUpdate = false;
+            _reflOffset.set(0, 0.72, 0).add(reflectRoot.position);
+            cubeCamera.position.copy(_reflOffset);
+            cubeCamera.update(renderer, scene);
+            lastCubeX = reflectRoot.position.x;
+            lastCubeZ = reflectRoot.position.z;
+            if (reflectRoot.quaternion) lastCubeQuat.copy(reflectRoot.quaternion);
+            cubeFaceIdx = 0;
+            reflectionDirty = false;
+          } finally {
+            reflectRoot.visible = wasVisible;
+            renderer.setRenderTarget(prevTarget);
+            renderer.shadowMap.needsUpdate = prevShadowNeeds;
+          }
+        } else if (shouldRefreshFace) {
+          const faceCam = cubeCamera.children[cubeFaceIdx];
+          if (faceCam) {
+            const prevShadowNeeds = renderer.shadowMap.needsUpdate;
+            const prevTarget = renderer.getRenderTarget();
+            const prevAutoClear = renderer.autoClear;
+            const wasVisible = reflectRoot.visible;
+            try {
+              reflectRoot.visible = false;
+              renderer.shadowMap.needsUpdate = false;
+              renderer.autoClear = true;
+              _reflOffset.set(0, 0.72, 0).add(reflectRoot.position);
+              cubeCamera.position.copy(_reflOffset);
+              cubeCamera.updateMatrixWorld();
+              const prevMip = cubeRT.texture.generateMipmaps;
+              cubeRT.texture.generateMipmaps = cubeFaceIdx === 5;
+              renderer.setRenderTarget(cubeRT, cubeFaceIdx);
+              renderer.clear();
+              renderer.render(scene, faceCam);
+              cubeRT.texture.generateMipmaps = prevMip;
+            } finally {
+              reflectRoot.visible = wasVisible;
+              renderer.setRenderTarget(prevTarget);
+              renderer.shadowMap.needsUpdate = prevShadowNeeds;
+              renderer.autoClear = prevAutoClear;
+            }
+          }
+          cubeFaceIdx = (cubeFaceIdx + 1) % 6;
+          if (cubeFaceIdx === 0) {
+            lastCubeX = reflectRoot.position.x;
+            lastCubeZ = reflectRoot.position.z;
+            if (reflectRoot.quaternion) lastCubeQuat.copy(reflectRoot.quaternion);
+          }
+        }
       }
+
       postEffects.render(scene, camera, {
         time: SHARED_GFX_UNIFORMS.uTime.value,
         sunDir: SHARED_GFX_UNIFORMS.uSunDir.value,
