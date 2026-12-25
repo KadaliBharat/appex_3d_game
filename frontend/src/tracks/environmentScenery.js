@@ -334,7 +334,7 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
     if (!mats.length) return null;
     const cellBuckets = new Map();
     for (const m of mats) {
-      const key = `${Math.round(m.elements[12] / 420)},${Math.round(m.elements[14] / 420)}`;
+      const key = `${Math.round(m.elements[12] / 220)},${Math.round(m.elements[14] / 220)}`;
       let arr = cellBuckets.get(key);
       if (!arr) {
         arr = [];
@@ -499,23 +499,36 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
   const floodAsset = getLoadedStadiumAsset('floodlight_tower');
   let lampHeadMat = null;
   if (floodAsset?.parts?.length && poleSpots.length > 0) {
-    for (const part of floodAsset.parts) {
-      if (/light/i.test(part.name)) lampHeadMat = part.mat;
-      const inst = new THREE.InstancedMesh(part.geo, part.mat, poleSpots.length);
-      poleSpots.forEach(({ s, side, px, pz, baseY }, idx) => {
-        const aimYaw = Math.atan2(-s.right.x * side, -s.right.z * side);
-        dummy.position.set(px, baseY, pz);
-        dummy.rotation.set(0, aimYaw, 0);
-        dummy.scale.setScalar(0.86);
-        dummy.updateMatrix();
-        inst.setMatrixAt(idx, dummy.matrix);
-      });
-      inst.instanceMatrix.needsUpdate = true;
-      inst.castShadow = false;
-      inst.receiveShadow = true;
-      inst.computeBoundingSphere();
-      inst.frustumCulled = false;
-      group.add(inst);
+    const poleBuckets = new Map();
+    for (const spot of poleSpots) {
+      const key = `${Math.round(spot.px / 220)},${Math.round(spot.pz / 220)}`;
+      let arr = poleBuckets.get(key);
+      if (!arr) {
+        arr = [];
+        poleBuckets.set(key, arr);
+      }
+      arr.push(spot);
+    }
+    for (const bucket of poleBuckets.values()) {
+      for (const part of floodAsset.parts) {
+        if (/light/i.test(part.name)) lampHeadMat = part.mat;
+        const inst = new THREE.InstancedMesh(part.geo, part.mat, bucket.length);
+        bucket.forEach(({ s, side, px, pz, baseY }, idx) => {
+          const aimYaw = Math.atan2(-s.right.x * side, -s.right.z * side);
+          dummy.position.set(px, baseY, pz);
+          dummy.rotation.set(0, aimYaw, 0);
+          dummy.scale.setScalar(0.86);
+          dummy.updateMatrix();
+          inst.setMatrixAt(idx, dummy.matrix);
+        });
+        inst.instanceMatrix.needsUpdate = true;
+        inst.castShadow = false;
+        inst.receiveShadow = true;
+        inst.computeBoundingSphere();
+        if (inst.boundingSphere) inst.boundingSphere.radius += 14;
+        inst.frustumCulled = true;
+        group.add(inst);
+      }
     }
   } else {
     const poleQuadBuckets = [[], [], [], []];
@@ -660,21 +673,34 @@ export function buildSafetyInfrastructure(group, samples, preset, pbr, pitSample
   if (bridgeAsset?.parts?.length && group.userData._bridgeList?.length) {
     const bList = group.userData._bridgeList;
     delete group.userData._bridgeList;
-    for (const part of bridgeAsset.parts) {
-      const bInst = new THREE.InstancedMesh(part.geo, part.mat, bList.length);
-      bList.forEach((b, idx) => {
-        dummy.position.set(b.x, b.y, b.z);
-        dummy.rotation.set(0, b.yaw, 0);
-        dummy.scale.set(b.spanScaleX, 1.0, 1.0);
-        dummy.updateMatrix();
-        bInst.setMatrixAt(idx, dummy.matrix);
-      });
-      bInst.instanceMatrix.needsUpdate = true;
-      bInst.castShadow = false;
-      bInst.receiveShadow = true;
-      bInst.computeBoundingSphere();
-      bInst.frustumCulled = false;
-      group.add(bInst);
+    const bridgeBuckets = new Map();
+    for (const b of bList) {
+      const key = `${Math.round(b.x / 200)},${Math.round(b.z / 200)}`;
+      let arr = bridgeBuckets.get(key);
+      if (!arr) {
+        arr = [];
+        bridgeBuckets.set(key, arr);
+      }
+      arr.push(b);
+    }
+    for (const bucket of bridgeBuckets.values()) {
+      for (const part of bridgeAsset.parts) {
+        const bInst = new THREE.InstancedMesh(part.geo, part.mat, bucket.length);
+        bucket.forEach((b, idx) => {
+          dummy.position.set(b.x, b.y, b.z);
+          dummy.rotation.set(0, b.yaw, 0);
+          dummy.scale.set(b.spanScaleX, 1.0, 1.0);
+          dummy.updateMatrix();
+          bInst.setMatrixAt(idx, dummy.matrix);
+        });
+        bInst.instanceMatrix.needsUpdate = true;
+        bInst.castShadow = false;
+        bInst.receiveShadow = true;
+        bInst.computeBoundingSphere();
+        if (bInst.boundingSphere) bInst.boundingSphere.radius += 16;
+        bInst.frustumCulled = true;
+        group.add(bInst);
+      }
     }
   }
 
@@ -753,6 +779,20 @@ export function buildLandscapeScenery(group, samples, preset, groundContext = nu
   });
 
   // Stratified Granite / Limestone Hillside Boulder Outcrops (Sand3D GLBs when loaded, procedural fallback for headless tests)
+  const sceneryCullBuckets = [];
+  const registerSceneryBucket = (mesh, kind) => {
+    if (!mesh.boundingSphere) mesh.computeBoundingSphere();
+    const bs = mesh.boundingSphere;
+    if (!bs) return;
+    sceneryCullBuckets.push({
+      mesh,
+      kind,
+      cx: bs.center.x,
+      cy: bs.center.y,
+      cz: bs.center.z,
+      radius: bs.radius,
+    });
+  };
   let rockTex = null;
   if (validRocks.length > 0) {
     const s3dRock1 = getLoadedPropAsset('rock_01');
@@ -768,7 +808,7 @@ export function buildLandscapeScenery(group, samples, preset, groundContext = nu
       const rockBuckets = new Map();
       validRocks.forEach((r, idx) => {
         const vIdx = idx % rockVariants.length;
-        const cellKey = `${vIdx}:${Math.round(r.x / 520)},${Math.round(r.z / 520)}`;
+        const cellKey = `${vIdx}:${Math.round(r.x / 180)},${Math.round(r.z / 180)}`;
         let entry = rockBuckets.get(cellKey);
         if (!entry) {
           entry = { vIdx, items: [] };
@@ -794,6 +834,7 @@ export function buildLandscapeScenery(group, samples, preset, groundContext = nu
         rockInst.receiveShadow = true;
         rockInst.computeBoundingSphere();
         rockInst.frustumCulled = true;
+        registerSceneryBucket(rockInst, 'rock');
         group.add(rockInst);
       }
     } else {
@@ -808,7 +849,7 @@ export function buildLandscapeScenery(group, samples, preset, groundContext = nu
       });
       const rockMap = new Map();
       for (const r of validRocks) {
-        const key = `${Math.round(r.x / 580)},${Math.round(r.z / 580)}`;
+        const key = `${Math.round(r.x / 180)},${Math.round(r.z / 180)}`;
         let list = rockMap.get(key);
         if (!list) {
           list = [];
@@ -831,6 +872,7 @@ export function buildLandscapeScenery(group, samples, preset, groundContext = nu
         rockInst.receiveShadow = true;
         rockInst.computeBoundingSphere();
         rockInst.frustumCulled = true;
+        registerSceneryBucket(rockInst, 'rock');
         group.add(rockInst);
       }
     }
@@ -842,29 +884,25 @@ export function buildLandscapeScenery(group, samples, preset, groundContext = nu
   const camAsset = getLoadedStadiumAsset('camera_platform');
   const bayAsset = getLoadedStadiumAsset('grandstand_bay');
   if (scanBarrierProp || barrierProp || camAsset || bayAsset) {
-    const placeTracksideInstanced = (asset, spots, { castShadow = false } = {}) => {
-      if (!asset || !spots.length) return;
-      const inst = new THREE.InstancedMesh(asset.geo, asset.mat, spots.length);
-      spots.forEach((sp, idx) => {
-        dummy.position.set(sp.x, sp.y, sp.z);
-        dummy.rotation.set(0, sp.yaw, 0);
-        dummy.scale.set(sp.scale || 1, sp.scale || 1, sp.scale || 1);
-        dummy.updateMatrix();
-        inst.setMatrixAt(idx, dummy.matrix);
-      });
-      inst.instanceMatrix.needsUpdate = true;
-      inst.castShadow = castShadow;
-      inst.receiveShadow = true;
-      inst.computeBoundingSphere();
-      inst.frustumCulled = true;
-      group.add(inst);
+    const bucketByCell = (spots, cellSize = 180) => {
+      const map = new Map();
+      for (const sp of spots) {
+        const key = `${Math.round(sp.x / cellSize)},${Math.round(sp.z / cellSize)}`;
+        let arr = map.get(key);
+        if (!arr) {
+          arr = [];
+          map.set(key, arr);
+        }
+        arr.push(sp);
+      }
+      return Array.from(map.values());
     };
 
-    const placeMultiPartTrackside = (asset, spots) => {
-      if (!asset?.parts?.length || !spots.length) return;
-      for (const part of asset.parts) {
-        const inst = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
-        spots.forEach((sp, idx) => {
+    const placeTracksideInstanced = (asset, spots, { castShadow = false, kind = 'prop' } = {}) => {
+      if (!asset || !spots.length) return;
+      for (const bucket of bucketByCell(spots, 180)) {
+        const inst = new THREE.InstancedMesh(asset.geo, asset.mat, bucket.length);
+        bucket.forEach((sp, idx) => {
           dummy.position.set(sp.x, sp.y, sp.z);
           dummy.rotation.set(0, sp.yaw, 0);
           dummy.scale.set(sp.scale || 1, sp.scale || 1, sp.scale || 1);
@@ -872,11 +910,35 @@ export function buildLandscapeScenery(group, samples, preset, groundContext = nu
           inst.setMatrixAt(idx, dummy.matrix);
         });
         inst.instanceMatrix.needsUpdate = true;
-        inst.castShadow = false;
+        inst.castShadow = castShadow;
         inst.receiveShadow = true;
         inst.computeBoundingSphere();
         inst.frustumCulled = true;
+        registerSceneryBucket(inst, kind);
         group.add(inst);
+      }
+    };
+
+    const placeMultiPartTrackside = (asset, spots, kind = 'prop') => {
+      if (!asset?.parts?.length || !spots.length) return;
+      for (const bucket of bucketByCell(spots, 180)) {
+        for (const part of asset.parts) {
+          const inst = new THREE.InstancedMesh(part.geo, part.mat, bucket.length);
+          bucket.forEach((sp, idx) => {
+            dummy.position.set(sp.x, sp.y, sp.z);
+            dummy.rotation.set(0, sp.yaw, 0);
+            dummy.scale.set(sp.scale || 1, sp.scale || 1, sp.scale || 1);
+            dummy.updateMatrix();
+            inst.setMatrixAt(idx, dummy.matrix);
+          });
+          inst.instanceMatrix.needsUpdate = true;
+          inst.castShadow = false;
+          inst.receiveShadow = true;
+          inst.computeBoundingSphere();
+          inst.frustumCulled = true;
+          registerSceneryBucket(inst, kind);
+          group.add(inst);
+        }
       }
     };
 
@@ -903,8 +965,8 @@ export function buildLandscapeScenery(group, samples, preset, groundContext = nu
           barrierSpots.push({ x: bx, y: by, z: bz, yaw });
         }
       }
-      if (scanBarrierProp && scanBarrierSpots.length) placeTracksideInstanced(scanBarrierProp, scanBarrierSpots);
-      if (barrierProp && barrierSpots.length) placeTracksideInstanced(barrierProp, barrierSpots);
+      if (scanBarrierProp && scanBarrierSpots.length) placeTracksideInstanced(scanBarrierProp, scanBarrierSpots, { kind: 'prop' });
+      if (barrierProp && barrierSpots.length) placeTracksideInstanced(barrierProp, barrierSpots, { kind: 'prop' });
     }
 
     if (camAsset) {
@@ -923,7 +985,7 @@ export function buildLandscapeScenery(group, samples, preset, groundContext = nu
         const yaw = Math.atan2(-s.right.x * side, -s.right.z * side);
         camSpots.push({ x: bx, y: by, z: bz, yaw });
       }
-      placeMultiPartTrackside(camAsset, camSpots);
+      placeMultiPartTrackside(camAsset, camSpots, 'prop');
     }
 
     if (bayAsset) {
@@ -942,7 +1004,7 @@ export function buildLandscapeScenery(group, samples, preset, groundContext = nu
         const yaw = Math.atan2(-s.right.x * side, -s.right.z * side);
         standSpots.push({ x: sx, y: sy, z: sz, yaw, scale: 0.85 });
       }
-      placeMultiPartTrackside(bayAsset, standSpots);
+      placeMultiPartTrackside(bayAsset, standSpots, 'building');
     }
   }
 
@@ -1038,19 +1100,60 @@ export function buildLandscapeScenery(group, samples, preset, groundContext = nu
     )
   );
 
+  let sceneryQuality = 'auto';
+  let sceneryAdaptiveTier = 0;
+  let lastScenX = Infinity;
+  let lastScenZ = Infinity;
+  let visibleSceneryBuckets = sceneryCullBuckets.length;
+
+  const updateSceneryBuckets = (camX, camZ, force = false) => {
+    if (!sceneryCullBuckets.length) return;
+    if (!force && (camX - lastScenX) ** 2 + (camZ - lastScenZ) ** 2 < 16.0) return;
+    lastScenX = camX;
+    lastScenZ = camZ;
+    const isLow = sceneryQuality === 'low' || (sceneryQuality === 'auto' && sceneryAdaptiveTier >= 3);
+    const isHigh = sceneryQuality === 'high' || sceneryQuality === 'ultra';
+    const rockDist = isLow ? 280 : isHigh ? 920 : 420;
+    const propDist = isLow ? 240 : isHigh ? 760 : 360;
+    const bldgDist = isLow ? 580 : 1200;
+    let visCount = 0;
+    for (const entry of sceneryCullBuckets) {
+      const limit = entry.kind === 'rock' ? rockDist : entry.kind === 'building' ? bldgDist : propDist;
+      const dist = Math.hypot(entry.cx - camX, entry.cz - camZ) - entry.radius;
+      const vis = dist <= limit;
+      entry.mesh.visible = vis;
+      if (vis) visCount += 1;
+    }
+    visibleSceneryBuckets = visCount;
+  };
+
   return {
     stats: forestCtrl.stats,
     prewarmShaders(renderer, scene, camera) {
       forestCtrl.prewarmShaders?.(renderer, scene, camera);
     },
-    update(elapsedSeconds, cameraPos, cameraFwd = null) {
-      forestCtrl.update(elapsedSeconds, cameraPos, cameraFwd);
+    update(elapsedSeconds, cameraPos, cameraFwd = null, camera = null) {
+      forestCtrl.update(elapsedSeconds, cameraPos, cameraFwd, camera);
+      if (cameraPos) updateSceneryBuckets(cameraPos.x, cameraPos.z, false);
+    },
+    getCullingStats() {
+      const fs = forestCtrl.getCullingStats?.() || null;
+      return {
+        forest: fs,
+        sceneryBucketsTotal: sceneryCullBuckets.length,
+        sceneryBucketsVisible: visibleSceneryBuckets,
+      };
     },
     setQuality(level) {
+      sceneryQuality = level || 'auto';
+      if (level !== 'auto') sceneryAdaptiveTier = 0;
       forestCtrl.setQuality(level);
+      updateSceneryBuckets(lastScenX, lastScenZ, true);
     },
     setAdaptiveTier(tier) {
+      sceneryAdaptiveTier = Math.max(0, Math.min(3, Number(tier) || 0));
       forestCtrl.setAdaptiveTier?.(tier);
+      updateSceneryBuckets(lastScenX, lastScenZ, true);
     },
     dispose() {
       forestCtrl.dispose();

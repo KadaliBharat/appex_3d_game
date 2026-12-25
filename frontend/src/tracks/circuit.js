@@ -539,9 +539,12 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit',
         startLightMats[i].emissiveIntensity = i < countLit ? 4.5 : 0.0;
       }
     },
-    updateEnvironment(elapsedSeconds, crowdExcitement = 1.0, cameraPos = null, cameraFwd = null) {
+    updateEnvironment(elapsedSeconds, crowdExcitement = 1.0, cameraPos = null, cameraFwd = null, camera = null) {
       stadiumCtrl.update(elapsedSeconds, crowdExcitement);
-      landscapeCtrl?.update?.(elapsedSeconds, cameraPos, cameraFwd);
+      landscapeCtrl?.update?.(elapsedSeconds, cameraPos, cameraFwd, camera);
+    },
+    getCullingStats() {
+      return landscapeCtrl?.getCullingStats?.() || null;
     },
     prewarmShaders(renderer, camera) {
       if (!renderer || !camera) {

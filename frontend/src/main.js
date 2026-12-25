@@ -1043,6 +1043,7 @@ async function bootstrap() {
           hudMs: smoothedHudMs,
           renderMs: smoothedRenderMs,
           renderStats,
+          cullingStats: circuit?.getCullingStats?.() || null,
           heapMB,
         };
       }
@@ -1227,7 +1228,7 @@ async function bootstrap() {
         const standProx = Math.max(0, 1 - Math.min(dBowl, dMain) / 110);
         const crowdExcite = standProx * 0.85 + (hud.toastTimer > 0 ? 0.65 : 0.2);
         audio.updateCrowdAmbience({ active: !mpPaused, excitement: crowdExcite });
-        circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite, engine.camera.position, _camFwd);
+        circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite, engine.camera.position, _camFwd, engine.camera);
       }
 
       hud.updateRaceTelemetry(snapshot, circuit, visualDt, { inTunnel });
@@ -1259,8 +1260,6 @@ async function bootstrap() {
         obscuredMenuAcc = 0;
       }
       engine.updateSky(elapsed);
-      engine.camera.getWorldDirection(_camFwd);
-      circuit.updateEnvironment?.(elapsed, 0.8, engine.camera.position, _camFwd);
       if (isShowcase) {
         if (engine.camera.fov !== 50) {
           engine.camera.fov = 50;
@@ -1306,6 +1305,9 @@ async function bootstrap() {
       } else {
         cameraRig.updateMenuOrbit(playerRacer.mesh, elapsed);
       }
+      engine.camera.updateMatrixWorld();
+      engine.camera.getWorldDirection(_camFwd);
+      circuit.updateEnvironment?.(elapsed, 0.8, engine.camera.position, _camFwd, engine.camera);
       const tRenMenu = performance.now();
       engine.render(false);
       smoothedRenderMs = smoothedRenderMs * 0.85 + (performance.now() - tRenMenu) * 0.15;
@@ -1505,7 +1507,7 @@ async function bootstrap() {
       const standProx = Math.max(0, 1 - Math.min(dBowl, dMain) / 110);
       const crowdExcite = standProx * 0.85 + (hud.toastTimer > 0 ? 0.65 : 0.2);
       audio.updateCrowdAmbience({ active: isRacing || rState === RACE_STATES.COUNTDOWN, excitement: crowdExcite });
-      circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite, engine.camera.position, _camFwd);
+      circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite, engine.camera.position, _camFwd, engine.camera);
     }
 
     let trackDebug = null;

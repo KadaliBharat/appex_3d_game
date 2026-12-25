@@ -43,6 +43,10 @@ const _tmpColC = new THREE.Color();
 const _clEuler = new THREE.Euler();
 const _clQuat = new THREE.Quaternion();
 const _clVec = new THREE.Vector3();
+const _projScreenMat = new THREE.Matrix4();
+const _camInvMat = new THREE.Matrix4();
+const _camFrustum = new THREE.Frustum();
+const _lastLodQuat = new THREE.Quaternion();
 
 function createEmptyGeoBuf() {
   return { pos: [], norm: [], uv: [], col: [], idx: [] };
@@ -2231,6 +2235,9 @@ export function buildRealisticForestEnvironment(
         trees: [],
         bushes: [],
         grass: [],
+        bounds: new THREE.Box3(),
+        grassBounds: new THREE.Box3(),
+        hasGrassBounds: false,
         lodGroups: [[], [], [], []],
         shadowCasters: [],
         bushInsts: [],
@@ -2265,7 +2272,48 @@ export function buildRealisticForestEnvironment(
     new THREE.Color(0xdcd2c6),
   ];
 
+  const _bndMin = new THREE.Vector3();
+  const _bndMax = new THREE.Vector3();
   const cells = Array.from(cellsMap.values());
+  for (const cell of cells) {
+    for (const t of cell.trees) {
+      const rPad = 10 * t.scale * t.sxFactor;
+      const hPad = 24 * t.scale * t.syFactor;
+      _bndMin.set(t.x - rPad, t.y - 1.5, t.z - rPad);
+      _bndMax.set(t.x + rPad, t.y + hPad, t.z + rPad);
+      cell.bounds.expandByPoint(_bndMin);
+      cell.bounds.expandByPoint(_bndMax);
+    }
+    for (const b of cell.bushes) {
+      const rPad = 3.2 * b.scale * b.sxFactor;
+      const hPad = 4.0 * b.scale * b.syFactor;
+      _bndMin.set(b.x - rPad, b.y - 0.8, b.z - rPad);
+      _bndMax.set(b.x + rPad, b.y + hPad, b.z + rPad);
+      cell.bounds.expandByPoint(_bndMin);
+      cell.bounds.expandByPoint(_bndMax);
+      cell.grassBounds.expandByPoint(_bndMin);
+      cell.grassBounds.expandByPoint(_bndMax);
+      cell.hasGrassBounds = true;
+    }
+    for (const g of cell.grass) {
+      const rPad = 2.0 * g.scale;
+      const hPad = 2.2 * g.scale;
+      _bndMin.set(g.x - rPad, g.y - 0.6, g.z - rPad);
+      _bndMax.set(g.x + rPad, g.y + hPad, g.z + rPad);
+      cell.bounds.expandByPoint(_bndMin);
+      cell.bounds.expandByPoint(_bndMax);
+      cell.grassBounds.expandByPoint(_bndMin);
+      cell.grassBounds.expandByPoint(_bndMax);
+      cell.hasGrassBounds = true;
+    }
+    if (cell.bounds.isEmpty()) {
+      const half = CELL_SIZE * 0.5;
+      cell.bounds.set(
+        _bndMin.set(cell.cx - half, -2, cell.cz - half),
+        _bndMax.set(cell.cx + half, 24, cell.cz + half)
+      );
+    }
+  }
   const instancedEntries = [];
 
   for (const cell of cells) {
@@ -2425,14 +2473,31 @@ export function buildRealisticForestEnvironment(
   let shadowsAllowed = true;
   let lastLodCamX = Infinity;
   let lastLodCamZ = Infinity;
+  let lastLodCamY = Infinity;
   let lastLodFwdX = 0;
   let lastLodFwdZ = -1;
   let lastHasFwd = false;
+  let lastHasCam = false;
+  let lastCamFov = 0;
+  let lastCamFar = 0;
+  let lastCamAspect = 0;
   const activeThresholds = { ...LOD_THRESHOLDS };
+  const cullingStats = {
+    totalCells: cells.length,
+    visibleCells: 0,
+    culledCells: 0,
+    lodCounts: [0, 0, 0, 0],
+    visibleBushMeshes: 0,
+    visibleGrassMeshes: 0,
+    visibleInstancedMeshes: 0,
+    totalInstancedMeshes: 0,
+  };
 
   const recomputeForestBudget = () => {
     const effLow = qualityLevel === 'low' || (qualityLevel === 'auto' && adaptiveTier >= 3);
     const effMed = qualityLevel === 'medium' || (qualityLevel === 'auto' && adaptiveTier >= 1);
+    const effUltra = qualityLevel === 'ultra';
+    const effHigh = qualityLevel === 'high' || effUltra;
     if (effLow) {
       qualityDensity = 0.46;
       shadowsAllowed = false;
@@ -2458,14 +2523,14 @@ export function buildRealisticForestEnvironment(
       SHARED_WIND_UNIFORMS.uWindStrength.value = 0.85;
     } else {
       qualityDensity = 1.0;
-      shadowsAllowed = qualityLevel === 'high';
-      activeThresholds.lod0Max = qualityLevel === 'high' ? 90 : LOD_THRESHOLDS.lod0Max;
-      activeThresholds.lod1Max = qualityLevel === 'high' ? 185 : LOD_THRESHOLDS.lod1Max;
-      activeThresholds.lod2Max = qualityLevel === 'high' ? 310 : LOD_THRESHOLDS.lod2Max;
-      activeThresholds.shadowMax = qualityLevel === 'high' ? 55 : 0;
-      activeThresholds.bushMax = qualityLevel === 'high' ? 145 : LOD_THRESHOLDS.bushMax;
-      activeThresholds.grassNearMax = qualityLevel === 'high' ? 34 : LOD_THRESHOLDS.grassNearMax;
-      activeThresholds.grassMax = qualityLevel === 'high' ? 88 : LOD_THRESHOLDS.grassMax;
+      shadowsAllowed = effHigh;
+      activeThresholds.lod0Max = effUltra ? 105 : effHigh ? 90 : LOD_THRESHOLDS.lod0Max;
+      activeThresholds.lod1Max = effUltra ? 205 : effHigh ? 185 : LOD_THRESHOLDS.lod1Max;
+      activeThresholds.lod2Max = effUltra ? 340 : effHigh ? 310 : LOD_THRESHOLDS.lod2Max;
+      activeThresholds.shadowMax = effUltra ? 70 : effHigh ? 55 : 0;
+      activeThresholds.bushMax = effUltra ? 160 : effHigh ? 145 : LOD_THRESHOLDS.bushMax;
+      activeThresholds.grassNearMax = effUltra ? 40 : effHigh ? 34 : LOD_THRESHOLDS.grassNearMax;
+      activeThresholds.grassMax = effUltra ? 96 : effHigh ? 88 : LOD_THRESHOLDS.grassMax;
       SHARED_WIND_UNIFORMS.uWindStrength.value = 1.0;
     }
     for (const entry of instancedEntries) {
@@ -2473,14 +2538,29 @@ export function buildRealisticForestEnvironment(
       entry.inst.count = nextCount;
       if (entry.impGeo) entry.impGeo.instanceCount = nextCount;
     }
-    updateCellLod(lastLodCamX, lastLodCamZ, true, lastLodFwdX, lastLodFwdZ, lastHasFwd);
+    updateCellLod(lastLodCamX, lastLodCamZ, true, lastLodFwdX, lastLodFwdZ, lastHasFwd, null, lastLodCamY);
   };
 
-  const updateCellLod = (camX, camZ, force = false, camFwdX = 0, camFwdZ = 0, hasFwd = false) => {
-    const movedSq = (camX - lastLodCamX) ** 2 + (camZ - lastLodCamZ) ** 2;
-    const turned = hasFwd && (!lastHasFwd || (camFwdX * lastLodFwdX + camFwdZ * lastLodFwdZ) < 0.990);
-    if (!force && movedSq < 25.0 && !turned) return;
+  const updateCellLod = (camX, camZ, force = false, camFwdX = 0, camFwdZ = 0, hasFwd = false, camera = null, camY = 0) => {
+    const useFrustum = Boolean(camera && camera.projectionMatrix && camera.matrixWorldInverse);
+    const movedSq = (camX - lastLodCamX) ** 2 + (camZ - lastLodCamZ) ** 2 + (camY - lastLodCamY) ** 2;
+    let turned = false;
+    let projChanged = false;
+    if (useFrustum) {
+      const q = camera.quaternion;
+      const qDot = q ? Math.abs(q.dot(_lastLodQuat)) : 0;
+      turned = !lastHasCam || qDot < 0.99985;
+      projChanged =
+        Math.abs((camera.fov || 0) - lastCamFov) > 0.25 ||
+        Math.abs((camera.far || 0) - lastCamFar) > 1.0 ||
+        Math.abs((camera.aspect || 0) - lastCamAspect) > 0.01;
+    } else {
+      turned = hasFwd && (!lastHasFwd || (camFwdX * lastLodFwdX + camFwdZ * lastLodFwdZ) < 0.9965);
+    }
+    if (!force && movedSq < 4.0 && !turned && !projChanged) return;
+
     lastLodCamX = camX;
+    lastLodCamY = camY;
     lastLodCamZ = camZ;
     if (hasFwd) {
       lastLodFwdX = camFwdX;
@@ -2488,6 +2568,22 @@ export function buildRealisticForestEnvironment(
       lastHasFwd = true;
     } else {
       lastHasFwd = false;
+    }
+    if (useFrustum) {
+      if (camera.quaternion) _lastLodQuat.copy(camera.quaternion);
+      lastHasCam = true;
+      lastCamFov = camera.fov || 0;
+      lastCamFar = camera.far || 0;
+      lastCamAspect = camera.aspect || 0;
+      if (camera.matrixWorld) {
+        _camInvMat.copy(camera.matrixWorld).invert();
+        _projScreenMat.multiplyMatrices(camera.projectionMatrix, _camInvMat);
+      } else {
+        _projScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      }
+      _camFrustum.setFromProjectionMatrix(_projScreenMat);
+    } else {
+      lastHasCam = false;
     }
 
     const h = activeThresholds.hysteresis;
@@ -2497,6 +2593,17 @@ export function buildRealisticForestEnvironment(
     const tSh = activeThresholds.shadowMax;
     const half = CELL_SIZE * 0.5;
     const rearCullDot = -(half + 14);
+    const camFar = useFrustum && camera.far ? camera.far : Infinity;
+
+    let visCells = 0;
+    let culledCount = 0;
+    let l0 = 0;
+    let l1 = 0;
+    let l2 = 0;
+    let l3 = 0;
+    let visBush = 0;
+    let visGrass = 0;
+    let visInst = 0;
 
     for (const cell of cells) {
       const dx = Math.max(0, Math.abs(cell.cx - camX) - half);
@@ -2506,10 +2613,16 @@ export function buildRealisticForestEnvironment(
       const toCellX = cell.cx - camX;
       const toCellZ = cell.cz - camZ;
       const fwdProj = hasFwd ? toCellX * camFwdX + toCellZ * camFwdZ : dist;
-      // Strictly cull 110m cells centered behind the camera near plane to eliminate wasted vertex & draw overhead
-      const viewCulled = hasFwd && (fwdProj < rearCullDot || (fwdProj < -18 && dist > 32));
+      let viewCulled;
+      if (useFrustum) {
+        viewCulled = dist > camFar + 28 || !_camFrustum.intersectsBox(cell.bounds);
+      } else {
+        // Fallback rear-view dot culling for headless calls without a camera frustum
+        viewCulled = hasFwd && (fwdProj < rearCullDot || (fwdProj < -18 && dist > 32));
+      }
 
       if (viewCulled) {
+        culledCount += 1;
         if (!cell.culledByView) {
           cell.culledByView = true;
           for (let l = 0; l < 4; l += 1) {
@@ -2525,6 +2638,7 @@ export function buildRealisticForestEnvironment(
         continue;
       }
 
+      visCells += 1;
       const wasCulled = cell.culledByView;
       cell.culledByView = false;
 
@@ -2555,6 +2669,11 @@ export function buildRealisticForestEnvironment(
           for (const m of cell.lodGroups[l]) m.visible = vis;
         }
       }
+      if (nextLod === 0) l0 += 1;
+      else if (nextLod === 1) l1 += 1;
+      else if (nextLod === 2) l2 += 1;
+      else l3 += 1;
+      visInst += cell.lodGroups[nextLod].length;
 
       const wantShadow = shadowsAllowed && nextLod === 0 && dist < tSh;
       if (wantShadow !== cell.activeShadow) {
@@ -2562,15 +2681,40 @@ export function buildRealisticForestEnvironment(
         for (const m of cell.shadowCasters) m.castShadow = wantShadow;
       }
 
-      const showBush = dist < activeThresholds.bushMax && (!hasFwd || fwdProj > -half * 0.65);
+      const groundInView = !useFrustum || (cell.hasGrassBounds && _camFrustum.intersectsBox(cell.grassBounds));
+      const showBush = groundInView && dist < activeThresholds.bushMax && (useFrustum || !hasFwd || fwdProj > -half * 0.65);
       for (const m of cell.bushInsts) m.visible = showBush;
+      if (showBush) {
+        visBush += cell.bushInsts.length;
+        visInst += cell.bushInsts.length;
+      }
 
-      const grassInFwd = !hasFwd || fwdProj > -18;
+      const grassInFwd = useFrustum ? groundInView : (!hasFwd || fwdProj > -18);
       const showGrassMid = activeThresholds.grassMax > 0 && grassInFwd && dist < activeThresholds.grassMax;
-      const showGrassNear = activeThresholds.grassNearMax > 0 && grassInFwd && dist < activeThresholds.grassNearMax && (!hasFwd || fwdProj >= dist * 0.15 || dist < 12);
+      const showGrassNear = activeThresholds.grassNearMax > 0 && grassInFwd && dist < activeThresholds.grassNearMax && (useFrustum || !hasFwd || fwdProj >= dist * 0.15 || dist < 12);
       for (const m of cell.grassMidInsts) m.visible = showGrassMid;
       for (const m of cell.grassNearInsts) m.visible = showGrassNear;
+      if (showGrassMid) {
+        visGrass += cell.grassMidInsts.length;
+        visInst += cell.grassMidInsts.length;
+      }
+      if (showGrassNear) {
+        visGrass += cell.grassNearInsts.length;
+        visInst += cell.grassNearInsts.length;
+      }
     }
+
+    cullingStats.totalCells = cells.length;
+    cullingStats.visibleCells = visCells;
+    cullingStats.culledCells = culledCount;
+    cullingStats.lodCounts[0] = l0;
+    cullingStats.lodCounts[1] = l1;
+    cullingStats.lodCounts[2] = l2;
+    cullingStats.lodCounts[3] = l3;
+    cullingStats.visibleBushMeshes = visBush;
+    cullingStats.visibleGrassMeshes = visGrass;
+    cullingStats.visibleInstancedMeshes = visInst;
+    cullingStats.totalInstancedMeshes = instancedEntries.length;
   };
 
   updateCellLod(0, 108, true);
@@ -2655,7 +2799,7 @@ export function buildRealisticForestEnvironment(
         for (const m of restoreFrustum) m.frustumCulled = true;
       }
     },
-    update(elapsedSeconds, cameraPos, cameraFwd = null) {
+    update(elapsedSeconds, cameraPos, cameraFwd = null, camera = null) {
       SHARED_WIND_UNIFORMS.uWindTime.value = elapsedSeconds;
       if (cameraPos) {
         const hasFwd = Boolean(cameraFwd && (cameraFwd.x !== 0 || cameraFwd.z !== 0));
@@ -2666,8 +2810,14 @@ export function buildRealisticForestEnvironment(
           fx = cameraFwd.x / flen;
           fz = cameraFwd.z / flen;
         }
-        updateCellLod(cameraPos.x, cameraPos.z, false, fx, fz, hasFwd);
+        updateCellLod(cameraPos.x, cameraPos.z, false, fx, fz, hasFwd, camera, cameraPos.y || 0);
       }
+    },
+    getCullingStats() {
+      return {
+        ...cullingStats,
+        lodCounts: [...cullingStats.lodCounts],
+      };
     },
     setQuality(level) {
       qualityLevel = level || 'auto';
