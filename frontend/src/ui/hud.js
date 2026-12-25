@@ -47,7 +47,7 @@ export class GameHUD {
     this._lastLeaderboardSig = '';
     this.mpCreateLaps = 3;
     this.mpCreateTrackId = TRACK_PRESETS[0].id;
-    this.screenMode = 'mode';
+    this.screenMode = 'menu';
 
     this.personalBestMs = this._loadPersonalBest(this.selectedTrackId);
 
@@ -127,7 +127,7 @@ export class GameHUD {
             <div class="showroom-meta-line">
               <span id="menu-track-label" class="intro-eyebrow">APEX GP CIRCUIT</span>
               <div style="display:flex;align-items:center;gap:6px">
-                <button id="btn-sp-back-mode" type="button" class="mini-chip-btn">← MODES</button>
+                <button id="btn-sp-back-mode" type="button" class="mini-chip-btn hidden">← MODES</button>
                 <span class="pb-badge">BEST <strong id="menu-best-lap">${formatRaceTime(this.personalBestMs)}</strong></span>
               </div>
             </div>
@@ -1081,25 +1081,47 @@ export class GameHUD {
     this.toastTimer = 3.2;
   }
 
+  resetRaceUi() {
+    this.toastTimer = 0;
+    this._uiRedrawAcc = 0;
+    this._lastLeaderboardSig = '';
+    this._lastUiState = {};
+    this.toggleFullMap(false);
+    document.getElementById('lap-toast')?.classList.add('hidden');
+    document.getElementById('wrong-way-banner')?.classList.add('hidden');
+    document.getElementById('pause-modal')?.classList.add('hidden');
+    document.getElementById('results-modal')?.classList.add('hidden');
+    const lbEl = document.getElementById('leaderboard-card');
+    if (lbEl) lbEl.innerHTML = '';
+    const cdEl = document.getElementById('countdown-banner');
+    if (cdEl) cdEl.classList.add('hidden');
+  }
+
   showResults(standings) {
     const tbody = document.getElementById('results-body');
     const title = document.getElementById('results-title');
     const player = standings.find((r) => r.isPlayer);
+    document.getElementById('wrong-way-banner')?.classList.add('hidden');
+    const leaderTimeMs = standings[0]?.finishTimeMs ?? null;
     if (title && player) {
       title.textContent = player.rank === 1 ? 'VICTORY — P1 FINISH' : `RACE COMPLETE — P${player.rank}`;
     }
     if (tbody) {
       tbody.innerHTML = standings
-        .map(
-          (r) => `
+        .map((r, idx) => {
+          const gapTxt =
+            idx > 0 && Number.isFinite(r.finishTimeMs) && Number.isFinite(leaderTimeMs)
+              ? ` <small style="opacity:0.75">(+${((r.finishTimeMs - leaderTimeMs) / 1000).toFixed(2)}s)</small>`
+              : '';
+          return `
         <tr class="${r.isPlayer ? 'player-row' : ''}">
           <td>P${r.rank}</td>
           <td>${r.name}${r.isPlayer ? ' (YOU)' : ''}</td>
           <td>${r.carSpec.name}</td>
-          <td>${formatRaceTime(r.finishTimeMs)}</td>
+          <td>${formatRaceTime(r.finishTimeMs)}${gapTxt}</td>
           <td>${formatRaceTime(r.bestLapMs)}</td>
-        </tr>`
-        )
+        </tr>`;
+        })
         .join('');
     }
     this.showScreen('results');

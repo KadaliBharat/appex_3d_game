@@ -17,6 +17,7 @@ export function solveAIControls({
   maxSpeedMs,
   aggression = 0.94,
   stuckMode = false,
+  trafficThrottleCap = 1.0,
 }) {
   if (stuckMode) {
     const dx = targetX - posX;
@@ -52,14 +53,16 @@ export function solveAIControls({
   const targetSpeed = safeCornerSpeed * aggression;
   const overshoot = speedMs - targetSpeed;
 
-  let throttle = 1.0;
+  let throttle = trafficThrottleCap;
   const handbrake = false;
   if (overshoot > 4.5) {
     throttle = -clamp((overshoot - 3.5) / 14, 0.25, 1.0);
   } else if (overshoot > 1.2) {
-    throttle = 0.25;
+    throttle = Math.min(throttle, 0.25);
   } else if (Math.abs(angleErr) > 0.45 && speedMs > 24) {
-    throttle = 0.4;
+    throttle = Math.min(throttle, 0.4);
+  } else if (trafficThrottleCap < 0 && speedMs > 6) {
+    throttle = trafficThrottleCap;
   }
 
   const nitro = throttle > 0.85 && maxCornerCurvature < 0.01 && Math.abs(angleErr) < 0.12 && speedMs > 28;

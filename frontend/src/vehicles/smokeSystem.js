@@ -313,6 +313,17 @@ export function createTireSmokeSystem(scene) {
       }
     },
 
+    clear() {
+      for (let i = 0; i < MAX_PUFFS; i += 1) {
+        puffs[i].active = false;
+      }
+      cursor = 0;
+      hasActive = false;
+      spawnCooldown = 0;
+      mesh.count = 0;
+      mesh.visible = false;
+    },
+
     dispose() {
       scene.remove(mesh);
       geo.dispose();

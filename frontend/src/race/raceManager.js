@@ -88,6 +88,8 @@ export class RaceManager {
   startCountdown(totalLaps = this.totalLaps) {
     this.totalLaps = totalLaps;
     this.state = RACE_STATES.COUNTDOWN;
+    this._pausedFromState = null;
+    this._resultsFrozen = false;
     this.countdownTimer = 3.2;
     this.raceElapsedMs = 0;
     this.lightsLit = 1;
@@ -147,7 +149,7 @@ export class RaceManager {
       return { startedNow: this.state === RACE_STATES.RACING, lapCompletedEvent: null };
     }
 
-    if (this.state !== RACE_STATES.RACING && this.state !== RACE_STATES.FINISHED) {
+    if (this.state !== RACE_STATES.RACING) {
       return { startedNow: false, lapCompletedEvent: null };
     }
 
@@ -222,11 +224,15 @@ export class RaceManager {
       }
     }
 
-    // Rank racers descending by totalProgress (tie-break by earlier finish time)
+    // Rank racers descending by finish time (when finished) or totalProgress
     const sorted = this._sortedBuf || (this._sortedBuf = []);
     sorted.length = this.racers.length;
     for (let i = 0; i < this.racers.length; i += 1) sorted[i] = this.racers[i];
-    sorted.sort((a, b) => b.totalProgress - a.totalProgress);
+    sorted.sort((a, b) => {
+      if (a.finished && b.finished) return (a.finishTimeMs ?? 0) - (b.finishTimeMs ?? 0);
+      if (a.finished !== b.finished) return a.finished ? -1 : 1;
+      return b.totalProgress - a.totalProgress;
+    });
     for (let idx = 0; idx < sorted.length; idx += 1) {
       sorted[idx].rank = idx + 1;
     }
@@ -234,12 +240,16 @@ export class RaceManager {
     const player = this.racers.find((r) => r.isPlayer);
     if (player && player.finished && this.state === RACE_STATES.RACING) {
       this.state = RACE_STATES.FINISHED;
-      // Assign realistic estimated finish gaps to remaining AI racers on track
+      this._resultsFrozen = true;
+      // Assign monotonic estimated finish times to remaining AI racers & freeze standings for Results
+      let prevEst = this.raceElapsedMs + 400;
       for (const r of sorted) {
         if (!r.finished) {
-          const remainingLaps = Math.max(0.02, this.totalLaps - r.totalProgress);
+          const remainingLaps = Math.max(0.02, this.totalLaps - Math.max(0, r.totalProgress));
           const avgLapMs = this.raceElapsedMs / Math.max(0.5, r.totalProgress);
-          r.finishTimeMs = this.raceElapsedMs + remainingLaps * avgLapMs;
+          const est = Math.max(prevEst, this.raceElapsedMs + remainingLaps * avgLapMs);
+          r.finishTimeMs = est;
+          prevEst = est + 180;
         }
       }
     }

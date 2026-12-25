@@ -406,6 +406,7 @@ async function bootstrap() {
   let aiControllers = [];
   let playerRacer = null;
   let lastCountdownMark = null;
+  let resultsShownForRace = false;
   let activeCarId = SPORTS_CARS[0].id;
   let activeColor = SPORTS_CARS[0].defaultColor;
   let headlightsOn = true;
@@ -413,7 +414,7 @@ async function bootstrap() {
   let collisionAudioCooldown = 0;
   let countdownRevRpm = 950;
 
-  let sessionMode = 'mode'; // 'mode' | 'single' | 'multiplayer'
+  let sessionMode = 'single'; // Single-player session mode
   let mpPaused = false;
   let lastMpState = RACE_STATES.MENU;
   let obscuredMenuAcc = 0;
@@ -838,13 +839,20 @@ async function bootstrap() {
       aiControllers.forEach((ai, i) => ai.reset(racers[i + 1].slot));
     }
 
+    input?.clearKeys?.();
+    tireSmoke?.clear?.();
+    hud.resetRaceUi?.();
+    simTiming.accumulator = 0;
+    pausedRenderAcc = 0;
+    lastState = RACE_STATES.MENU;
     lastCountdownMark = null;
+    resultsShownForRace = false;
     lastPlayerGear = 1;
     countdownRevRpm = 950;
     collisionAudioCooldown = 0;
-    hud.toggleFullMap(false);
     raceManager.startCountdown(totalLaps);
     if (playerRacer) {
+      cameraRig.shakeAmplitude = 0;
       cameraRig.setMode(0);
       cameraRig.snap(playerRacer.mesh, circuit.getGroundHeightAt);
       hud.setCameraLabel(cameraRig.getModeLabel());
@@ -854,6 +862,15 @@ async function bootstrap() {
   }
 
   function returnToMenu() {
+    input?.clearKeys?.();
+    tireSmoke?.clear?.();
+    hud.resetRaceUi?.();
+    hud.showPause(false);
+    simTiming.accumulator = 0;
+    pausedRenderAcc = 0;
+    lastState = RACE_STATES.MENU;
+    resultsShownForRace = false;
+    lastCountdownMark = null;
     raceManager.state = RACE_STATES.MENU;
     audio.triggerEngineStop(activeCarId);
     audio.updateEngine({ active: false });
@@ -931,15 +948,9 @@ async function bootstrap() {
     hud.showScreen('menu');
     document.getElementById('loading-overlay')?.classList.add('hidden');
   } else {
-    const startMode = params.get('mode') === 'single' ? 'menu' : 'mode';
-    if (startMode === 'menu') sessionMode = 'single';
-    hud.showScreen(startMode);
+    sessionMode = 'single';
+    hud.showScreen('menu');
     hud.hideLoading();
-
-    // Auto-resume active multiplayer room cleanly after transient disconnect or page reload
-    if (startMode !== 'menu' && mpClient.session?.roomId && mpClient.session?.reconnectToken) {
-      mpClient.connect().catch(() => {});
-    }
   }
 
   // Stream equirectangular HDR sky lighting asynchronously so startup stays fast
@@ -1371,8 +1382,11 @@ async function bootstrap() {
         : { maxSteps: 4, maxFrameDt: 0.068 };
     const spStep = stepFixedAccumulator(simTiming, rawFrameMs, (dtFixed) => {
       const tAi0 = performance.now();
-      for (const ai of aiControllers) {
-        ai.update(dtFixed, physics.vehicles, isRacing || isFinished);
+      const playerProg = playerRacer?.totalProgress ?? 0;
+      for (let i = 0; i < aiControllers.length; i += 1) {
+        const aiRacer = racers[i + 1];
+        const pacing = isRacing && aiRacer ? { playerProgress: playerProg, aiProgress: aiRacer.totalProgress ?? 0 } : null;
+        aiControllers[i].update(dtFixed, physics.vehicles, isRacing || isFinished, pacing);
       }
       aiAccMs += performance.now() - tAi0;
       physics.stepFixed(dtFixed);
@@ -1421,7 +1435,8 @@ async function bootstrap() {
     }
 
     const snapshot = raceManager.getSnapshot();
-    if (raceManager.state === RACE_STATES.FINISHED && lastState !== RACE_STATES.FINISHED) {
+    if (raceManager.state === RACE_STATES.FINISHED && !resultsShownForRace) {
+      resultsShownForRace = true;
       hud.showResults(snapshot.standings);
     }
 
