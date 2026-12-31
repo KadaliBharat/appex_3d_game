@@ -881,6 +881,7 @@ async function bootstrap() {
       buildGrid(carId, color, setup);
     } else {
       racers.forEach((r) => {
+        if (r.mesh) r.mesh.visible = true;
         if (r.isPlayer && setup) {
           r.vehicle.applySetup?.(setup);
           r.mesh.userData?.applySetupVisual?.(setup);
@@ -1380,6 +1381,10 @@ async function bootstrap() {
         obscuredMenuAcc = 0;
       }
       engine.updateSky(elapsed);
+      const showCompetingCars = isShowcase || hud.menuCameraMode === 'overhead';
+      for (let i = 0; i < aiRacers.length; i += 1) {
+        if (aiRacers[i]?.mesh) aiRacers[i].mesh.visible = showCompetingCars;
+      }
       if (isShowcase) {
         if (engine.camera.fov !== 50) {
           engine.camera.fov = 50;
@@ -1423,7 +1428,10 @@ async function bootstrap() {
           : null;
         cameraRig.updateMenuOverhead(elapsed, overheadFocus);
       } else {
-        cameraRig.updateMenuOrbit(playerRacer.mesh, elapsed);
+        const isMob = Boolean(hud.isMobileUi);
+        const isPort = typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
+        const reserve = isMob ? (isPort ? 0.38 : 0.34) : 0.22;
+        cameraRig.updateMenuOrbit(playerRacer.mesh, elapsed, { bottomReserveFrac: reserve });
       }
       engine.camera.updateMatrixWorld();
       engine.camera.getWorldDirection(_camFwd);

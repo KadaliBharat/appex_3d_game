@@ -183,19 +183,66 @@ export class CameraRig {
     return boosting ? 63 : 60;
   }
 
-  updateMenuOrbit(car, elapsed) {
+  updateMenuOrbit(car, elapsed, { bottomReserveFrac = 0.24 } = {}) {
     if (!car) return;
-    const angle = 0.72 + Math.sin(elapsed * 0.16) * 0.24;
-    const radius = 5.4;
-    const cx = car.position.x + Math.sin(angle) * radius;
-    const cz = car.position.z + Math.cos(angle) * radius;
-    this.camera.up.set(0, 1, 0);
-    this.camera.position.set(cx, car.position.y + 1.56, cz);
-    this.camera.lookAt(car.position.x - 1.0, car.position.y + 0.62, car.position.z + 0.65);
-    if (Math.abs(this.camera.fov - 46) > 0.1) {
-      this.camera.fov = 46;
+    // Derive car-local forward (+Z) and right (+X) axes so every track yields a true front 3/4 hero angle
+    this._fwd.set(0, 0, 1).applyQuaternion(car.quaternion);
+    this._fwd.y = 0;
+    if (this._fwd.lengthSq() > 1e-4) this._fwd.normalize();
+    else this._fwd.set(0, 0, 1);
+    this._right.set(this._fwd.z, 0, -this._fwd.x); // local right orthogonal to Y-up
+
+    // Automatically frame distance from the selected model's actual physical dimensions + viewport aspect
+    const spec = car.userData?.spec || {};
+    const carLen = Number(spec.length) || 4.8;
+    const carWid = Number(spec.width) || 2.05;
+    const carHeight = 1.32;
+    const aspect = Math.max(0.4, Number(this.camera.aspect) || 16 / 9);
+    const isPortrait = aspect < 1.0;
+
+    // Gentle front 3/4 turntable sway positioned from the OPEN track side (negative local right) so catch fences never block portrait cameras
+    const yaw = (isPortrait ? 0.42 : 0.60) + Math.sin(elapsed * 0.22) * (isPortrait ? 0.08 : 0.12);
+    const sinY = Math.sin(yaw);
+    const cosY = Math.cos(yaw);
+
+    // Projected horizontal & vertical span from this angle
+    const projSpanW = Math.abs(sinY) * carLen + Math.abs(cosY) * carWid;
+    const projSpanD = Math.abs(cosY) * carLen + Math.abs(sinY) * carWid;
+
+    const targetFov = isPortrait ? 48 : 40;
+    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+      this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();
     }
+
+    const vFovRad = (targetFov * Math.PI) / 180;
+    const tanV = Math.tan(vFovRad * 0.5);
+    const tanH = tanV * aspect;
+
+    // Fit full car (body + splitter + wing + wheels) with breathing room in BOTH axes
+    const fillW = isPortrait ? 0.88 : 0.56;
+    const fillH = isPortrait ? 0.46 : 0.52;
+    const distH = (projSpanW * 0.5) / Math.max(0.05, tanH * fillW) + projSpanD * 0.28;
+    const distV = (carHeight * 0.62) / Math.max(0.05, tanV * fillH) + projSpanD * 0.28;
+    const radius = Math.max(isPortrait ? 5.2 : 4.9, Math.min(isPortrait ? 8.6 : 9.0, Math.max(distH, distV)));
+
+    // Keep lateral offset strictly inside track lane width so portrait phones stay inside barriers
+    const latOffset = Math.min(isPortrait ? 3.2 : 6.0, sinY * radius) * -1;
+    const fwdOffset = cosY * radius;
+
+    // Shift camera target slightly downward so the 3D car sits proudly ABOVE the bottom selector dock
+    const elevH = isPortrait ? 1.52 : 1.48;
+    const camX = car.position.x + this._fwd.x * fwdOffset + this._right.x * latOffset;
+    const camZ = car.position.z + this._fwd.z * fwdOffset + this._right.z * latOffset;
+    const camY = car.position.y + elevH;
+
+    const visibleHeightAtCar = 2 * radius * tanV;
+    const shiftDownFrac = Math.max(0.06, Math.min(0.24, bottomReserveFrac * 0.48));
+    const lookY = car.position.y + carHeight * 0.46 - visibleHeightAtCar * shiftDownFrac;
+
+    this.camera.up.set(0, 1, 0);
+    this.camera.position.set(camX, camY, camZ);
+    this.camera.lookAt(car.position.x, lookY, car.position.z);
   }
 
   updateMenuOverhead(elapsed, focus = null) {

@@ -220,7 +220,36 @@ export class GameHUD {
           </div>
 
           <div class="mob-garage-deck">
+            <div class="mob-selected-info" aria-live="polite">
+              <div class="mob-sel-head">
+                <span id="mob-car-make" class="mob-sel-make">${activeMeta.manufacturer}</span>
+                <strong id="mob-car-name">${activeMeta.fullName}</strong>
+              </div>
+              <div class="mob-sel-meta">
+                <span id="mob-car-team" class="mob-sel-team">${activeMeta.drivetrain}</span>
+                <span class="mob-sel-stats">
+                  <b>SPD <em id="mob-stat-spd">${activeCar.topSpeedRating}</em></b>
+                  <b>ACC <em id="mob-stat-acc">${activeCar.accelRating}</em></b>
+                  <b>HDL <em id="mob-stat-hdl">${activeCar.handlingRating}</em></b>
+                </span>
+              </div>
+            </div>
+
             <div class="mob-selector-shell">
+              <div class="mob-carousel-nav">
+                <button id="btn-mob-car-prev" type="button" class="mob-nav-arrow" aria-label="Previous car">‹</button>
+                <div class="mob-nav-mid">
+                  <span id="mob-car-counter" class="mob-car-counter">${activeIdx + 1} of ${totalCars}</span>
+                  <div id="mob-car-dots" class="mob-car-dots" role="tablist" aria-label="Vehicle position">
+                    ${SPORTS_CARS.map((c, idx) => {
+                      const meta = getGarageCarMeta(c.id);
+                      return `<button type="button" class="mob-car-dot ${c.id === this.selectedCarId ? 'active' : ''}" data-dot-car-id="${c.id}" aria-label="${idx + 1}: ${meta.fullName}"></button>`;
+                    }).join('')}
+                  </div>
+                </div>
+                <button id="btn-mob-car-next" type="button" class="mob-nav-arrow" aria-label="Next car">›</button>
+              </div>
+
               <div id="mob-car-carousel" class="mob-car-carousel" role="listbox" aria-label="Select Car">
                 ${SPORTS_CARS.map((c) => {
                   const meta = getGarageCarMeta(c.id);
@@ -235,42 +264,17 @@ export class GameHUD {
                   >
                     <div class="mob-car-thumb">
                       <img src="${meta.thumbnail}" alt="${meta.fullName}" loading="eager" draggable="false" />
-                      <span class="mob-car-make">${meta.manufacturer}</span>
-                      <span class="mob-car-check" aria-hidden="true">SELECTED</span>
                     </div>
                     <div class="mob-car-body">
                       <strong>${meta.fullName}</strong>
-                      <small>${meta.drivetrain}</small>
-                      <div class="mob-car-stats-grid">
-                        <span class="mob-stat-mini"><em>SPD</em><i style="width:${c.topSpeedRating}%"></i><b>${c.topSpeedRating}</b></span>
-                        <span class="mob-stat-mini"><em>ACC</em><i style="width:${c.accelRating}%"></i><b>${c.accelRating}</b></span>
-                        <span class="mob-stat-mini"><em>HDL</em><i style="width:${c.handlingRating}%"></i><b>${c.handlingRating}</b></span>
-                      </div>
+                      <small>${meta.manufacturer}</small>
                     </div>
                   </button>`;
                 }).join('')}
               </div>
-
-              <div class="mob-carousel-nav">
-                <button id="btn-mob-car-prev" type="button" class="mob-nav-arrow" aria-label="Previous car">‹</button>
-                <div class="mob-nav-mid">
-                  <span id="mob-car-counter" class="mob-car-counter">${activeIdx + 1} of ${totalCars}</span>
-                  <div id="mob-car-dots" class="mob-car-dots" role="tablist" aria-label="Vehicle position">
-                    ${SPORTS_CARS.map((c, idx) => {
-                      const meta = getGarageCarMeta(c.id);
-                      return `<button type="button" class="mob-car-dot ${c.id === this.selectedCarId ? 'active' : ''}" data-dot-car-id="${c.id}" aria-label="${idx + 1}: ${meta.fullName}"></button>`;
-                    }).join('')}
-                  </div>
-                </div>
-                <button id="btn-mob-car-next" type="button" class="mob-nav-arrow" aria-label="Next car">›</button>
-              </div>
             </div>
 
             <div class="mob-garage-cta">
-              <div class="mob-cta-summary">
-                <small>READY TO RACE</small>
-                <strong id="mob-car-name">${activeMeta.fullName}</strong>
-              </div>
               <button id="btn-mob-start-race" class="mob-race-btn" type="button">RACE NOW →</button>
             </div>
           </div>
@@ -1321,6 +1325,16 @@ export class GameHUD {
     const eff = computeEffectiveRatings(spec, this.selectedSetup);
     const mobName = document.getElementById('mob-car-name');
     if (mobName) mobName.textContent = meta.fullName;
+    const mobMake = document.getElementById('mob-car-make');
+    if (mobMake) mobMake.textContent = meta.manufacturer;
+    const mobTeam = document.getElementById('mob-car-team');
+    if (mobTeam) mobTeam.textContent = meta.drivetrain;
+    const mobSpd = document.getElementById('mob-stat-spd');
+    if (mobSpd) mobSpd.textContent = String(eff.topSpeedRating);
+    const mobAcc = document.getElementById('mob-stat-acc');
+    if (mobAcc) mobAcc.textContent = String(eff.accelRating);
+    const mobHdl = document.getElementById('mob-stat-hdl');
+    if (mobHdl) mobHdl.textContent = String(eff.handlingRating);
     const spdEl = document.getElementById('stat-speed');
     if (spdEl) spdEl.style.width = `${eff.topSpeedRating}%`;
     const valSpd = document.getElementById('val-speed');
