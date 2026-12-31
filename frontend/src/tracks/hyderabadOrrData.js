@@ -94,7 +94,9 @@ export const HYDERABAD_ORR_PRESET = Object.freeze({
   hasHyderabadOrr: true,
   isExpressway: true,
   cornerNames: [
-    [0.05, 'EXIT 19 · GACHIBOWLI'],
+    [0.01, 'EXIT 1 · KOKAPET'],
+    [0.04, 'EXIT 1A · NEOPOLIS'],
+    [0.07, 'EXIT 19 · GACHIBOWLI'],
     [0.18, 'EXIT 3 · PATANCHERU'],
     [0.29, 'EXIT 5 · DUNDIGAL'],
     [0.34, 'EXIT 6 · MEDCHAL'],
@@ -115,6 +117,8 @@ export const HYDERABAD_ORR_PRESET = Object.freeze({
  * entry/exit ramps, and cloverleaf/trumpet highway junctions).
  */
 export const HYDERABAD_JUNCTIONS = Object.freeze([
+  { exit: 'EXIT 1', name: 'KOKAPET', sub: 'GOLDEN MILE · KOKAPET SEZ', lat: 17.416, lon: 78.340, type: 'cloverleaf', sector: 'west_it', hasToll: true, detail: 'kokapet' },
+  { exit: 'EXIT 1A', name: 'NEOPOLIS', sub: 'TRUMPET INTERCHANGE · 120FT RD', lat: 17.442, lon: 78.324, type: 'trumpet', sector: 'west_it', hasToll: false, detail: 'neopolis' },
   { exit: 'EXIT 3', name: 'PATANCHERU', sub: 'NH-65 MUMBAI HWY', lat: 17.530, lon: 78.234, type: 'cloverleaf', sector: 'west_it', hasToll: true },
   { exit: 'EXIT 5', name: 'DUNDIGAL', sub: 'AIR FORCE ACADEMY RD', lat: 17.569, lon: 78.411, type: 'trumpet', sector: 'north', hasToll: true },
   { exit: 'EXIT 6', name: 'MEDCHAL', sub: 'NH-44 NAGPUR HWY', lat: 17.571, lon: 78.487, type: 'cloverleaf', sector: 'north', hasToll: true },
@@ -126,8 +130,8 @@ export const HYDERABAD_JUNCTIONS = Object.freeze([
   { exit: 'EXIT 14', name: 'TUKKUGUDA', sub: 'NH-765 SRISAILAM HWY', lat: 17.207, lon: 78.490, type: 'cloverleaf', sector: 'south_airport', hasToll: true },
   { exit: 'EXIT 16', name: 'SHAMSHABAD', sub: 'RGIA AIRPORT · NH-44', lat: 17.245, lon: 78.398, type: 'cloverleaf', sector: 'south_airport', hasToll: true },
   { exit: 'EXIT 18', name: 'APPA JUNCTION', sub: 'TSPA / RAJENDRANAGAR', lat: 17.355, lon: 78.375, type: 'trumpet', sector: 'lakes_sw', hasToll: true },
-  { exit: 'EXIT 18A', name: 'NARSINGI', sub: 'KOKAPET / GANDIPET', lat: 17.382, lon: 78.361, type: 'trumpet', sector: 'west_it', hasToll: false },
-  { exit: 'EXIT 19', name: 'GACHIBOWLI', sub: 'HITEC CITY · FINANCIAL DIST', lat: 17.400, lon: 78.350, type: 'cloverleaf', sector: 'west_it', hasToll: true },
+  { exit: 'EXIT 18A', name: 'NARSINGI', sub: 'KOKAPET / GANDIPET', lat: 17.382, lon: 78.361, type: 'trumpet', sector: 'west_it', hasToll: false, detail: 'narsingi' },
+  { exit: 'EXIT 19', name: 'GACHIBOWLI', sub: 'HITEC CITY · FINANCIAL DIST', lat: 17.400, lon: 78.350, type: 'cloverleaf', sector: 'west_it', hasToll: true, detail: 'gachibowli' },
 ].map((j) => ({ ...j, ...latLonToOrrXZ(j.lat, j.lon) })));
 
 /**
@@ -135,8 +139,12 @@ export const HYDERABAD_JUNCTIONS = Object.freeze([
  */
 export const HYDERABAD_LANDMARKS = Object.freeze({
   hussainSagar: { ...latLonToOrrXZ(17.425, 78.473), rx: 142, rz: 155 },
-  osmanSagar: { ...latLonToOrrXZ(17.383, 78.298), rx: 155, rz: 112 },
+  osmanSagar: { ...latLonToOrrXZ(17.383, 78.298), rx: 145, rz: 108 },
   himayatSagar: { ...latLonToOrrXZ(17.304, 78.344), rx: 132, rz: 108 },
+  kokapetLake: { x: -492, z: -88, rx: 42, rz: 30 },
+  neopolis: latLonToOrrXZ(17.438, 78.302),
+  kokapetSez: latLonToOrrXZ(17.410, 78.318),
+  khajagudaHills: { x: -332, z: -125 },
   hitecCity: latLonToOrrXZ(17.442, 78.383),
   gachibowli: latLonToOrrXZ(17.436, 78.355),
   financialDistrict: latLonToOrrXZ(17.417, 78.346),

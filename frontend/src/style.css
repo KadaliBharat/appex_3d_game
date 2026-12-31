@@ -3268,19 +3268,21 @@ body.is-mobile-ui #hud-layer:not(.hidden) .mobile-hud-cockpit {
   font-variant-numeric: tabular-nums;
 }
 
-/* Compact Upper-Left Digital Telemetry Stack (keeps center car & road clear) */
+/* Sleek GT3 Motorsport Digital Telemetry Strip (minimal height, clear road view) */
 .mob-telemetry-card {
-  width: clamp(144px, 21vw, 174px);
-  padding: 6px 9px 7px;
-  border-radius: 12px;
-  background: rgba(7, 12, 22, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  width: clamp(148px, 20vw, 178px);
+  padding: 5px 10px 6px 11px;
+  border-radius: 6px;
+  background: linear-gradient(115deg, rgba(6, 10, 18, 0.72) 0%, rgba(10, 16, 28, 0.44) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-left: 2.5px solid #38bdf8;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  gap: 3px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
 }
 
 .mob-hud-tc {
@@ -3361,68 +3363,92 @@ body.is-mobile-ui #hud-layer:not(.hidden) .mobile-hud-cockpit {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 1px;
 }
 
 .mob-speed-block {
   display: flex;
   align-items: baseline;
-  gap: 3px;
+  gap: 4px;
 }
 
 .mob-speed-block strong {
   font-family: 'Barlow Condensed', sans-serif;
-  font-size: 1.85rem;
+  font-size: 2.15rem;
   font-weight: 900;
-  line-height: 0.9;
-  color: #f8fafc;
+  font-style: italic;
+  line-height: 0.86;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
   font-variant-numeric: tabular-nums;
 }
 
 .mob-speed-block small {
-  font-size: 0.56rem;
+  font-size: 0.5rem;
   font-weight: 800;
-  color: #94a3b8;
-  letter-spacing: 0.06em;
+  font-style: italic;
+  color: rgba(203, 213, 225, 0.76);
+  letter-spacing: 0.09em;
 }
 
 .mob-gear-badge {
-  min-width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: rgba(251, 191, 36, 0.18);
-  border: 1px solid rgba(251, 191, 36, 0.68);
-  color: #fde68a;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(2, 6, 14, 0.72);
+  border: 1px solid rgba(251, 191, 36, 0.52);
+  color: #fbbf24;
   font-family: 'Barlow Condensed', sans-serif;
-  font-size: 1.2rem;
+  font-size: 1.25rem;
   font-weight: 900;
+  font-style: italic;
+  line-height: 1;
   display: flex;
   align-items: center;
   justify-content: center;
+  transform: skewX(-8deg);
+  margin-right: 2px;
 }
 
 .mob-bar-row {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 0.52rem;
+  font-size: 0.46rem;
   font-weight: 800;
-  color: #94a3b8;
+  color: rgba(148, 163, 184, 0.82);
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
 }
 
 .mob-bar-lbl {
-  width: 22px;
-  flex: 0 0 22px;
-  letter-spacing: 0.04em;
+  width: 20px;
+  flex: 0 0 20px;
+  letter-spacing: 0.08em;
 }
 
 .mob-bar-track {
   position: relative;
   flex: 1;
-  height: 6px;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.12);
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
   overflow: hidden;
+}
+
+.mob-rpm-track {
+  height: 5px;
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.14) 0px,
+    rgba(255, 255, 255, 0.14) 6px,
+    transparent 6px,
+    transparent 8px
+  );
+  border-radius: 1px;
 }
 
 .mob-rpm-fill {
@@ -3430,34 +3456,34 @@ body.is-mobile-ui #hud-layer:not(.hidden) .mobile-hud-cockpit {
   width: 100%;
   transform-origin: left center;
   transform: scaleX(0.15);
-  background: linear-gradient(90deg, #22c55e 0%, #f59e0b 68%, #ef4444 100%);
+  background: linear-gradient(90deg, #38bdf8 0%, #22c55e 45%, #f59e0b 74%, #ef4444 100%);
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0px, #000 6px, transparent 6px, transparent 8px);
+  mask-image: repeating-linear-gradient(90deg, #000 0px, #000 6px, transparent 6px, transparent 8px);
 }
 
 .mob-shift-tick {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 86%;
-  width: 1.5px;
-  background: rgba(255, 255, 255, 0.85);
-  pointer-events: none;
+  display: none;
 }
 
 .mob-rpm-fill.redline {
-  filter: brightness(1.38);
+  filter: brightness(1.42);
   box-shadow: 0 0 8px rgba(239, 68, 68, 0.9);
 }
 
 .mob-nitro-row {
-  color: #93c5fd;
+  color: rgba(125, 211, 252, 0.9);
 }
 
 .mob-nitro-row b {
-  width: 27px;
-  flex: 0 0 27px;
+  width: 24px;
+  flex: 0 0 24px;
   text-align: right;
-  font-size: 0.54rem;
-  color: #bae6fd;
+  font-size: 0.48rem;
+  color: #e0f2fe;
+}
+
+.mob-nitro-track {
+  height: 3.5px;
 }
 
 .mob-nitro-fill {
@@ -3465,7 +3491,7 @@ body.is-mobile-ui #hud-layer:not(.hidden) .mobile-hud-cockpit {
   width: 100%;
   transform-origin: left center;
   transform: scaleX(1);
-  background: linear-gradient(90deg, #38bdf8, #fbbf24);
+  background: linear-gradient(90deg, #0ea5e9 0%, #38bdf8 70%, #e0f2fe 100%);
   transition: filter 0.1s ease;
 }
 
@@ -3474,42 +3500,60 @@ body.is-mobile-ui #hud-layer:not(.hidden) .mobile-hud-cockpit {
   filter: drop-shadow(0 0 8px rgba(251, 191, 36, 0.9));
 }
 
+/* Minimal inline hairline telemetry indicators (no bulky button boxes) */
 .mob-status-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
   margin-top: 1px;
+  padding-top: 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .mob-stat-chip {
-  text-align: center;
-  padding: 2px 0;
-  border-radius: 5px;
-  font-size: 0.52rem;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  color: rgba(148, 163, 184, 0.65);
-  background: rgba(15, 23, 42, 0.62);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: 0.46rem;
+  font-weight: 800;
+  letter-spacing: 0.11em;
+  color: rgba(148, 163, 184, 0.56);
+}
+
+.mob-stat-chip::before {
+  content: '';
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.32);
 }
 
 .mob-stat-chip.on-gas {
-  color: #d1fae5;
-  background: rgba(16, 185, 129, 0.34);
-  border-color: rgba(52, 211, 153, 0.85);
+  color: #6ee7b7;
+}
+.mob-stat-chip.on-gas::before {
+  background: #34d399;
+  box-shadow: 0 0 6px #34d399;
 }
 
 .mob-stat-chip.on-brk {
-  color: #fee2e2;
-  background: rgba(239, 68, 68, 0.38);
-  border-color: rgba(248, 113, 113, 0.9);
+  color: #fca5a5;
+}
+.mob-stat-chip.on-brk::before {
+  background: #f87171;
+  box-shadow: 0 0 6px #f87171;
 }
 
 .mob-stat-chip.on-nos {
-  color: #fef3c7;
-  background: rgba(245, 158, 11, 0.44);
-  border-color: rgba(253, 224, 71, 0.95);
-  box-shadow: 0 0 8px rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+.mob-stat-chip.on-nos::before {
+  background: #fbbf24;
+  box-shadow: 0 0 7px #fbbf24;
 }
 
 /* 3-Mode Mobile Track Map (non-blocking pointer-events so driving controls remain independent) */
@@ -3621,11 +3665,11 @@ body.is-mobile-ui #hud-layer:not(.hidden) .mobile-hud-cockpit {
 
 @media (max-height: 350px) {
   .mob-telemetry-card {
-    padding: 4px 8px 5px;
-    gap: 3px;
+    padding: 4px 8px 5px 9px;
+    gap: 2.5px;
   }
   .mob-speed-block strong {
-    font-size: 1.55rem;
+    font-size: 1.82rem;
   }
   .mob-map-panel.mode-mini {
     width: 108px;

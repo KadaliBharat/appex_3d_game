@@ -703,7 +703,7 @@ export function buildHyderabadOrrCircuit(scene, pbrTextures, preset) {
     sectorMap.set(sDef.id, { def: sDef, group: sg });
   }
 
-  // 6. Named ORR Interchanges (Cloverleaf / Trumpet Overpasses, Entry-Exit Ramps, Toll Plazas & Green HMDA Signs)
+  // 6. Named ORR Interchanges — EVERY exit has its own separate geometry, name, ramps, overpass & toll plaza
   const tollRoofMat = track(
     new THREE.MeshStandardMaterial({
       color: 0x065f46,
@@ -715,8 +715,19 @@ export function buildHyderabadOrrCircuit(scene, pbrTextures, preset) {
   );
   const rampGeo = track(new THREE.TorusGeometry(28, 3.6, 6, 22, Math.PI * 1.45));
   rampGeo.rotateX(Math.PI / 2);
+  const trumpetGeo = track(new THREE.TorusGeometry(34, 3.4, 6, 28, Math.PI * 1.65));
+  trumpetGeo.rotateX(Math.PI / 2);
   const overpassGeo = track(new THREE.BoxGeometry(84, 1.4, 11.5));
   const tollCanopyGeo = track(new THREE.BoxGeometry(16, 1.8, 34));
+
+  const extraRoadColliders = [];
+  const extraWallColliders = [];
+  const extraLakeWallColliders = [];
+  const extraRockColliders = [];
+  const extraBuildingColliders = [];
+  const addFlatBoxCollider = (arr, id, kind, x, y, z, hx, hy, hz, yaw = 0) => {
+    arr.push({ id, kind, x, y, z, hx, hy, hz, yaw });
+  };
 
   for (const jn of HYDERABAD_JUNCTIONS) {
     const sGroup = sectorMap.get(jn.sector)?.group || group;
@@ -729,24 +740,61 @@ export function buildHyderabadOrrCircuit(scene, pbrTextures, preset) {
     // Overpass flyover bridge spanning the 8-lane expressway
     const deck = new THREE.Mesh(overpassGeo, darkConcreteMat);
     deck.position.set(9.5, 7.6, 0);
-    deck.castShadow = false;
+    deck.castShadow = jn.detail === 'kokapet' || jn.detail === 'neopolis';
     jNode.add(deck);
+    // Register separate overpass deck collider in world coordinates for high-detail western exits
+    if (jn.detail) {
+      const rx = Math.cos(yaw) * 9.5;
+      const rz = -Math.sin(yaw) * 9.5;
+      addFlatBoxCollider(
+        extraRoadColliders,
+        `flyover_${jn.exit.toLowerCase().replace(/\s+/g, '_')}`,
+        'flyover',
+        nearest.point.x + rx,
+        nearest.point.y + 7.6,
+        nearest.point.z + rz,
+        42,
+        0.7,
+        5.75,
+        yaw
+      );
+    }
     for (const px of [-16, 9.5, 36]) {
       const pier = new THREE.Mesh(track(new THREE.CylinderGeometry(1.1, 1.35, 7.6, 8)), concreteMat);
       pier.position.set(px, 3.8, 0);
       jNode.add(pier);
     }
 
-    // Cloverleaf (4 looping ramps) or Trumpet (2 sweeping curved ramps)
-    const loopOffsets =
-      jn.type === 'cloverleaf'
-        ? [[-22, -32], [-22, 32], [44, -32], [44, 32]]
-        : [[-22, -30], [42, 30]];
-    for (const [ox, oz] of loopOffsets) {
-      const ramp = new THREE.Mesh(rampGeo, roadArterialMat);
-      ramp.position.set(ox, 0.35, oz);
-      ramp.scale.set(1, 0.22, 1);
-      jNode.add(ramp);
+    // Separate Exit 1A Neopolis iconic 270° Trumpet Loop vs Cloverleaf / Standard Trumpet ramps
+    if (jn.detail === 'neopolis') {
+      const loopMesh = new THREE.Mesh(trumpetGeo, roadArterialMat);
+      loopMesh.position.set(-48, 0.55, -24);
+      loopMesh.scale.set(1, 0.25, 1);
+      jNode.add(loopMesh);
+      const slipA = new THREE.Mesh(rampGeo, roadArterialMat);
+      slipA.position.set(42, 0.5, 32);
+      slipA.scale.set(0.95, 0.22, 0.95);
+      jNode.add(slipA);
+      // West connector avenue straight into Neopolis Layout
+      const neoSpur = new THREE.Mesh(track(new THREE.BoxGeometry(118, 0.5, 10.5)), roadArterialMat);
+      neoSpur.position.set(-90, 0.45, 0);
+      jNode.add(neoSpur);
+    } else {
+      const loopOffsets =
+        jn.type === 'cloverleaf'
+          ? [[-22, -32], [-22, 32], [44, -32], [44, 32]]
+          : [[-22, -30], [42, 30]];
+      for (const [ox, oz] of loopOffsets) {
+        const ramp = new THREE.Mesh(rampGeo, roadArterialMat);
+        ramp.position.set(ox, 0.48, oz);
+        ramp.scale.set(1, 0.22, 1);
+        jNode.add(ramp);
+      }
+      if (jn.detail === 'kokapet') {
+        const kSpur = new THREE.Mesh(track(new THREE.BoxGeometry(92, 0.5, 10.5)), roadArterialMat);
+        kSpur.position.set(-76, 0.45, 0);
+        jNode.add(kSpur);
+      }
     }
 
     // Outer Toll Plaza Canopy on the side apron (never blocks racing lane!)
@@ -772,6 +820,31 @@ export function buildHyderabadOrrCircuit(scene, pbrTextures, preset) {
     }
     sGroup.add(jNode);
   }
+
+  // Independent parallel West & East Service Roads along the high-detail Kokapet–Neopolis–Gachibowli–Narsingi corridor
+  const westSvcPts = [];
+  const eastSvcPts = [];
+  for (let off = -36; off <= 56; off += 4) {
+    const si = (samples.length + off) % samples.length;
+    const s = samples[si];
+    westSvcPts.push({ x: s.point.x - s.right.x * 22.5, y: s.point.y, z: s.point.z - s.right.z * 22.5 });
+    eastSvcPts.push({ x: s.point.x + s.right.x * 42.0, y: s.point.y, z: s.point.z + s.right.z * 42.0 });
+  }
+  const westGroupSvc = sectorMap.get('west_it')?.group || group;
+  westGroupSvc.add(new THREE.Mesh(track(buildPolylineRibbon(westSvcPts, 3.8, 0.48, false, 16)), roadArterialMat));
+  westGroupSvc.add(new THREE.Mesh(track(buildPolylineRibbon(eastSvcPts, 3.8, 0.48, false, 16)), roadArterialMat));
+
+  // Financial District Elevated Viaduct cleanly crossing over Nanakramguda connector (separate deck collider!)
+  const fdDeck = new THREE.Mesh(track(new THREE.BoxGeometry(108, 1.3, 10.8)), darkConcreteMat);
+  fdDeck.position.set(-510, 6.4, -148);
+  fdDeck.rotation.y = 0.2;
+  westGroupSvc.add(fdDeck);
+  for (const dx of [-42, 0, 42]) {
+    const p = new THREE.Mesh(track(new THREE.CylinderGeometry(1.0, 1.25, 6.4, 8)), concreteMat);
+    p.position.set(-510 + dx * Math.cos(0.2), 3.2, -148 - dx * Math.sin(0.2));
+    westGroupSvc.add(p);
+  }
+  addFlatBoxCollider(extraRoadColliders, 'flyover_fd_viaduct', 'flyover', -510, 6.4, -148, 54, 0.65, 5.4, 0.2);
 
   // 7. Radial Highways, Inner Ring Road & Musi River (Vector Urban Network)
   const centralGroup = sectorMap.get('central_city')?.group || group;
@@ -835,6 +908,47 @@ export function buildHyderabadOrrCircuit(scene, pbrTextures, preset) {
   const northGroup = sectorMap.get('north')?.group || group;
   northGroup.add(buildLakeMesh(lm.shamirpetLake.x, lm.shamirpetLake.z, lm.shamirpetLake.rx, lm.shamirpetLake.rz, 0.52, lakeMat));
 
+  // Kokapet Lake (Kotha Cheruvu — nestled between Exit 1 Kokapet & Financial District)
+  if (lm.kokapetLake) {
+    lakesGroup.add(buildLakeMesh(lm.kokapetLake.x, lm.kokapetLake.z, lm.kokapetLake.rx, lm.kokapetLake.rz, 0.52, lakeMat));
+  }
+
+  // Solid shoreline containment wall colliders for ALL 5 lakes (prevents driving across water!)
+  for (const [lkId, lk] of [
+    ['hussain_sagar', lm.hussainSagar],
+    ['osman_sagar_gandipet', lm.osmanSagar],
+    ['himayat_sagar', lm.himayatSagar],
+    ['shamirpet_lake', lm.shamirpetLake],
+    ['kokapet_lake', lm.kokapetLake],
+  ]) {
+    if (!lk) continue;
+    const segs = 24;
+    for (let i = 0; i < segs; i += 1) {
+      const a0 = (i / segs) * Math.PI * 2;
+      const a1 = ((i + 1) / segs) * Math.PI * 2;
+      const w0 = 1.0 + Math.sin(a0 * 3 + 0.5) * 0.09 + Math.cos(a0 * 5 - 0.8) * 0.06;
+      const w1 = 1.0 + Math.sin(a1 * 3 + 0.5) * 0.09 + Math.cos(a1 * 5 - 0.8) * 0.06;
+      const x0 = lk.x + Math.cos(a0) * lk.rx * w0;
+      const z0 = lk.z + Math.sin(a0) * lk.rz * w0;
+      const x1 = lk.x + Math.cos(a1) * lk.rx * w1;
+      const z1 = lk.z + Math.sin(a1) * lk.rz * w1;
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      addFlatBoxCollider(
+        extraLakeWallColliders,
+        `lake_wall_${lkId}_${i}`,
+        'lake_wall',
+        (x0 + x1) * 0.5,
+        1.5,
+        (z0 + z1) * 0.5,
+        0.9,
+        2.2,
+        Math.hypot(dx, dz) * 0.5 + 0.4,
+        Math.atan2(dx, dz)
+      );
+    }
+  }
+
   // 9. Western Hyderabad Skyline: HITEC City, Financial District, Gachibowli, Kokapet & Nanakramguda
   const westGroup = sectorMap.get('west_it')?.group || group;
   // Iconic cylindrical Cyber Towers landmark at HITEC City
@@ -871,9 +985,34 @@ export function buildHyderabadOrrCircuit(scene, pbrTextures, preset) {
   addCluster(lm.financialDistrict.x + 88, lm.financialDistrict.z, 54, 110, 38, 110, 0.85, 250);
   addCluster(lm.gachibowli.x + 70, lm.gachibowli.z - 28, 42, 96, 26, 72, 0.65, 380);
   addCluster(lm.kokapet.x - 52, lm.kokapet.z + 20, 36, 95, 28, 86, 0.68, 490);
+  if (lm.neopolis) addCluster(lm.neopolis.x, lm.neopolis.z, 34, 86, 36, 98, 0.72, 1120);
+  if (lm.kokapetSez) addCluster(lm.kokapetSez.x, lm.kokapetSez.z, 22, 68, 22, 64, 0.58, 1240);
   addCluster(lm.centralCity.x, lm.centralCity.z + 32, 95, 220, 14, 52, 0.32, 610);
   addCluster(lm.urbanEast.x, lm.urbanEast.z, 58, 195, 12, 34, 0.22, 820);
   addCluster(lm.industrialNorth.x, lm.industrialNorth.z, 34, 165, 8, 20, 0.12, 940);
+
+  // Solid building footprint colliders for major western towers (HITEC, FD, Kokapet, Neopolis)
+  for (let i = 0; i < glassBuildings.length; i += 1) {
+    const b = glassBuildings[i];
+    if (b.x < -280) {
+      addFlatBoxCollider(extraBuildingColliders, `bld_col_g_${i}`, 'building', b.x, b.h * 0.5, b.z, b.w * 0.5, b.h * 0.5, b.d * 0.5, b.rot);
+    }
+  }
+
+  // Amber tower cranes on active Kokapet / Neopolis construction sites
+  const craneMat = track(new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.35 }));
+  for (const [cx, cz, ch] of [
+    [(lm.neopolis?.x ?? -780) + 18, (lm.neopolis?.z ?? -220) - 10, 82],
+    [(lm.kokapetSez?.x ?? -720) - 12, (lm.kokapetSez?.z ?? -80) + 14, 68],
+    [lm.financialDistrict.x + 110, lm.financialDistrict.z - 22, 94],
+  ]) {
+    if (isNearAnyRoadOrLake(cx, cz, samples, 32)) continue;
+    const mast = new THREE.Mesh(track(new THREE.BoxGeometry(1.6, ch, 1.6)), craneMat);
+    mast.position.set(cx, ch * 0.5, cz);
+    const jib = new THREE.Mesh(track(new THREE.BoxGeometry(28, 1.2, 1.4)), craneMat);
+    jib.position.set(cx + 10, ch, cz);
+    westGroup.add(mast, jib);
+  }
 
   const unitBoxGeo = track(new THREE.BoxGeometry(1, 1, 1));
   const glassBoxMats = [towerGlassMat, towerGlassMat, towerRoofMat, darkConcreteMat, towerGlassMat, towerGlassMat];
@@ -974,16 +1113,20 @@ export function buildHyderabadOrrCircuit(scene, pbrTextures, preset) {
     [-420, -820, 56, 26], [380, -890, 68, 32], [790, -640, 54, 28],
     [960, -140, 48, 24], [-860, -490, 62, 28], [-640, 620, 50, 22],
     [480, 640, 52, 24], [-220, -480, 40, 18],
+    // Khajaguda Hills granite boulder ridge east of Financial District
+    [-332, -125, 42, 26], [-292, -96, 36, 22], [-356, -84, 30, 18],
   ];
   const hillGeo = track(buildDeccanGraniteHillGeometry());
-  for (const [hx, hz, hr, hh] of hillCoords) {
-    if (isNearAnyRoadOrLake(hx, hz, samples, 58)) continue;
+  for (let hi = 0; hi < hillCoords.length; hi += 1) {
+    const [hx, hz, hr, hh] = hillCoords[hi];
+    if (isNearAnyRoadOrLake(hx, hz, samples, 48)) continue;
     const hMesh = new THREE.Mesh(hillGeo, rockMat);
     const groundY = core.getTerrainOnlyHeightAt ? core.getTerrainOnlyHeightAt(hx, hz) : -0.25;
     hMesh.position.set(hx, groundY + hh * 0.14, hz);
     hMesh.scale.set(hr, hh, hr * 0.82);
     hMesh.rotation.y = seededRand(hx + hz, 19) * Math.PI;
     group.add(hMesh);
+    addFlatBoxCollider(extraRockColliders, `rock_col_${hi}`, 'rock', hx, groundY + hh * 0.35, hz, hr * 0.72, hh * 0.5, hr * 0.62, hMesh.rotation.y);
   }
 
   const treeCoords = [];
@@ -1042,11 +1185,57 @@ export function buildHyderabadOrrCircuit(scene, pbrTextures, preset) {
     activeSectors = visCount;
   };
 
+  // --- Color-Coded Collision-Debug Overlay (?debugTrack=1) ---
+  const debugGroup = new THREE.Group();
+  debugGroup.name = 'hyderabad_orr_collision_debug';
+  debugGroup.visible = false;
+  let debugBuilt = false;
+  function ensureDebugOverlay() {
+    if (debugBuilt) return;
+    debugBuilt = true;
+    const flyMat = track(new THREE.MeshBasicMaterial({ color: 0xd946ef, wireframe: true, transparent: true, opacity: 0.78 }));
+    for (const rc of extraRoadColliders) {
+      const m = new THREE.Mesh(track(new THREE.BoxGeometry(rc.hx * 2, rc.hy * 2, rc.hz * 2)), flyMat);
+      m.position.set(rc.x, rc.y, rc.z);
+      m.rotation.y = rc.yaw;
+      debugGroup.add(m);
+    }
+    const lkMat = track(new THREE.MeshBasicMaterial({ color: 0x3b82f6, wireframe: true, transparent: true, opacity: 0.75 }));
+    for (const lc of extraLakeWallColliders) {
+      const m = new THREE.Mesh(track(new THREE.BoxGeometry(lc.hx * 2, lc.hy * 2, lc.hz * 2)), lkMat);
+      m.position.set(lc.x, lc.y, lc.z);
+      m.rotation.y = lc.yaw;
+      debugGroup.add(m);
+    }
+    const bldMat = track(new THREE.MeshBasicMaterial({ color: 0xfacc15, wireframe: true, transparent: true, opacity: 0.48 }));
+    for (const bc of extraBuildingColliders) {
+      const m = new THREE.Mesh(track(new THREE.BoxGeometry(bc.hx * 2, bc.hy * 2, bc.hz * 2)), bldMat);
+      m.position.set(bc.x, bc.y, bc.z);
+      m.rotation.y = bc.yaw;
+      debugGroup.add(m);
+    }
+    const rkMat = track(new THREE.MeshBasicMaterial({ color: 0xf97316, wireframe: true, transparent: true, opacity: 0.55 }));
+    for (const rk of extraRockColliders) {
+      const m = new THREE.Mesh(track(new THREE.BoxGeometry(rk.hx * 2, rk.hy * 2, rk.hz * 2)), rkMat);
+      m.position.set(rk.x, rk.y, rk.z);
+      m.rotation.y = rk.yaw;
+      debugGroup.add(m);
+    }
+    group.add(debugGroup);
+  }
+
   return {
     ...core,
     group,
     startLightMats,
     totalSpectators: 0,
+    customColliders: {
+      boxRoads: extraRoadColliders,
+      wallColliders: extraWallColliders,
+      lakeWallColliders: extraLakeWallColliders,
+      rockColliders: extraRockColliders,
+      buildingColliders: extraBuildingColliders,
+    },
     setStartLights(countLit) {
       for (let i = 0; i < startLightMats.length; i += 1) {
         startLightMats[i].emissiveIntensity = i < countLit ? 4.5 : 0.0;
@@ -1090,7 +1279,10 @@ export function buildHyderabadOrrCircuit(scene, pbrTextures, preset) {
       necklaceLampMat.emissiveIntensity = isNight ? 5.0 : isSunset ? 2.2 : 0.45;
       tollRoofMat.emissiveIntensity = isNight ? 1.3 : isSunset ? 0.45 : 0.15;
     },
-    setTrackDebugMode() {},
+    setTrackDebugMode(enabled) {
+      if (enabled) ensureDebugOverlay();
+      debugGroup.visible = Boolean(enabled);
+    },
     dispose() {
       terrainGeo?.dispose?.();
       asphaltGeo?.dispose?.();

@@ -210,9 +210,8 @@ export async function createPhysicsWorld(circuit, opts = {}) {
   const remoteVehicles = [];
   let tractionControl = true;
 
-  const isKokapet = Boolean(circuit.preset?.hasKokapetPrototype && circuit.customColliders);
   const groundBody = world.createRigidBody(
-    RAPIER.RigidBodyDesc.fixed().setTranslation(isKokapet ? -80 : 40, isKokapet ? -14.0 : -6.0, isKokapet ? -40 : -300)
+    RAPIER.RigidBodyDesc.fixed().setTranslation(40, -6.0, -300)
   );
   world.createCollider(
     RAPIER.ColliderDesc.cuboid(1200, 1.0, 1200)
@@ -232,44 +231,6 @@ export async function createPhysicsWorld(circuit, opts = {}) {
       trackBody
     );
   }
-  if (isKokapet) {
-    // Separate per-segment Rapier3D colliders — ZERO oversized monolithic road mesh!
-    const cc = circuit.customColliders;
-    for (const seg of cc.roadSegments || []) {
-      if (!seg.positions || !seg.indices || seg.indices.length < 3) continue;
-      const sb = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-      world.createCollider(
-        RAPIER.ColliderDesc.trimesh(new Float32Array(seg.positions), new Uint32Array(seg.indices))
-          .setFriction(seg.friction || 1.36)
-          .setRestitution(0.0)
-          .setCollisionGroups(GROUP_GROUND),
-        sb
-      );
-    }
-    for (const wc of cc.wallColliders || []) {
-      if (!wc.positions || !wc.indices || wc.indices.length < 3) continue;
-      const wb = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-      world.createCollider(
-        RAPIER.ColliderDesc.trimesh(new Float32Array(wc.positions), new Uint32Array(wc.indices))
-          .setFriction(0.06)
-          .setRestitution(0.04)
-          .setCollisionGroups(GROUP_WALLS),
-        wb
-      );
-    }
-    for (const bc of [...(cc.buildingColliders || []), ...(cc.lakeWallColliders || []), ...(cc.rockColliders || [])]) {
-      const bb = world.createRigidBody(
-        RAPIER.RigidBodyDesc.fixed().setTranslation(bc.x, bc.y, bc.z).setRotation(yawToQuat(bc.yaw || 0))
-      );
-      world.createCollider(
-        RAPIER.ColliderDesc.cuboid(bc.hx, bc.hy, bc.hz)
-          .setFriction(0.1)
-          .setRestitution(0.04)
-          .setCollisionGroups(GROUP_WALLS),
-        bb
-      );
-    }
-  } else {
   if (surf?.vergePos && surf?.vergeIdx && surf.vergeIdx.length >= 3) {
     world.createCollider(
       RAPIER.ColliderDesc.trimesh(new Float32Array(surf.vergePos), new Uint32Array(surf.vergeIdx))
@@ -352,7 +313,7 @@ export async function createPhysicsWorld(circuit, opts = {}) {
     }
   }
 
-  const staticStructures = circuit.preset?.hasHyderabadOrr || circuit.preset?.hasKokapetPrototype
+  const staticStructures = circuit.preset?.hasHyderabadOrr
     ? []
     : circuit.preset?.hasDaytonaComplex
       ? [
@@ -380,6 +341,27 @@ export async function createPhysicsWorld(circuit, opts = {}) {
       sb
     );
   }
+  // Attach discrete extra colliders for unified Hyderabad ORR (western flyovers, lake shorelines, rocks, towers)
+  if (circuit.customColliders) {
+    const cc = circuit.customColliders;
+    for (const rc of cc.boxRoads || []) {
+      const rb = world.createRigidBody(
+        RAPIER.RigidBodyDesc.fixed().setTranslation(rc.x, rc.y, rc.z).setRotation(yawToQuat(rc.yaw || 0))
+      );
+      world.createCollider(
+        RAPIER.ColliderDesc.cuboid(rc.hx, rc.hy, rc.hz).setFriction(1.38).setRestitution(0.0).setCollisionGroups(GROUP_GROUND),
+        rb
+      );
+    }
+    for (const bc of [...(cc.buildingColliders || []), ...(cc.lakeWallColliders || []), ...(cc.rockColliders || [])]) {
+      const bb = world.createRigidBody(
+        RAPIER.RigidBodyDesc.fixed().setTranslation(bc.x, bc.y, bc.z).setRotation(yawToQuat(bc.yaw || 0))
+      );
+      world.createCollider(
+        RAPIER.ColliderDesc.cuboid(bc.hx, bc.hy, bc.hz).setFriction(0.1).setRestitution(0.04).setCollisionGroups(GROUP_WALLS),
+        bb
+      );
+    }
   }
 
   function addVehicle(carSpec, spawnSlot, setup = null) {
@@ -1200,7 +1182,7 @@ export async function createPhysicsWorld(circuit, opts = {}) {
       const latDist = sInfo?.absLat ?? Math.hypot(p.x - nearest.sample.point.x, p.z - nearest.sample.point.z);
       const expectedGroundY = sInfo?.surfaceY ?? trackY;
 
-      if (!isKokapet && !v.vc.wheelIsInContact(0) && !v.vc.wheelIsInContact(2)) {
+      if (!v.vc.wheelIsInContact(0) && !v.vc.wheelIsInContact(2)) {
         const minSurfaceY =
           sInfo && latDist <= wallLim
             ? expectedGroundY
@@ -1235,15 +1217,14 @@ export async function createPhysicsWorld(circuit, opts = {}) {
           (sInfo?.pitProjection?.absLat ?? Infinity) <= (circuit.pitLaneHalfWidth || 3.2) + 5.5);
 
       const isFlipped = localUpDot < 0.25 && upY < 0.38;
-      const isOutOfBounds = !isKokapet && !inPitCorridor && latDist > wallLim + 8.5;
-      const isUnderground = !isKokapet && p.y < expectedGroundY - 4.5;
+      const isOutOfBounds = !inPitCorridor && latDist > wallLim + 8.5;
+      const isUnderground = p.y < expectedGroundY - 4.5;
 
       v.flippedTimer = isFlipped ? v.flippedTimer + dt : Math.max(0, v.flippedTimer - dt * 2.5);
       v.offBoundsTimer = isOutOfBounds ? v.offBoundsTimer + dt : Math.max(0, v.offBoundsTimer - dt * 2.0);
       v.undergroundTimer = isUnderground ? v.undergroundTimer + dt : Math.max(0, v.undergroundTimer - dt * 4.0);
 
-      const fallLimitY = isKokapet ? -12.0 : -4.2;
-      if (p.y < fallLimitY || v.undergroundTimer >= 0.35 || v.flippedTimer >= 1.5 || v.offBoundsTimer >= 1.4) {
+      if (p.y < -4.2 || v.undergroundTimer >= 0.35 || v.flippedTimer >= 1.5 || v.offBoundsTimer >= 1.4) {
         const safeIdx = Number.isInteger(v.lastSafeSampleIdx) ? v.lastSafeSampleIdx : sampleIdx;
         const s = (!isOutOfBounds && latDist <= wallLim + 1.0)
           ? nearest.sample
