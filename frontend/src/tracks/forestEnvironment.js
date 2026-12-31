@@ -224,6 +224,39 @@ function pushArchedCluster(
   );
 }
 
+function buildAerialCanopyCapTexture() {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  // Organic scalloped leafy canopy disc shaded sunlit center -> rich moss rim
+  const lobes = 9;
+  ctx.save();
+  ctx.translate(32, 32);
+  ctx.beginPath();
+  for (let i = 0; i <= 48; i += 1) {
+    const a = (i / 48) * Math.PI * 2;
+    const r = 24 + Math.sin(a * lobes) * 3.2 + Math.cos(a * 5 + 0.8) * 2.1;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  const grad = ctx.createRadialGradient(-4, -5, 3, 0, 0, 30);
+  grad.addColorStop(0, '#5ea142');
+  grad.addColorStop(0.55, '#3b7d31');
+  grad.addColorStop(1, '#234d21');
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.restore();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
  * Builds single camera-facing cylindrical billboard unit quad (2 tris = 6 indices, zero X-cross seam).
  */
@@ -1865,7 +1898,7 @@ export function buildRealisticForestEnvironment(
 ) {
   const hillAmp = preset?.hillAmplitude ?? 1.05;
   const hasBowl = preset?.hasStadiumBowl ?? true;
-  const targetTreeTotal = Math.round((preset?.treeCount ?? 1650) * 1.90);
+  const targetTreeTotal = Math.round((preset?.treeCount ?? 1650) * 2.35);
 
   const trackedGeos = [];
   const trackedMats = [];
@@ -2490,6 +2523,67 @@ export function buildRealisticForestEnvironment(
     }
   }
 
+  // 5. Overhead Aerial Canopy-Cap Layer (1 draw call, visible only at high altitude so trackside LOD0-3 stay pure)
+  let aerialCapInst = null;
+  const aerialCapTex = validTrees.length > 0 ? buildAerialCanopyCapTexture() : null;
+  if (aerialCapTex) {
+    const capGeo = new THREE.PlaneGeometry(1, 1);
+    capGeo.rotateX(-Math.PI / 2);
+    const capMat = new THREE.MeshLambertMaterial({
+      map: aerialCapTex,
+      alphaTest: 0.25,
+      transparent: false,
+      side: THREE.FrontSide,
+    });
+    trackedGeos.push(capGeo);
+    trackedMats.push(capMat);
+    trackedTexs.push(aerialCapTex);
+
+    aerialCapInst = new THREE.InstancedMesh(capGeo, capMat, validTrees.length);
+    aerialCapInst.userData.isAerialCanopyCap = true;
+    aerialCapInst.visible = false;
+    aerialCapInst.castShadow = false;
+    aerialCapInst.receiveShadow = false;
+
+    const capPalette = {
+      oak: [new THREE.Color(0x96cf78), new THREE.Color(0xa6d984), new THREE.Color(0x88bf6d)],
+      maple: [new THREE.Color(0xa9cf6c), new THREE.Color(0xc9bd6d), new THREE.Color(0x94bf64)],
+      pine: [new THREE.Color(0x6da669), new THREE.Color(0x5f965d), new THREE.Color(0x7ab071)],
+      birch: [new THREE.Color(0xb6db80), new THREE.Color(0xa4cf72), new THREE.Color(0xc4e08a)],
+      acacia: [new THREE.Color(0x9ec26a), new THREE.Color(0xb0c973), new THREE.Color(0x8eb25f)],
+      cypress: [new THREE.Color(0x5c915e), new THREE.Color(0x4f8254), new THREE.Color(0x699e69)],
+    };
+
+    for (let idx = 0; idx < validTrees.length; idx += 1) {
+      const t = validTrees[idx];
+      const pal = capPalette[t.species] || capPalette.oak;
+      const tint = pal[Math.floor(t.tintRand * pal.length) % pal.length];
+      const baseDiam =
+        t.species === 'cypress'
+          ? 3.8
+          : t.species === 'pine'
+            ? 7.4
+            : t.species === 'acacia'
+              ? 9.6
+              : 8.8;
+      const diamX = baseDiam * t.scale * (t.sxFactor || 1.0);
+      const diamZ = baseDiam * t.scale * (0.9 + (t.tintRand || 0) * 0.22);
+      const crownY = t.y + (t.species === 'cypress' ? 5.8 : 4.7) * t.scale + (t.tintRand - 0.5) * 0.45;
+      dummy.position.set(t.x, crownY, t.z);
+      dummy.rotation.set(0, t.rot || 0, 0);
+      dummy.scale.set(diamX, 1, diamZ);
+      dummy.updateMatrix();
+      aerialCapInst.setMatrixAt(idx, dummy.matrix);
+      aerialCapInst.setColorAt(idx, tint);
+    }
+
+    aerialCapInst.instanceMatrix.needsUpdate = true;
+    if (aerialCapInst.instanceColor) aerialCapInst.instanceColor.needsUpdate = true;
+    aerialCapInst.computeBoundingSphere();
+    instancedEntries.push({ inst: aerialCapInst, maxCount: validTrees.length });
+    group.add(aerialCapInst);
+  }
+
   let qualityLevel = 'auto';
   let adaptiveTier = 0;
   let qualityDensity = 1.0;
@@ -2725,6 +2819,10 @@ export function buildRealisticForestEnvironment(
         visGrass += cell.grassNearInsts.length;
         visInst += cell.grassNearInsts.length;
       }
+    }
+
+    if (aerialCapInst) {
+      aerialCapInst.visible = camY > 45;
     }
 
     cullingStats.totalCells = cells.length;

@@ -1153,31 +1153,48 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
     pierMesh.position.set(172, 0.06, -268);
     group.add(islandMesh, gazeboBase, gazeboCore, gazeboRoof, pierMesh);
 
-    // Scenic Daytona Infield Lakeside Hospitality Pavilion (west shore facing Lake Lloyd)
-    const dPad = new THREE.Mesh(new THREE.BoxGeometry(46, 0.35, 24), concreteMat);
-    dPad.position.set(112, 0.14, -268);
-    dPad.receiveShadow = true;
-    const dHull = new THREE.Mesh(
-      new THREE.BoxGeometry(34, 5.4, 14),
-      new THREE.MeshStandardMaterial({ color: 0xd5dde8, roughness: 0.52, metalness: 0.14 })
+    // Scenic Daytona Infield Lakeside Fan Village (west shore facing Lake Lloyd)
+    const dVillage = new THREE.Group();
+    dVillage.position.set(106, 0.14, -268);
+    const dDeck = new THREE.Mesh(new THREE.BoxGeometry(58, 0.36, 62), concreteMat);
+    dDeck.receiveShadow = true;
+    const dLoungeHull = new THREE.Mesh(
+      new THREE.BoxGeometry(36, 6.2, 16),
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.48, metalness: 0.14 })
     );
-    dHull.position.set(112, 3.0, -268);
-    const dGlass = new THREE.Mesh(
-      new THREE.BoxGeometry(32.5, 3.6, 14.3),
-      new THREE.MeshStandardMaterial({ color: 0x1e3f5e, roughness: 0.14, metalness: 0.72 })
+    dLoungeHull.position.set(4, 3.2, 0);
+    const dLoungeGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(34.5, 4.2, 16.3),
+      new THREE.MeshStandardMaterial({ color: 0x1e4060, roughness: 0.14, metalness: 0.72 })
     );
-    dGlass.position.set(112, 3.2, -268);
-    const dRoof = new THREE.Mesh(
-      new THREE.BoxGeometry(40, 0.65, 18.5),
+    dLoungeGlass.position.set(4, 3.4, 0);
+    const dLoungeRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(44, 0.75, 22),
       new THREE.MeshStandardMaterial({ color: 0x263242, roughness: 0.38, metalness: 0.55 })
     );
-    dRoof.position.set(112, 6.0, -268);
-    const dAccent = new THREE.Mesh(
-      new THREE.BoxGeometry(40.2, 0.35, 18.7),
+    dLoungeRoof.position.set(4, 6.5, 0);
+    const dLoungeFascia = new THREE.Mesh(
+      new THREE.BoxGeometry(44.2, 0.42, 22.2),
       new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35, metalness: 0.3 })
     );
-    dAccent.position.set(112, 6.45, -268);
-    group.add(dPad, dHull, dGlass, dRoof, dAccent);
+    dLoungeFascia.position.set(4, 7.0, 0);
+    const dTentMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.55, metalness: 0.08 });
+    const dTentGeo = new THREE.ConeGeometry(9.5, 4.2, 4);
+    for (const tz of [-19, 19]) {
+      const tent = new THREE.Mesh(dTentGeo, dTentMat);
+      tent.position.set(-4, 4.4, tz);
+      tent.rotation.y = Math.PI * 0.25;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(12, 2.4, 12), concreteMat);
+      base.position.set(-4, 1.3, tz);
+      dVillage.add(base, tent);
+    }
+    const dBoardwalk = new THREE.Mesh(
+      new THREE.BoxGeometry(12, 0.24, 52),
+      new THREE.MeshStandardMaterial({ color: 0x8a6d4b, roughness: 0.85 })
+    );
+    dBoardwalk.position.set(24, 0.2, 0);
+    dVillage.add(dDeck, dLoungeHull, dLoungeGlass, dLoungeRoof, dLoungeFascia, dBoardwalk);
+    group.add(dVillage);
   } else {
     // Main Straight North Covered Mega Grandstand overlooking Start/Finish (front faces +Z track)
     buildGrandstandArchitecture(group, {
@@ -1194,31 +1211,48 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       ledTex,
     });
 
-    // Scenic GP Circuit Central Infield Hospitality Pavilion & Landscaped Plaza
-    const gpPad = new THREE.Mesh(new THREE.BoxGeometry(56, 0.35, 32), concreteMat);
-    gpPad.position.set(110, 0.14, -205);
-    gpPad.receiveShadow = true;
+    // Scenic GP Circuit Central Infield Paddock Club & Media Village
+    const gpVillage = new THREE.Group();
+    gpVillage.position.set(110, 0.14, -205);
+    const gpApron = new THREE.Mesh(new THREE.BoxGeometry(82, 0.36, 56), concreteMat);
+    gpApron.receiveShadow = true;
     const gpHull = new THREE.Mesh(
-      new THREE.BoxGeometry(40, 5.8, 16),
-      new THREE.MeshStandardMaterial({ color: 0xd5dde8, roughness: 0.50, metalness: 0.14 })
+      new THREE.BoxGeometry(44, 6.2, 16),
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.48, metalness: 0.14 })
     );
-    gpHull.position.set(110, 3.2, -205);
+    gpHull.position.set(-10, 3.2, -10);
     const gpGlass = new THREE.Mesh(
-      new THREE.BoxGeometry(38.5, 3.8, 16.3),
-      new THREE.MeshStandardMaterial({ color: 0x1e3f5e, roughness: 0.14, metalness: 0.72 })
+      new THREE.BoxGeometry(42.5, 4.2, 16.3),
+      new THREE.MeshStandardMaterial({ color: 0x1e4060, roughness: 0.14, metalness: 0.72 })
     );
-    gpGlass.position.set(110, 3.4, -205);
+    gpGlass.position.set(-10, 3.4, -10);
     const gpRoof = new THREE.Mesh(
-      new THREE.BoxGeometry(46, 0.65, 21),
+      new THREE.BoxGeometry(50, 0.75, 22),
       new THREE.MeshStandardMaterial({ color: 0x263242, roughness: 0.38, metalness: 0.55 })
     );
-    gpRoof.position.set(110, 6.4, -205);
-    const gpAccent = new THREE.Mesh(
-      new THREE.BoxGeometry(46.2, 0.35, 21.2),
+    gpRoof.position.set(-10, 6.5, -10);
+    const gpFascia = new THREE.Mesh(
+      new THREE.BoxGeometry(50.2, 0.42, 22.2),
       new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.35, metalness: 0.3 })
     );
-    gpAccent.position.set(110, 6.85, -205);
-    group.add(gpPad, gpHull, gpGlass, gpRoof, gpAccent);
+    gpFascia.position.set(-10, 7.0, -10);
+    const gpTentMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.52, metalness: 0.08 });
+    const gpTentGeo = new THREE.ConeGeometry(9.2, 4.0, 4);
+    for (const [tx, tz] of [[24, -12], [24, 12], [-22, 13]]) {
+      const tent = new THREE.Mesh(gpTentGeo, gpTentMat);
+      tent.position.set(tx, 4.3, tz);
+      tent.rotation.y = Math.PI * 0.25;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(11.6, 2.3, 11.6), concreteMat);
+      base.position.set(tx, 1.25, tz);
+      gpVillage.add(base, tent);
+    }
+    const gpIsland = new THREE.Mesh(
+      new THREE.CylinderGeometry(7.2, 7.8, 0.55, 20),
+      new THREE.MeshStandardMaterial({ color: 0x428a33, roughness: 0.88 })
+    );
+    gpIsland.position.set(4, 0.35, 14);
+    gpVillage.add(gpApron, gpHull, gpGlass, gpRoof, gpFascia, gpIsland);
+    group.add(gpVillage);
 
     if (preset.hasStadiumBowl) {
     // Foro Sol Stadium Bowl East Covered Wing (inside infield overlooking Stadium Chicane -X)

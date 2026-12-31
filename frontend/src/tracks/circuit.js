@@ -112,38 +112,54 @@ function addChunkedSurfaceMeshes(group, sourceGeo, material, cols = 4, rows = 4,
 }
 
 function buildTerrainMat(pbr, useNormalMap = true) {
-  // Vibrant semi-realistic sunlit meadow turf with multi-scale macro clover/grass variation (zero muddy/repeating tiles)
+  // Stylized semi-realistic sunlit meadow turf with macro striping, slope granite rock blending & soft hill AO
   const mat = new THREE.MeshStandardMaterial({
     map: pbr?.grass?.map || null,
     normalMap: useNormalMap ? (pbr?.grass?.normalMap || null) : null,
-    normalScale: new THREE.Vector2(0.82, 0.82),
+    normalScale: new THREE.Vector2(0.88, 0.88),
     vertexColors: true,
     color: 0xf4faed,
-    roughness: 0.90,
+    roughness: 0.88,
     metalness: 0.0,
-    envMapIntensity: 0.34,
+    envMapIntensity: 0.36,
   });
-  mat.customProgramCacheKey = () => 'apex-terrain-macro-v2';
+  mat.customProgramCacheKey = () => 'apex-terrain-macro-v3';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vTerrainXZ;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vTerrainWP;\nvarying vec3 vTerrainWN;')
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvTerrainXZ = (modelMatrix * vec4(transformed, 1.0)).xz;'
+        `#include <begin_vertex>
+        vTerrainWP = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vTerrainWN = normalize(mat3(modelMatrix) * objectNormal);`
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vTerrainXZ;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vTerrainWP;\nvarying vec3 vTerrainWN;')
       .replace(
         '#include <map_fragment>',
         `
         #include <map_fragment>
-        float _m1 = sin(vTerrainXZ.x * 0.015) * cos(vTerrainXZ.y * 0.017) * 0.5 + 0.5;
-        float _m2 = sin(vTerrainXZ.x * 0.048 + 1.4) * sin(vTerrainXZ.y * 0.044 - 0.7) * 0.5 + 0.5;
-        float _m3 = sin(vTerrainXZ.x * 0.006 - vTerrainXZ.y * 0.005) * 0.5 + 0.5;
-        vec3 _deepLush = vec3(0.68, 1.02, 0.58);
-        vec3 _sunMeadow = vec3(0.98, 1.18, 0.72);
-        vec3 _meadowTone = mix(_deepLush, _sunMeadow, clamp(_m1 * 0.52 + _m2 * 0.28 + _m3 * 0.20, 0.0, 1.0));
+        vec2 _xz = vTerrainWP.xz;
+        float _m1 = sin(_xz.x * 0.014) * cos(_xz.y * 0.016) * 0.5 + 0.5;
+        float _m2 = sin(_xz.x * 0.047 + 1.4) * sin(_xz.y * 0.043 - 0.7) * 0.5 + 0.5;
+        float _m3 = sin(_xz.x * 0.0055 - _xz.y * 0.0048) * 0.5 + 0.5;
+        // Subtle manicured turf mowing bands on flat infield/apron zones
+        float _flatness = smoothstep(0.92, 0.99, vTerrainWN.y);
+        float _stripe = sin((_xz.x * 0.78 + _xz.y * 0.62) * 0.24) * 0.5 + 0.5;
+        float _stripeBoost = mix(1.0, 0.93 + _stripe * 0.14, _flatness * 0.55);
+        // Lush emerald-to-sunlit-meadow palette with subtle hill-crest warmth
+        vec3 _deepLush = vec3(0.62, 0.98, 0.54);
+        vec3 _sunMeadow = vec3(0.96, 1.18, 0.70);
+        vec3 _meadowTone = mix(_deepLush, _sunMeadow, clamp(_m1 * 0.50 + _m2 * 0.30 + _m3 * 0.20, 0.0, 1.0)) * _stripeBoost;
         diffuseColor.rgb *= _meadowTone;
+        // Steep hillside rocky strata blend so sculpted hills read with real 3D relief
+        float _slopeAmt = smoothstep(0.10, 0.38, 1.0 - max(0.0, vTerrainWN.y));
+        float _strata = sin(vTerrainWP.y * 1.45 + _m2 * 2.2) * 0.5 + 0.5;
+        vec3 _rockCol = mix(vec3(0.32, 0.34, 0.33), vec3(0.50, 0.48, 0.42), _strata);
+        diffuseColor.rgb = mix(diffuseColor.rgb, _rockCol, _slopeAmt * 0.62);
+        // Gentle elevation-based ambient occlusion in valleys and brightness on crests
+        float _ao = clamp(0.86 + smoothstep(-2.0, 18.0, vTerrainWP.y) * 0.18, 0.84, 1.05);
+        diffuseColor.rgb *= _ao;
         `
       );
   };

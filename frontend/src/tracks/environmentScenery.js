@@ -47,9 +47,9 @@ function isExcludedFacilityFootprint(x, z, presetOrBowl) {
   if (isDaytona) {
     // Daytona Frontstretch Mega Grandstands + Pit Complex + Garages + Paddock (Z = -815..-662)
     if (x > -170 && x < 235 && z > -815 && z < -662) return true;
-    // Daytona Infield Lake Lloyd water basin & shoreline apron + west lakeside pavilion
+    // Daytona Infield Lake Lloyd water basin & shoreline apron + west lakeside village
     if (Math.hypot((x - 295) / 160, (z + 268) / 145) < 1.0) return true;
-    if (x > 84 && x < 140 && z > -286 && z < -250) return true;
+    if (x > 72 && x < 140 && z > -304 && z < -232) return true;
     // Daytona East Banked Bowl Super-Stand
     if (x > 798 && x < 910 && z > -245 && z < -65) return true;
     // Daytona International Horseshoe Infield Stand
@@ -58,8 +58,8 @@ function isExcludedFacilityFootprint(x, z, presetOrBowl) {
   }
   // Main pit + garages + grandstand pad around Z = 52..178
   if (x > -122 && x < 124 && z > 52 && z < 178) return true;
-  // GP central infield hospitality pavilion pad
-  if (x > 76 && x < 144 && z > -226 && z < -184) return true;
+  // GP central infield Paddock Club & Media Village apron
+  if (x > 64 && x < 156 && z > -238 && z < -172) return true;
   // Twin Stadium Bowl footprint
   if (hasStadiumBowl && x > -255 && x < -84 && z > -24 && z < 98) return true;
   // Turn 1/2 Crest, Turn 5 Hairpin & Turn 8 Alpine stands (4.0 km GP Circuit)
