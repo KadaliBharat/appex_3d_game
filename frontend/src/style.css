@@ -1859,8 +1859,8 @@ body.show-touch .controls-bar {
 }
 
 .touch-pedal {
-  width: clamp(68px, 11.5vw, 86px);
-  height: clamp(78px, 14vh, 108px);
+  width: clamp(70px, 11.8vw, 88px);
+  height: clamp(76px, 15vh, 108px);
   font-size: 1.05rem;
 }
 
@@ -1886,9 +1886,9 @@ body.show-touch .controls-bar {
 }
 
 .touch-action {
-  min-width: 62px;
-  height: 46px;
-  padding: 0 12px;
+  min-width: 68px;
+  height: 48px;
+  padding: 0 14px;
   font-size: 0.92rem;
 }
 
@@ -1936,7 +1936,7 @@ body.show-touch .controls-bar {
   pointer-events: none;
 }
 
-/* Mobile Landscape Startup Gate (blocks menu/HUD on phones & tablets until landscape) */
+/* Clean full-screen rotate overlay on mobile portrait (no popup card, no buttons) */
 body.mobile-gated #menu-screen,
 body.mobile-gated #hud-layer,
 body.mobile-gated .topbar {
@@ -1951,91 +1951,36 @@ body.mobile-gated .topbar {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
-  background: radial-gradient(circle at center, rgba(15, 23, 42, 0.96), rgba(5, 8, 15, 0.99));
-  touch-action: manipulation;
+  padding: 24px;
+  background: #070b12;
+  touch-action: none;
 }
 
-.mobile-gate-card {
-  width: min(440px, 92vw);
-  padding: 28px 24px;
-  border-radius: 20px;
-  border: 1px solid rgba(251, 191, 36, 0.4);
-  background: rgba(11, 17, 28, 0.96);
-  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.75);
-  text-align: center;
+.mobile-rotate-wrap {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 20px;
+  text-align: center;
 }
 
-.mobile-gate-icon {
-  font-size: 2.8rem;
-  line-height: 1;
+.rotate-phone-svg {
+  animation: rotatePhoneAnim 2.2s ease-in-out infinite;
+  transform-origin: center center;
 }
 
-.mobile-gate-card h2 {
+@keyframes rotatePhoneAnim {
+  0%, 18% { transform: rotate(0deg); }
+  45%, 78% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+
+.rotate-msg {
   font-family: 'Barlow Condensed', sans-serif;
-  font-size: 1.9rem;
-  font-weight: 900;
-  letter-spacing: 0.06em;
+  font-size: clamp(1.35rem, 5vw, 1.85rem);
+  font-weight: 800;
+  letter-spacing: 0.1em;
   color: #f8fafc;
-}
-
-.mobile-gate-card p {
-  font-size: 0.86rem;
-  line-height: 1.48;
-  color: #cbd5e1;
-}
-
-.mobile-gate-status {
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(251, 191, 36, 0.5);
-  color: #fde68a !important;
-  font-size: 0.78rem !important;
-}
-
-.btn-enter-fs {
-  margin-top: 6px;
-  width: 100%;
-  padding: 14px 18px;
-  border: none;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #f97316, #ef4444);
-  color: #fff;
-  font-family: 'Barlow Condensed', sans-serif;
-  font-size: 1.18rem;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  cursor: pointer;
-  touch-action: manipulation;
-  box-shadow: 0 10px 26px rgba(239, 68, 68, 0.45);
-}
-
-.btn-enter-fs:active {
-  transform: scale(0.97);
-}
-
-.btn-gate-skip {
-  background: transparent;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  color: #cbd5e1;
-  padding: 8px 14px;
-  border-radius: 10px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-@media (max-width: 760px) and (orientation: portrait) {
-  .rotate-nudge {
-    display: block;
-  }
 }
 
 .pill-row {
@@ -2148,9 +2093,13 @@ body.mobile-gated .topbar {
     font-size: 1.4rem;
   }
   .touch-pedal {
-    width: 66px;
-    height: 72px;
-    font-size: 0.95rem;
+    width: 74px;
+    height: 78px;
+    font-size: 1.02rem;
+  }
+  .touch-action {
+    min-width: 72px;
+    height: 46px;
   }
 }
 

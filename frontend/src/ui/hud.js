@@ -45,7 +45,6 @@ export class GameHUD {
     this.gamepadConnected = false;
     this.activeInputMethod = 'keyboard';
     this._mobileGateEnabled = false;
-    this._mobileGateAccepted = false;
     this.minimapBounds = null;
     this.toastTimer = 0;
     this._uiRedrawAcc = 0;
@@ -128,14 +127,14 @@ export class GameHUD {
 
       ${renderMultiplayerScreensMarkup(this.selectedCarId, this.selectedColor, resolveMultiplayerServerUrl())}
 
-      <div id="mobile-landscape-gate" class="mobile-landscape-gate hidden" role="dialog" aria-modal="true" aria-label="Landscape Required">
-        <div class="mobile-gate-card">
-          <div class="mobile-gate-icon" aria-hidden="true">📱↻</div>
-          <h2 id="mobile-gate-title">ROTATE TO LANDSCAPE</h2>
-          <p id="mobile-gate-sub">Apex Racing 3D is designed for landscape racing. Turn your device sideways for the full track view and thumb controls.</p>
-          <p id="mobile-gate-status" class="mobile-gate-status hidden"></p>
-          <button id="btn-enter-fullscreen" class="btn-enter-fs" type="button">ENTER FULLSCREEN &amp; PLAY</button>
-          <button id="btn-gate-continue" class="btn-gate-skip hidden" type="button">PLAY WITHOUT FULLSCREEN</button>
+      <div id="mobile-landscape-gate" class="mobile-landscape-gate hidden" role="status" aria-live="polite" aria-label="Rotate your device to landscape">
+        <div class="mobile-rotate-wrap">
+          <svg class="rotate-phone-svg" viewBox="0 0 64 64" width="76" height="76" fill="none" aria-hidden="true">
+            <rect x="20" y="10" width="24" height="44" rx="4.5" stroke="#fbbf24" stroke-width="3.2" fill="rgba(251,191,36,0.08)" />
+            <circle cx="32" cy="48" r="2" fill="#fbbf24" />
+            <line x1="27" y1="15" x2="37" y2="15" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" />
+          </svg>
+          <p class="rotate-msg">ROTATE YOUR DEVICE TO LANDSCAPE</p>
         </div>
       </div>
 
@@ -389,8 +388,6 @@ export class GameHUD {
           </div>
         </div>
 
-        <div id="rotate-nudge" class="rotate-nudge">↻ Rotate phone to landscape for best racing view</div>
-
         <div id="touch-controls" class="touch-controls" aria-label="Touch Driving Controls">
           <div class="touch-cluster touch-cluster-left">
             <button type="button" class="touch-btn touch-steer" data-touch="left" aria-label="Steer Left">◀</button>
@@ -402,11 +399,11 @@ export class GameHUD {
           </div>
           <div class="touch-cluster touch-cluster-right">
             <div class="touch-secondary-row">
-              <button type="button" class="touch-btn touch-action touch-nitro" data-touch="nitro" aria-label="Nitro Boost">NITRO</button>
               <button type="button" class="touch-btn touch-action touch-hb" data-touch="handbrake" aria-label="Handbrake">HB</button>
+              <button type="button" class="touch-btn touch-action touch-brake" data-touch="brake" aria-label="Brake or Reverse">BRK</button>
             </div>
             <div class="touch-pedal-row">
-              <button type="button" class="touch-btn touch-pedal touch-brake" data-touch="brake" aria-label="Brake or Reverse">BRK</button>
+              <button type="button" class="touch-btn touch-pedal touch-nitro" data-touch="nitro" aria-label="Nitro Boost">NITRO</button>
               <button type="button" class="touch-btn touch-pedal touch-gas" data-touch="accel" aria-label="Accelerate">GAS</button>
             </div>
           </div>
@@ -657,6 +654,7 @@ export class GameHUD {
     });
 
     document.getElementById('btn-start-race')?.addEventListener('click', () => {
+      this.requestMobileFullscreenLandscape();
       this.callbacks.onStartRace?.({
         carId: this.selectedCarId,
         color: this.selectedColor,
@@ -989,6 +987,32 @@ export class GameHUD {
     return (window.innerWidth || 0) >= (window.innerHeight || 0);
   }
 
+  requestMobileFullscreenLandscape() {
+    if (!this._mobileGateEnabled || typeof document === 'undefined') return;
+    const docEl = document.documentElement;
+    const reqFs =
+      docEl.requestFullscreen ||
+      docEl.webkitRequestFullscreen ||
+      docEl.mozRequestFullScreen ||
+      docEl.msRequestFullscreen;
+    if (typeof reqFs === 'function') {
+      try {
+        const res = reqFs.call(docEl, { navigationUI: 'hide' });
+        if (res?.catch) res.catch(() => {});
+      } catch {
+        // Unsupported or blocked — continue race normally
+      }
+    }
+    if (typeof screen !== 'undefined' && typeof screen.orientation?.lock === 'function') {
+      try {
+        const lockRes = screen.orientation.lock('landscape');
+        if (lockRes?.catch) lockRes.catch(() => {});
+      } catch {
+        // Unsupported or rejected (e.g. iPhone Safari) — continue race normally
+      }
+    }
+  }
+
   _updateMobileGateView() {
     const gate = document.getElementById('mobile-landscape-gate');
     if (!gate) return;
@@ -997,51 +1021,22 @@ export class GameHUD {
       document.body?.classList?.remove('mobile-gated');
       return;
     }
-    const isLandscape = this.isLandscapeViewport();
-    const shouldShow = !isLandscape || !this._mobileGateAccepted;
+    const shouldShow = !this.isLandscapeViewport();
     gate.classList.toggle('hidden', !shouldShow);
     document.body?.classList?.toggle('mobile-gated', shouldShow);
-
-    const titleEl = document.getElementById('mobile-gate-title');
-    const subEl = document.getElementById('mobile-gate-sub');
-    const skipBtn = document.getElementById('btn-gate-continue');
-    const fsBtn = document.getElementById('btn-enter-fullscreen');
-    if (titleEl && subEl && skipBtn && fsBtn) {
-      if (isLandscape) {
-        titleEl.textContent = 'READY TO RACE';
-        subEl.textContent = 'Enter fullscreen for the widest track view and hide browser bars while driving.';
-        fsBtn.textContent = 'ENTER FULLSCREEN & PLAY';
-        skipBtn.classList.remove('hidden');
-      } else {
-        titleEl.textContent = 'ROTATE TO LANDSCAPE';
-        subEl.textContent = 'Turn your phone or tablet sideways to start. Tap below to enter fullscreen and lock landscape where supported.';
-        fsBtn.textContent = 'ENTER FULLSCREEN & PLAY';
-        skipBtn.classList.add('hidden');
-      }
-    }
   }
 
   initMobileLandscapeGate(enabled, { onPortraitPause = null } = {}) {
     this._mobileGateEnabled = Boolean(enabled);
-    this._mobileGateAccepted = false;
     if (!this._mobileGateEnabled) {
       this._updateMobileGateView();
       return;
     }
 
-    const statusEl = document.getElementById('mobile-gate-status');
-    const setStatus = (msg) => {
-      if (!statusEl) return;
-      statusEl.textContent = msg || '';
-      statusEl.classList.toggle('hidden', !msg);
-    };
-
     const handleOrientationCheck = () => {
       const isLandscape = this.isLandscapeViewport();
       if (!isLandscape) {
         onPortraitPause?.();
-      } else if (this._mobileGateRequestedFs && !this._mobileGateAccepted) {
-        this._mobileGateAccepted = true;
       }
       this._updateMobileGateView();
     };
@@ -1051,55 +1046,7 @@ export class GameHUD {
     const mq = window.matchMedia?.('(orientation: landscape)');
     if (mq?.addEventListener) mq.addEventListener('change', handleOrientationCheck);
 
-    document.getElementById('btn-enter-fullscreen')?.addEventListener('click', async () => {
-      this._mobileGateRequestedFs = true;
-      let fsOk = false;
-      let lockOk = false;
-      const docEl = document.documentElement;
-      const reqFs = docEl.requestFullscreen || docEl.webkitRequestFullscreen || docEl.mozRequestFullScreen || docEl.msRequestFullscreen;
-      if (typeof reqFs === 'function') {
-        try {
-          const res = reqFs.call(docEl, { navigationUI: 'hide' });
-          if (res?.then) await res;
-          fsOk = true;
-        } catch {
-          fsOk = false;
-        }
-      }
-      if (typeof screen !== 'undefined' && typeof screen.orientation?.lock === 'function') {
-        try {
-          await screen.orientation.lock('landscape');
-          lockOk = true;
-        } catch {
-          lockOk = false;
-        }
-      }
-      // Re-check viewport shortly after fullscreen / lock settles
-      window.setTimeout(() => {
-        if (this.isLandscapeViewport()) {
-          this._mobileGateAccepted = true;
-          setStatus('');
-        } else if (!lockOk) {
-          setStatus(
-            fsOk
-              ? 'Auto-rotate is blocked by your browser. Please rotate your device sideways to play.'
-              : 'Fullscreen and orientation lock are not supported here. Please rotate your device sideways to play.'
-          );
-        } else {
-          setStatus('Waiting for landscape rotation...');
-        }
-        this._updateMobileGateView();
-      }, 120);
-    });
-
-    document.getElementById('btn-gate-continue')?.addEventListener('click', () => {
-      if (this.isLandscapeViewport()) {
-        this._mobileGateAccepted = true;
-        setStatus('');
-        this._updateMobileGateView();
-      }
-    });
-
+    // Pause immediately if already in portrait at startup? Menu isn't racing yet, so just show overlay
     this._updateMobileGateView();
   }
 
@@ -1195,6 +1142,7 @@ export class GameHUD {
       };
       btn.addEventListener('pointerup', endPointer);
       btn.addEventListener('pointercancel', endPointer);
+      btn.addEventListener('lostpointercapture', endPointer);
       btn.addEventListener('pointerleave', endPointer);
       btn.addEventListener('contextmenu', (e) => e.preventDefault());
     });

@@ -960,6 +960,10 @@ async function bootstrap() {
   hud.initMobileLandscapeGate?.(isMobileDevice, {
     onPortraitPause() {
       input.clearTouch?.();
+      if (raceManager?.state === RACE_STATES.RACING || raceManager?.state === RACE_STATES.COUNTDOWN) {
+        raceManager.pause();
+        hud.showPause(true);
+      }
     },
   });
 

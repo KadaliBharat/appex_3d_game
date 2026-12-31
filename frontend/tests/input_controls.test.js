@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyDeadzone, combineInputs, readGamepadState } from '../src/core/input.js';
+import { applyDeadzone, combineInputs, InputController, readGamepadState } from '../src/core/input.js';
 import { classifyGpuRenderer, detectDeviceClass } from '../src/core/engine.js';
 
 test('applyDeadzone suppresses stick drift and rescales smoothly', () => {
@@ -78,4 +78,41 @@ test('detectDeviceClass and mobile GPU classification preserve desktop Ultra', (
   assert.equal(classifyGpuRenderer('Adreno (TM) 740', { maxTextureSize: 8192 }).gpuClass, 'integrated_capable');
   assert.equal(classifyGpuRenderer('Mali-G78', { maxTextureSize: 8192 }).gpuClass, 'integrated_entry');
   assert.equal(classifyGpuRenderer('NVIDIA GeForce RTX 4080', { maxTextureSize: 16384 }).gpuClass, 'dedicated_ultra');
+});
+
+test('InputController keeps simultaneous GAS + NITRO touch states independent', () => {
+  const input = new InputController();
+  input.setTouchControl('accel', true);
+  input.setTouchControl('nitro', true);
+  let st = input.getState();
+  assert.equal(st.throttle, 1);
+  assert.equal(st.nitro, true);
+
+  // Release GAS only -> NITRO remains active
+  input.setTouchControl('accel', false);
+  st = input.getState();
+  assert.equal(st.throttle, 0);
+  assert.equal(st.nitro, true);
+
+  // Re-engage GAS, release NITRO only -> GAS remains active
+  input.setTouchControl('accel', true);
+  input.setTouchControl('nitro', false);
+  st = input.getState();
+  assert.equal(st.throttle, 1);
+  assert.equal(st.nitro, false);
+
+  // Steering + GAS + NITRO all simultaneously
+  input.setTouchControl('left', true);
+  input.setTouchControl('nitro', true);
+  st = input.getState();
+  assert.equal(st.throttle, 1);
+  assert.equal(st.steer, 1);
+  assert.equal(st.nitro, true);
+
+  // clearTouch() clears all touch buttons safely (blur / visibilitychange / portrait pause)
+  input.clearTouch();
+  st = input.getState();
+  assert.equal(st.throttle, 0);
+  assert.equal(st.steer, 0);
+  assert.equal(st.nitro, false);
 });
