@@ -16,6 +16,7 @@ import {
 } from './multiplayerUi.js';
 import { renderAnalogSpeedometer } from './speedometer.js';
 import { computeTrackMapBounds, renderCircuitPreview, renderTrackMap } from './trackMap.js';
+import { getAdjacentCarId, getGarageCarIndex, getGarageCarMeta } from './garageCatalog.js';
 
 export function formatRaceTime(ms) {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return '--:--.--';
@@ -56,6 +57,8 @@ export class GameHUD {
     this.personalBestMs = this._loadPersonalBest(this.selectedTrackId);
     this.mobileMapMode = 'mini';
     this._minimapBoundsTrackId = null;
+    this._mobProgrammaticScrollUntil = 0;
+    this._mobScrollTimer = null;
 
     this.loadingOverlay = document.getElementById('loading-overlay');
     this.loadingLabel = document.getElementById('loading-label');
@@ -104,6 +107,9 @@ export class GameHUD {
 
   _render() {
     const activeCar = getCarSpec(this.selectedCarId);
+    const activeMeta = getGarageCarMeta(activeCar.id);
+    const activeIdx = getGarageCarIndex(activeCar.id);
+    const totalCars = SPORTS_CARS.length;
 
     this.root.innerHTML = `
       <header class="topbar">
@@ -141,16 +147,14 @@ export class GameHUD {
       </div>
 
       <section id="menu-screen" class="menu-screen showroom-stage hidden">
-        <!-- Dedicated Mobile Landscape Garage (shown via body.is-mobile-ui) -->
+        <!-- Dedicated Mobile Garage (Portrait + Landscape, shown via body.is-mobile-ui) -->
         <div id="mobile-garage" class="mobile-garage" aria-label="Mobile Garage">
           <div class="mob-garage-top">
-            <div class="mob-car-head">
-              <strong id="mob-car-name">${activeCar.name}</strong>
-              <span class="mob-car-specs">
-                <em id="mob-car-class">${activeCar.classLabel}</em>
-                <b id="mob-stat-spd">SPD ${activeCar.topSpeedRating}</b>
-                <b id="mob-stat-acc">ACC ${activeCar.accelRating}</b>
-                <b id="mob-stat-hdl">HDL ${activeCar.handlingRating}</b>
+            <div class="mob-brand-pill">
+              <span class="mob-brand-mark" aria-hidden="true">A</span>
+              <span class="mob-brand-copy">
+                <strong>APEX 3D</strong>
+                <small id="mob-track-name">${this.selectedTrackId === 'daytona-road-course' ? 'DAYTONA 24H' : 'GP CIRCUIT'}</small>
               </span>
             </div>
             <div class="mob-garage-actions">
@@ -198,7 +202,7 @@ export class GameHUD {
                 </div>
               </div>
               <div class="mob-section">
-                <span class="mob-sec-label">COLOR</span>
+                <span class="mob-sec-label">LIVERY COLOR</span>
                 <div class="mob-swatch-row">
                   ${PAINT_SWATCHES.map(
                     (s) => `
@@ -215,18 +219,60 @@ export class GameHUD {
             </aside>
           </div>
 
-          <div class="mob-garage-bottom">
-            <div class="mob-car-carousel" role="listbox" aria-label="Select Car">
-              ${SPORTS_CARS.map(
-                (c) => `
-                <button type="button" class="mob-car-card ${c.id === this.selectedCarId ? 'active' : ''}" data-car-id="${c.id}">
-                  <strong>${c.name}</strong>
-                  <small>${c.classLabel}</small>
-                  <div class="mob-car-bar"><i style="width:${c.topSpeedRating}%"></i></div>
-                </button>`
-              ).join('')}
+          <div class="mob-garage-deck">
+            <div class="mob-selector-shell">
+              <div id="mob-car-carousel" class="mob-car-carousel" role="listbox" aria-label="Select Car">
+                ${SPORTS_CARS.map((c) => {
+                  const meta = getGarageCarMeta(c.id);
+                  const isAct = c.id === this.selectedCarId;
+                  return `
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected="${isAct ? 'true' : 'false'}"
+                    class="mob-car-card ${isAct ? 'active' : ''}"
+                    data-car-id="${c.id}"
+                  >
+                    <div class="mob-car-thumb">
+                      <img src="${meta.thumbnail}" alt="${meta.fullName}" loading="eager" draggable="false" />
+                      <span class="mob-car-make">${meta.manufacturer}</span>
+                      <span class="mob-car-check" aria-hidden="true">SELECTED</span>
+                    </div>
+                    <div class="mob-car-body">
+                      <strong>${meta.fullName}</strong>
+                      <small>${meta.drivetrain}</small>
+                      <div class="mob-car-stats-grid">
+                        <span class="mob-stat-mini"><em>SPD</em><i style="width:${c.topSpeedRating}%"></i><b>${c.topSpeedRating}</b></span>
+                        <span class="mob-stat-mini"><em>ACC</em><i style="width:${c.accelRating}%"></i><b>${c.accelRating}</b></span>
+                        <span class="mob-stat-mini"><em>HDL</em><i style="width:${c.handlingRating}%"></i><b>${c.handlingRating}</b></span>
+                      </div>
+                    </div>
+                  </button>`;
+                }).join('')}
+              </div>
+
+              <div class="mob-carousel-nav">
+                <button id="btn-mob-car-prev" type="button" class="mob-nav-arrow" aria-label="Previous car">‹</button>
+                <div class="mob-nav-mid">
+                  <span id="mob-car-counter" class="mob-car-counter">${activeIdx + 1} of ${totalCars}</span>
+                  <div id="mob-car-dots" class="mob-car-dots" role="tablist" aria-label="Vehicle position">
+                    ${SPORTS_CARS.map((c, idx) => {
+                      const meta = getGarageCarMeta(c.id);
+                      return `<button type="button" class="mob-car-dot ${c.id === this.selectedCarId ? 'active' : ''}" data-dot-car-id="${c.id}" aria-label="${idx + 1}: ${meta.fullName}"></button>`;
+                    }).join('')}
+                  </div>
+                </div>
+                <button id="btn-mob-car-next" type="button" class="mob-nav-arrow" aria-label="Next car">›</button>
+              </div>
             </div>
-            <button id="btn-mob-start-race" class="mob-race-btn" type="button">RACE NOW →</button>
+
+            <div class="mob-garage-cta">
+              <div class="mob-cta-summary">
+                <small>READY TO RACE</small>
+                <strong id="mob-car-name">${activeMeta.fullName}</strong>
+              </div>
+              <button id="btn-mob-start-race" class="mob-race-btn" type="button">RACE NOW →</button>
+            </div>
           </div>
         </div>
 
@@ -239,8 +285,8 @@ export class GameHUD {
                 <span class="pb-badge">BEST <strong id="menu-best-lap">${formatRaceTime(this.personalBestMs)}</strong></span>
               </div>
             </div>
-            <h1 id="showroom-car-name" class="showroom-title">${activeCar.name}</h1>
-            <p id="showroom-car-class" class="showroom-subtitle">${activeCar.classLabel}</p>
+            <h1 id="showroom-car-name" class="showroom-title">${activeMeta.fullName}</h1>
+            <p id="showroom-car-class" class="showroom-subtitle">${activeMeta.manufacturer.toUpperCase()} · ${activeMeta.teamLabel}</p>
             <div class="stat-bars compact">
               <div class="stat-row">
                 <span>SPD</span>
@@ -351,35 +397,71 @@ export class GameHUD {
         </div>
 
         <div class="showroom-bottom-dock">
-          <div id="car-grid" class="car-strip">
-            ${SPORTS_CARS.map(
-              (c) => `
-              <button type="button" class="car-pill ${c.id === this.selectedCarId ? 'active' : ''}" data-car-id="${c.id}">
-                <strong>${c.name}</strong>
-                <small>${c.classLabel}</small>
-              </button>`
-            ).join('')}
-          </div>
+          <div class="car-deck-header">
+            <div class="car-deck-title-group">
+              <span class="dock-mini-label">SELECT GT3 VEHICLE</span>
+              <span id="car-deck-counter" class="car-deck-counter">${activeIdx + 1} of ${totalCars}</span>
+              <span class="car-deck-hint" aria-hidden="true">← / → TO BROWSE</span>
+            </div>
 
-          <div class="dock-divider"></div>
+            <div class="car-deck-controls">
+              <div class="paint-cluster">
+                <span class="dock-mini-label">LIVERY</span>
+                <div id="swatch-row" class="swatch-row">
+                  ${PAINT_SWATCHES.map(
+                    (s) => `
+                    <button
+                      type="button"
+                      class="swatch-btn ${s.hex === this.selectedColor ? 'active' : ''}"
+                      data-color="${s.hex}"
+                      title="${s.label}"
+                      aria-label="${s.label}"
+                      style="background:#${s.hex.toString(16).padStart(6, '0')}"
+                    ></button>`
+                  ).join('')}
+                </div>
+              </div>
 
-          <div class="paint-cluster">
-            <span class="dock-mini-label">LIVERY</span>
-            <div id="swatch-row" class="swatch-row">
-              ${PAINT_SWATCHES.map(
-                (s) => `
-                <button
-                  type="button"
-                  class="swatch-btn ${s.hex === this.selectedColor ? 'active' : ''}"
-                  data-color="${s.hex}"
-                  title="${s.label}"
-                  style="background:#${s.hex.toString(16).padStart(6, '0')}"
-                ></button>`
-              ).join('')}
+              <div class="car-nav-group">
+                <button id="btn-car-prev" type="button" class="car-nav-btn" aria-label="Previous vehicle">‹</button>
+                <button id="btn-car-next" type="button" class="car-nav-btn" aria-label="Next vehicle">›</button>
+              </div>
+
+              <button id="btn-start-race" class="btn-launch" type="button">RACE NOW →</button>
             </div>
           </div>
 
-          <button id="btn-start-race" class="btn-launch" type="button">RACE NOW →</button>
+          <div class="car-strip-viewport">
+            <div id="car-grid" class="car-strip" role="listbox" aria-label="GT3 Vehicles">
+              ${SPORTS_CARS.map((c) => {
+                const meta = getGarageCarMeta(c.id);
+                const isAct = c.id === this.selectedCarId;
+                return `
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected="${isAct ? 'true' : 'false'}"
+                  class="car-pill ${isAct ? 'active' : ''}"
+                  data-car-id="${c.id}"
+                >
+                  <div class="car-card-thumb">
+                    <img src="${meta.thumbnail}" alt="${meta.fullName}" loading="eager" draggable="false" />
+                    <span class="car-card-make">${meta.manufacturer}</span>
+                    <span class="car-card-active-tag" aria-hidden="true">ACTIVE</span>
+                  </div>
+                  <div class="car-card-meta">
+                    <strong class="car-card-name">${meta.fullName}</strong>
+                    <small class="car-card-team">${meta.teamLabel}</small>
+                    <div class="car-card-stats">
+                      <span>SPD <b>${c.topSpeedRating}</b></span>
+                      <span>ACC <b>${c.accelRating}</b></span>
+                      <span>HDL <b>${c.handlingRating}</b></span>
+                    </div>
+                  </div>
+                </button>`;
+              }).join('')}
+            </div>
+          </div>
         </div>
       </section>
 
@@ -688,6 +770,65 @@ export class GameHUD {
     `;
   }
 
+  selectCar(carId, { fromScroll = false, scroll = true } = {}) {
+    const spec = getCarSpec(carId);
+    const changed = spec.id !== this.selectedCarId;
+    this.selectedCarId = spec.id;
+    this.selectedColor = spec.defaultColor;
+
+    this.root.querySelectorAll('[data-car-id]').forEach((b) => {
+      const active = b.dataset.carId === spec.id;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    this.root.querySelectorAll('[data-dot-car-id]').forEach((d) => {
+      d.classList.toggle('active', d.dataset.dotCarId === spec.id);
+    });
+    this.root.querySelectorAll('[data-color]').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.color) === this.selectedColor);
+    });
+
+    const idx = getGarageCarIndex(spec.id);
+    const counterTxt = `${idx + 1} of ${SPORTS_CARS.length}`;
+    const deskCounter = document.getElementById('car-deck-counter');
+    if (deskCounter) deskCounter.textContent = counterTxt;
+    const mobCounter = document.getElementById('mob-car-counter');
+    if (mobCounter) mobCounter.textContent = counterTxt;
+
+    this._syncCarStats(spec);
+
+    if (scroll) {
+      this._scrollActiveCarIntoView(spec.id, { skipMobile: fromScroll });
+    }
+    if (changed || !fromScroll) {
+      this.callbacks.onCarChange?.(this.selectedCarId, this.selectedColor);
+    }
+  }
+
+  navigateCar(delta = 1) {
+    const nextId = getAdjacentCarId(this.selectedCarId, delta);
+    this.selectCar(nextId, { fromScroll: false, scroll: true });
+    return nextId;
+  }
+
+  _scrollActiveCarIntoView(carId, { skipMobile = false } = {}) {
+    const deskStrip = document.getElementById('car-grid');
+    const deskCard = deskStrip?.querySelector(`[data-car-id="${carId}"]`);
+    if (deskStrip && deskCard && deskStrip.scrollWidth > deskStrip.clientWidth + 4) {
+      const targetLeft = deskCard.offsetLeft - (deskStrip.clientWidth - deskCard.offsetWidth) * 0.5;
+      deskStrip.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+    }
+    if (!skipMobile) {
+      const mobStrip = document.getElementById('mob-car-carousel');
+      const mobCard = mobStrip?.querySelector(`[data-car-id="${carId}"]`);
+      if (mobStrip && mobCard) {
+        this._mobProgrammaticScrollUntil = Date.now() + 520;
+        const targetLeft = mobCard.offsetLeft - (mobStrip.clientWidth - mobCard.offsetWidth) * 0.5;
+        mobStrip.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+      }
+    }
+  }
+
   _syncMobileSummary() {
     const el = document.getElementById('mob-settings-summary');
     if (!el) return;
@@ -695,24 +836,74 @@ export class GameHUD {
     const qualMap = { auto: 'AUTO', low: 'LOW', medium: 'MED', high: 'HI', ultra: 'ULT' };
     const qTxt = qualMap[this.selectedQuality] || String(this.selectedQuality || 'AUTO').toUpperCase();
     el.textContent = `${trackTxt} · ${this.selectedLaps}L · ${qTxt}`;
+    const mobTrack = document.getElementById('mob-track-name');
+    if (mobTrack) mobTrack.textContent = this.selectedTrackId === 'daytona-road-course' ? 'DAYTONA 24H' : 'GP CIRCUIT';
   }
 
   _bindEvents() {
     this.root.querySelectorAll('[data-car-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.selectedCarId = btn.dataset.carId;
-        this.root.querySelectorAll('[data-car-id]').forEach((b) => {
-          b.classList.toggle('active', b.dataset.carId === this.selectedCarId);
-        });
-        const spec = getCarSpec(this.selectedCarId);
-        this.selectedColor = spec.defaultColor;
-        this.root.querySelectorAll('[data-color]').forEach((b) => {
-          b.classList.toggle('active', Number(b.dataset.color) === this.selectedColor);
-        });
-        this._syncCarStats(spec);
-        this.callbacks.onCarChange?.(this.selectedCarId, this.selectedColor);
+        this.selectCar(btn.dataset.carId, { fromScroll: false, scroll: true });
       });
     });
+
+    this.root.querySelectorAll('[data-dot-car-id]').forEach((dot) => {
+      dot.addEventListener('click', () => {
+        this.selectCar(dot.dataset.dotCarId, { fromScroll: false, scroll: true });
+      });
+    });
+
+    document.getElementById('btn-car-prev')?.addEventListener('click', () => this.navigateCar(-1));
+    document.getElementById('btn-car-next')?.addEventListener('click', () => this.navigateCar(1));
+    document.getElementById('btn-mob-car-prev')?.addEventListener('click', () => this.navigateCar(-1));
+    document.getElementById('btn-mob-car-next')?.addEventListener('click', () => this.navigateCar(1));
+
+    // Sync live 3D showroom car when mobile user swipes & snaps horizontally
+    const mobCarousel = document.getElementById('mob-car-carousel');
+    if (mobCarousel) {
+      mobCarousel.addEventListener(
+        'scroll',
+        () => {
+          if (Date.now() < this._mobProgrammaticScrollUntil) return;
+          if (this._mobScrollTimer) window.clearTimeout(this._mobScrollTimer);
+          this._mobScrollTimer = window.setTimeout(() => {
+            if (this.screenMode !== 'menu' || !this.isMobileUi) return;
+            const center = mobCarousel.scrollLeft + mobCarousel.clientWidth * 0.5;
+            let bestCard = null;
+            let bestDist = Infinity;
+            mobCarousel.querySelectorAll('[data-car-id]').forEach((card) => {
+              const cardCenter = card.offsetLeft + card.offsetWidth * 0.5;
+              const d = Math.abs(cardCenter - center);
+              if (d < bestDist) {
+                bestDist = d;
+                bestCard = card;
+              }
+            });
+            const swipedId = bestCard?.dataset?.carId;
+            if (swipedId && swipedId !== this.selectedCarId) {
+              this.selectCar(swipedId, { fromScroll: true, scroll: false });
+            }
+          }, 95);
+        },
+        { passive: true }
+      );
+    }
+
+    // Keyboard Left/Right browsing while inside the garage menu
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', (e) => {
+        if (this.screenMode !== 'menu') return;
+        const tag = e.target?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+        if (e.code === 'ArrowLeft') {
+          e.preventDefault();
+          this.navigateCar(-1);
+        } else if (e.code === 'ArrowRight') {
+          e.preventDefault();
+          this.navigateCar(1);
+        }
+      });
+    }
 
     this.root.querySelectorAll('[data-color]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1121,31 +1312,30 @@ export class GameHUD {
   }
 
   _syncCarStats(spec) {
+    const meta = getGarageCarMeta(spec.id);
     const titleEl = document.getElementById('showroom-car-name');
-    if (titleEl) titleEl.textContent = spec.name;
+    if (titleEl) titleEl.textContent = meta.fullName;
     const classEl = document.getElementById('showroom-car-class');
-    if (classEl) classEl.textContent = spec.classLabel;
+    if (classEl) classEl.textContent = `${meta.manufacturer.toUpperCase()} · ${meta.teamLabel}`;
 
     const eff = computeEffectiveRatings(spec, this.selectedSetup);
     const mobName = document.getElementById('mob-car-name');
-    if (mobName) mobName.textContent = spec.name;
-    const mobCls = document.getElementById('mob-car-class');
-    if (mobCls) mobCls.textContent = spec.classLabel;
-    const mobSpd = document.getElementById('mob-stat-spd');
-    if (mobSpd) mobSpd.textContent = `SPD ${eff.topSpeedRating}`;
-    const mobAcc = document.getElementById('mob-stat-acc');
-    if (mobAcc) mobAcc.textContent = `ACC ${eff.accelRating}`;
-    const mobHdl = document.getElementById('mob-stat-hdl');
-    if (mobHdl) mobHdl.textContent = `HDL ${eff.handlingRating}`;
-    document.getElementById('stat-speed').style.width = `${eff.topSpeedRating}%`;
-    document.getElementById('val-speed').textContent = String(eff.topSpeedRating);
-    document.getElementById('stat-accel').style.width = `${eff.accelRating}%`;
-    document.getElementById('val-accel').textContent = String(eff.accelRating);
-    document.getElementById('stat-hand').style.width = `${eff.handlingRating}%`;
-    document.getElementById('val-hand').textContent = String(eff.handlingRating);
+    if (mobName) mobName.textContent = meta.fullName;
+    const spdEl = document.getElementById('stat-speed');
+    if (spdEl) spdEl.style.width = `${eff.topSpeedRating}%`;
+    const valSpd = document.getElementById('val-speed');
+    if (valSpd) valSpd.textContent = String(eff.topSpeedRating);
+    const accEl = document.getElementById('stat-accel');
+    if (accEl) accEl.style.width = `${eff.accelRating}%`;
+    const valAcc = document.getElementById('val-accel');
+    if (valAcc) valAcc.textContent = String(eff.accelRating);
+    const hdlEl = document.getElementById('stat-hand');
+    if (hdlEl) hdlEl.style.width = `${eff.handlingRating}%`;
+    const valHdl = document.getElementById('val-hand');
+    if (valHdl) valHdl.textContent = String(eff.handlingRating);
 
     this.root.querySelectorAll('[data-color]').forEach((b) => {
-      b.classList.toggle('active', Number(b.dataset.color) === spec.defaultColor);
+      b.classList.toggle('active', Number(b.dataset.color) === this.selectedColor);
     });
     this._syncSetupUi();
   }
@@ -1307,7 +1497,8 @@ export class GameHUD {
   _updateMobileGateView() {
     const gate = document.getElementById('mobile-landscape-gate');
     if (!gate) return;
-    if (!this._mobileGateEnabled) {
+    const needsLandscape = this.screenMode === 'race' || this.screenMode === 'pause';
+    if (!this._mobileGateEnabled || !needsLandscape) {
       gate.classList.add('hidden');
       document.body?.classList?.remove('mobile-gated');
       return;
@@ -1512,6 +1703,7 @@ export class GameHUD {
     document.getElementById('pause-modal')?.classList.toggle('hidden', mode !== 'pause');
     document.getElementById('results-modal')?.classList.toggle('hidden', mode !== 'results');
     document.getElementById('mp-results-modal')?.classList.toggle('hidden', mode !== 'mp-results');
+    this._updateMobileGateView();
   }
 
   showPortalError(msg) {

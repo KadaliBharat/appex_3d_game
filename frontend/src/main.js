@@ -471,6 +471,7 @@ async function bootstrap() {
   let mpPaused = false;
   let lastMpState = RACE_STATES.MENU;
   let obscuredMenuAcc = 0;
+  let menuPadCooldown = 0;
   let pausedRenderAcc = 0;
   const remoteRegistry = new RemoteCarRegistry(engine.scene, flakeNormalMap, physics);
   remoteRegistry.setSunsetMode(initialLighting === 'sunset');
@@ -1363,6 +1364,14 @@ async function bootstrap() {
     const rState = raceManager.state;
 
     if (rState === RACE_STATES.MENU && playerRacer) {
+      if (menuPadCooldown > 0) menuPadCooldown = Math.max(0, menuPadCooldown - realDt);
+      if (hud.screenMode === 'menu' && input && menuPadCooldown <= 0) {
+        const padState = input.pollGamepad?.();
+        if (padState?.connected && Math.abs(padState.steer || 0) > 0.65) {
+          hud.navigateCar?.(padState.steer > 0 ? -1 : 1);
+          menuPadCooldown = 0.28;
+        }
+      }
       if (isMenuObscured) {
         obscuredMenuAcc += realDt;
         if (obscuredMenuAcc < 0.1) return;
