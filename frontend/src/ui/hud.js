@@ -155,64 +155,76 @@ export class GameHUD {
               <button id="btn-mob-cam" type="button" class="mob-icon-pill">CAM</button>
               <button id="btn-mob-light" type="button" class="mob-icon-pill">DAY</button>
               <button id="btn-mob-mute" type="button" class="mob-icon-pill">SND</button>
+              <button id="btn-mob-settings" type="button" class="mob-icon-pill mob-settings-toggle" aria-expanded="false" aria-controls="mob-settings-drawer">
+                <span aria-hidden="true">⚙</span>
+                <span id="mob-settings-summary">GP · 3L · AUTO</span>
+              </button>
             </div>
           </div>
 
-          <aside class="mob-garage-rail">
-            <div class="mob-section">
-              <span class="mob-sec-label">TRACK</span>
-              <div class="mob-seg-row">
-                ${TRACK_PRESETS.map(
-                  (t) => `
-                  <button type="button" class="mob-seg-btn ${t.id === this.selectedTrackId ? 'active' : ''}" data-track-id="${t.id}">
-                    ${t.id === 'daytona-road-course' ? 'DAYTONA' : 'GP'}
-                  </button>`
-                ).join('')}
+          <div class="mob-garage-stage">
+            <aside id="mob-settings-drawer" class="mob-settings-drawer hidden" aria-label="Race Settings">
+              <div class="mob-drawer-head">
+                <span class="mob-sec-label">RACE SETTINGS</span>
+                <button id="btn-mob-settings-close" type="button" class="mob-drawer-close" aria-label="Close Settings">✕</button>
               </div>
-            </div>
-            <div class="mob-section">
-              <span class="mob-sec-label">LAPS</span>
-              <div class="mob-seg-row">
-                <button type="button" class="mob-seg-btn active" data-laps="3">3</button>
-                <button type="button" class="mob-seg-btn" data-laps="5">5</button>
+              <div class="mob-section">
+                <span class="mob-sec-label">TRACK</span>
+                <div class="mob-seg-row">
+                  ${TRACK_PRESETS.map(
+                    (t) => `
+                    <button type="button" class="mob-seg-btn ${t.id === this.selectedTrackId ? 'active' : ''}" data-track-id="${t.id}">
+                      ${t.id === 'daytona-road-course' ? 'DAYTONA' : 'GP'}
+                    </button>`
+                  ).join('')}
+                </div>
               </div>
-            </div>
-            <div class="mob-section">
-              <span class="mob-sec-label">GRAPHICS</span>
-              <div class="mob-seg-row mob-qual-row">
-                <button type="button" class="mob-seg-btn active" data-qual="auto">AUTO</button>
-                <button type="button" class="mob-seg-btn" data-qual="low">LOW</button>
-                <button type="button" class="mob-seg-btn" data-qual="medium">MED</button>
-                <button type="button" class="mob-seg-btn" data-qual="high">HI</button>
+              <div class="mob-section">
+                <span class="mob-sec-label">LAPS</span>
+                <div class="mob-seg-row">
+                  <button type="button" class="mob-seg-btn active" data-laps="3">3 LAPS</button>
+                  <button type="button" class="mob-seg-btn" data-laps="5">5 LAPS</button>
+                </div>
               </div>
-            </div>
-            <div class="mob-section">
-              <span class="mob-sec-label">COLOR</span>
-              <div class="mob-swatch-row">
-                ${PAINT_SWATCHES.map(
-                  (s) => `
-                  <button
-                    type="button"
-                    class="mob-swatch ${s.hex === this.selectedColor ? 'active' : ''}"
-                    data-color="${s.hex}"
-                    title="${s.label}"
-                    style="background:#${s.hex.toString(16).padStart(6, '0')}"
-                  ></button>`
-                ).join('')}
+              <div class="mob-section">
+                <span class="mob-sec-label">GRAPHICS</span>
+                <div class="mob-seg-row mob-qual-row">
+                  <button type="button" class="mob-seg-btn active" data-qual="auto">AUTO</button>
+                  <button type="button" class="mob-seg-btn" data-qual="low">LOW</button>
+                  <button type="button" class="mob-seg-btn" data-qual="medium">MED</button>
+                  <button type="button" class="mob-seg-btn" data-qual="high">HI</button>
+                </div>
               </div>
-            </div>
-            <button id="btn-mob-start-race" class="mob-race-btn" type="button">RACE →</button>
-          </aside>
+              <div class="mob-section">
+                <span class="mob-sec-label">COLOR</span>
+                <div class="mob-swatch-row">
+                  ${PAINT_SWATCHES.map(
+                    (s) => `
+                    <button
+                      type="button"
+                      class="mob-swatch ${s.hex === this.selectedColor ? 'active' : ''}"
+                      data-color="${s.hex}"
+                      title="${s.label}"
+                      style="background:#${s.hex.toString(16).padStart(6, '0')}"
+                    ></button>`
+                  ).join('')}
+                </div>
+              </div>
+            </aside>
+          </div>
 
-          <div class="mob-car-carousel" role="listbox" aria-label="Select Car">
-            ${SPORTS_CARS.map(
-              (c) => `
-              <button type="button" class="mob-car-card ${c.id === this.selectedCarId ? 'active' : ''}" data-car-id="${c.id}">
-                <strong>${c.name}</strong>
-                <small>${c.classLabel}</small>
-                <div class="mob-car-bar"><i style="width:${c.topSpeedRating}%"></i></div>
-              </button>`
-            ).join('')}
+          <div class="mob-garage-bottom">
+            <div class="mob-car-carousel" role="listbox" aria-label="Select Car">
+              ${SPORTS_CARS.map(
+                (c) => `
+                <button type="button" class="mob-car-card ${c.id === this.selectedCarId ? 'active' : ''}" data-car-id="${c.id}">
+                  <strong>${c.name}</strong>
+                  <small>${c.classLabel}</small>
+                  <div class="mob-car-bar"><i style="width:${c.topSpeedRating}%"></i></div>
+                </button>`
+              ).join('')}
+            </div>
+            <button id="btn-mob-start-race" class="mob-race-btn" type="button">RACE NOW →</button>
           </div>
         </div>
 
@@ -644,12 +656,22 @@ export class GameHUD {
     `;
   }
 
+  _syncMobileSummary() {
+    const el = document.getElementById('mob-settings-summary');
+    if (!el) return;
+    const trackTxt = this.selectedTrackId === 'daytona-road-course' ? 'DAY' : 'GP';
+    const qualMap = { auto: 'AUTO', low: 'LOW', medium: 'MED', high: 'HI', ultra: 'ULT' };
+    const qTxt = qualMap[this.selectedQuality] || String(this.selectedQuality || 'AUTO').toUpperCase();
+    el.textContent = `${trackTxt} · ${this.selectedLaps}L · ${qTxt}`;
+  }
+
   _bindEvents() {
     this.root.querySelectorAll('[data-car-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedCarId = btn.dataset.carId;
-        this.root.querySelectorAll('[data-car-id]').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
+        this.root.querySelectorAll('[data-car-id]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.carId === this.selectedCarId);
+        });
         const spec = getCarSpec(this.selectedCarId);
         this.selectedColor = spec.defaultColor;
         this.root.querySelectorAll('[data-color]').forEach((b) => {
@@ -663,8 +685,9 @@ export class GameHUD {
     this.root.querySelectorAll('[data-color]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedColor = Number(btn.dataset.color);
-        this.root.querySelectorAll('[data-color]').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
+        this.root.querySelectorAll('[data-color]').forEach((b) => {
+          b.classList.toggle('active', Number(b.dataset.color) === this.selectedColor);
+        });
         this.callbacks.onColorChange?.(this.selectedColor);
       });
     });
@@ -673,11 +696,13 @@ export class GameHUD {
       btn.addEventListener('click', () => {
         this.selectedTrackId = btn.dataset.trackId;
         this.mpCreateTrackId = this.selectedTrackId;
-        this.root.querySelectorAll('[data-track-id]').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
+        this.root.querySelectorAll('[data-track-id]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.trackId === this.selectedTrackId);
+        });
         this.root.querySelectorAll('[data-mp-create-track]').forEach((b) => {
           b.classList.toggle('active', b.dataset.mpCreateTrack === this.selectedTrackId);
         });
+        this._syncMobileSummary();
         this.callbacks.onTrackChange?.(this.selectedTrackId);
       });
     });
@@ -685,8 +710,10 @@ export class GameHUD {
     this.root.querySelectorAll('[data-laps]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedLaps = Number(btn.dataset.laps);
-        this.root.querySelectorAll('[data-laps]').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
+        this.root.querySelectorAll('[data-laps]').forEach((b) => {
+          b.classList.toggle('active', Number(b.dataset.laps) === this.selectedLaps);
+        });
+        this._syncMobileSummary();
       });
     });
 
@@ -696,6 +723,7 @@ export class GameHUD {
       this.root.querySelectorAll('[data-pause-qual]').forEach((b) => b.classList.toggle('active', b.dataset.pauseQual === q));
       const chip = document.getElementById('quality-chip');
       if (chip) chip.textContent = q.toUpperCase();
+      this._syncMobileSummary();
       this.callbacks.onQualityChange?.(q);
     };
 
@@ -819,7 +847,25 @@ export class GameHUD {
       });
     });
 
+    const setMobSettingsOpen = (open) => {
+      const drawer = document.getElementById('mob-settings-drawer');
+      const toggleBtn = document.getElementById('btn-mob-settings');
+      if (!drawer || !toggleBtn) return;
+      drawer.classList.toggle('hidden', !open);
+      toggleBtn.classList.toggle('active', open);
+      toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+
+    document.getElementById('btn-mob-settings')?.addEventListener('click', () => {
+      const drawer = document.getElementById('mob-settings-drawer');
+      setMobSettingsOpen(drawer ? drawer.classList.contains('hidden') : false);
+    });
+    document.getElementById('btn-mob-settings-close')?.addEventListener('click', () => {
+      setMobSettingsOpen(false);
+    });
+
     document.getElementById('btn-mob-start-race')?.addEventListener('click', () => {
+      setMobSettingsOpen(false);
       this.requestMobileFullscreenLandscape();
       this.callbacks.onStartRace?.({
         carId: this.selectedCarId,

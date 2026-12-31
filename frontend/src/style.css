@@ -2172,11 +2172,16 @@ body.is-mobile-ui .mobile-garage {
   flex-direction: column;
   position: fixed;
   inset: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  box-sizing: border-box;
   z-index: 32;
-  padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  gap: clamp(6px, 1.5vh, 10px);
+  padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   pointer-events: none;
-  justify-content: space-between;
-  background: linear-gradient(180deg, rgba(5, 9, 18, 0.72) 0%, rgba(5, 9, 18, 0.0) 24%, rgba(5, 9, 18, 0.0) 68%, rgba(5, 9, 18, 0.86) 100%);
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(5, 9, 18, 0.72) 0%, rgba(5, 9, 18, 0) 24%, rgba(5, 9, 18, 0) 68%, rgba(5, 9, 18, 0.86) 100%);
 }
 
 body.is-mobile-ui #menu-screen .showroom-top-row,
@@ -2191,10 +2196,12 @@ body.is-mobile-ui #menu-screen.menu-screen.showroom-stage {
 }
 
 .mob-garage-top {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
   pointer-events: auto;
 }
 
@@ -2202,35 +2209,45 @@ body.is-mobile-ui #menu-screen.menu-screen.showroom-stage {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .mob-car-head strong {
   font-family: 'Barlow Condensed', sans-serif;
-  font-size: 1.55rem;
+  font-size: clamp(1.2rem, 4.2vh, 1.6rem);
   font-weight: 900;
   letter-spacing: 0.04em;
   line-height: 1;
   color: #f8fafc;
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mob-car-specs {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 0.66rem;
+  gap: 5px;
+  font-size: clamp(0.56rem, 1.5vh, 0.66rem);
   color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 .mob-car-specs em {
   font-style: normal;
   color: #fbbf24;
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mob-car-specs b {
-  padding: 1px 6px;
+  flex: 0 0 auto;
+  padding: 1px 5px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.72);
   border: 1px solid rgba(148, 163, 184, 0.25);
@@ -2239,43 +2256,97 @@ body.is-mobile-ui #menu-screen.menu-screen.showroom-stage {
 }
 
 .mob-garage-actions {
+  flex: 0 0 auto;
   display: flex;
+  align-items: center;
   gap: 6px;
 }
 
 .mob-icon-pill {
-  height: 32px;
-  padding: 0 11px;
+  height: clamp(32px, 8.2vh, 38px);
+  padding: 0 10px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.26);
   background: rgba(11, 17, 28, 0.78);
   color: #f8fafc;
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  white-space: nowrap;
 }
 
 .mob-icon-pill.active {
   border-color: #fbbf24;
+  background: rgba(30, 27, 20, 0.9);
   color: #fde68a;
 }
 
-.mob-garage-rail {
-  position: fixed;
-  top: max(54px, calc(env(safe-area-inset-top) + 46px));
-  right: max(12px, env(safe-area-inset-right));
-  width: 222px;
-  padding: 10px 11px;
+.mob-settings-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 11px;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+/* Open middle stage keeping the 3D car as the focal point */
+.mob-garage-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  pointer-events: none;
+}
+
+.mob-settings-drawer {
+  width: min(268px, 60vw);
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
+  padding: 10px 12px;
   border-radius: 14px;
-  background: rgba(9, 14, 24, 0.84);
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  backdrop-filter: blur(12px);
+  background: rgba(9, 14, 24, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   display: flex;
   flex-direction: column;
   gap: 8px;
   pointer-events: auto;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.58);
+}
+
+.mob-settings-drawer.hidden {
+  display: none;
+}
+
+.mob-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.mob-drawer-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(30, 41, 59, 0.72);
+  color: #f8fafc;
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .mob-section {
@@ -2302,31 +2373,33 @@ body.is-mobile-ui #menu-screen.menu-screen.showroom-stage {
 }
 
 .mob-seg-btn {
-  height: 28px;
+  min-height: 30px;
+  padding: 2px 6px;
   border-radius: 8px;
   border: 1px solid rgba(148, 163, 184, 0.24);
-  background: rgba(30, 41, 59, 0.58);
+  background: rgba(30, 41, 59, 0.62);
   color: #cbd5e1;
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   font-weight: 800;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
 }
 
 .mob-seg-btn.active {
   border-color: #fbbf24;
-  background: rgba(245, 158, 11, 0.22);
+  background: rgba(245, 158, 11, 0.24);
   color: #fef3c7;
 }
 
 .mob-swatch-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .mob-swatch {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.35);
 }
@@ -2334,35 +2407,28 @@ body.is-mobile-ui #menu-screen.menu-screen.showroom-stage {
 .mob-swatch.active {
   border-color: #ffffff;
   box-shadow: 0 0 0 2px #fbbf24;
-  transform: scale(1.1);
+  transform: scale(1.08);
 }
 
-.mob-race-btn {
-  margin-top: 2px;
-  width: 100%;
-  height: 40px;
-  border: none;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #f97316, #ef4444);
-  color: #ffffff;
-  font-family: 'Barlow Condensed', sans-serif;
-  font-size: 1.25rem;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  box-shadow: 0 8px 20px rgba(239, 68, 68, 0.45);
+/* Bottom flex dock: compact horizontal carousel + always-reachable RACE NOW button */
+.mob-garage-bottom {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
+  pointer-events: auto;
 }
 
 .mob-car-carousel {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   gap: 8px;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
   -webkit-overflow-scrolling: touch;
-  padding: 2px 2px 0;
-  pointer-events: auto;
   scrollbar-width: none;
-  width: 100%;
-  max-width: 100%;
 }
 
 .mob-car-carousel::-webkit-scrollbar {
@@ -2370,28 +2436,30 @@ body.is-mobile-ui #menu-screen.menu-screen.showroom-stage {
 }
 
 .mob-car-card {
-  flex: 0 0 144px;
+  flex: 0 0 clamp(124px, 21vw, 156px);
   scroll-snap-align: start;
-  padding: 8px 10px;
+  padding: clamp(6px, 1.8vh, 9px) 10px;
   border-radius: 12px;
   border: 1px solid rgba(148, 163, 184, 0.28);
-  background: rgba(9, 14, 24, 0.82);
+  background: rgba(9, 14, 24, 0.84);
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   text-align: left;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 2px;
 }
 
 .mob-car-card.active {
   border-color: #fbbf24;
-  background: rgba(30, 27, 20, 0.9);
-  box-shadow: 0 0 16px rgba(251, 191, 36, 0.28);
+  background: rgba(30, 27, 20, 0.92);
+  box-shadow: 0 0 14px rgba(251, 191, 36, 0.3);
 }
 
 .mob-car-card strong {
   font-family: 'Barlow Condensed', sans-serif;
-  font-size: 0.98rem;
+  font-size: clamp(0.88rem, 2.5vh, 1.02rem);
   font-weight: 800;
   color: #f8fafc;
   white-space: nowrap;
@@ -2408,7 +2476,7 @@ body.is-mobile-ui #menu-screen.menu-screen.showroom-stage {
 }
 
 .mob-car-bar {
-  margin-top: 3px;
+  margin-top: 2px;
   height: 3px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.14);
@@ -2419,6 +2487,47 @@ body.is-mobile-ui #menu-screen.menu-screen.showroom-stage {
   display: block;
   height: 100%;
   background: linear-gradient(90deg, #38bdf8, #fbbf24);
+}
+
+.mob-race-btn {
+  flex: 0 0 auto;
+  min-width: clamp(124px, 18vw, 174px);
+  padding: 0 clamp(12px, 2vw, 20px);
+  border: none;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f97316, #ef4444);
+  color: #ffffff;
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: clamp(1.05rem, 3.2vh, 1.32rem);
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(239, 68, 68, 0.45);
+  transition: transform 0.08s ease, filter 0.08s ease;
+}
+
+.mob-race-btn:active {
+  transform: scale(0.96);
+  filter: brightness(1.08);
+}
+
+@media (max-width: 700px) {
+  .mob-car-specs em {
+    display: none;
+  }
+}
+
+@media (max-height: 340px) {
+  .mob-car-head strong {
+    font-size: 1.12rem;
+  }
+  .mob-car-card small {
+    display: none;
+  }
+  .mob-settings-drawer {
+    padding: 7px 10px;
+    gap: 6px;
+  }
 }
 
 /* Mobile Minimal Racing Cockpit HUD */
