@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyDeadzone, combineInputs, InputController, readGamepadState } from '../src/core/input.js';
 import { classifyGpuRenderer, detectDeviceClass } from '../src/core/engine.js';
+import { createPhysicsWorld } from '../src/physics/physicsWorld.js';
+import { SPORTS_CARS } from '../src/vehicles/carSpecs.js';
+import { buildCircuitCoreData } from '../src/tracks/circuitData.js';
 
 test('applyDeadzone suppresses stick drift and rescales smoothly', () => {
   assert.equal(applyDeadzone(0.05, 0.14), 0);
@@ -115,4 +118,139 @@ test('InputController keeps simultaneous GAS + NITRO touch states independent', 
   assert.equal(st.throttle, 0);
   assert.equal(st.steer, 0);
   assert.equal(st.nitro, false);
+});
+
+test('InputController supports analog virtual steering wheel with simultaneous GAS + NITRO', () => {
+  const input = new InputController();
+  input.setTouchControl('steerAnalog', 0.68); // steer left
+  input.setTouchControl('accel', true);
+  input.setTouchControl('nitro', true);
+  let st = input.getState();
+  assert.equal(st.steer, 0.68);
+  assert.equal(st.throttle, 1);
+  assert.equal(st.nitro, true);
+
+  // Release GAS only -> wheel steering and NITRO stay active
+  input.setTouchControl('accel', false);
+  st = input.getState();
+  assert.equal(st.steer, 0.68);
+  assert.equal(st.throttle, 0);
+  assert.equal(st.nitro, true);
+
+  // Center wheel -> GAS/NITRO states stay independent
+  input.setTouchControl('steerAnalog', 0);
+  st = input.getState();
+  assert.equal(st.steer, 0);
+  assert.equal(st.nitro, true);
+
+  // Steer right with clamping beyond [-1, 1]
+  input.setTouchControl('steerAnalog', -1.8);
+  input.setTouchControl('brake', true);
+  st = input.getState();
+  assert.equal(st.steer, -1);
+  assert.equal(st.throttle, -1);
+  assert.equal(st.nitro, true);
+
+  input.clearTouch();
+  st = input.getState();
+  assert.equal(st.steer, 0);
+  assert.equal(st.throttle, 0);
+  assert.equal(st.nitro, false);
+});
+
+test('NITRO end-to-end Rapier physics: GAS+NITRO boosts/depletes, releasing either stops boost & recharges', async () => {
+  const DT = 1 / 60;
+  const circuit = buildCircuitCoreData();
+  const spec = SPORTS_CARS[0];
+
+  const runScenario = async (useNitro) => {
+    const physics = await createPhysicsWorld(circuit);
+    try {
+      const car = physics.addVehicle(spec, circuit.gridSlots[0]);
+      const input = new InputController();
+      for (let i = 0; i < 12; i += 1) physics.stepFixed(DT);
+
+      // Hold GAS (+ optional NITRO) for 1.5s
+      input.setTouchControl('accel', true);
+      input.setTouchControl('nitro', useNitro);
+      for (let i = 0; i < 90; i += 1) {
+        car.setControls(input.getState());
+        physics.stepFixed(DT);
+      }
+      const speedAfterBoost = car.actualSpeedMs;
+      const nitroAfterBoost = car.nitro;
+      const boostingDuring = car.boosting;
+
+      // Steer + brake check while NITRO is held (must stay finite and safe)
+      let steerBrakeResult = null;
+      if (useNitro) {
+        input.setTouchControl('steerAnalog', 0.55);
+        input.setTouchControl('accel', false);
+        input.setTouchControl('brake', true);
+        for (let i = 0; i < 20; i += 1) {
+          car.setControls(input.getState());
+          physics.stepFixed(DT);
+        }
+        steerBrakeResult = {
+          speedFinite: Number.isFinite(car.actualSpeedMs),
+          boostingAfterGasRelease: car.boosting,
+          nitroAfterGasRelease: car.nitro,
+        };
+
+        // Re-engage GAS with NITRO still held -> must boost and drain again
+        input.setTouchControl('brake', false);
+        input.setTouchControl('steerAnalog', 0);
+        input.setTouchControl('accel', true);
+        const beforeRel = car.nitro;
+        for (let i = 0; i < 15; i += 1) {
+          car.setControls(input.getState());
+          physics.stepFixed(DT);
+        }
+        const reBoosted = car.boosting;
+        const drainedAgain = car.nitro < beforeRel;
+
+        // Release NITRO only -> GAS stays active, boost stops, nitro recharges
+        input.setTouchControl('nitro', false);
+        const nitroAtRelease = car.nitro;
+        for (let i = 0; i < 45; i += 1) {
+          car.setControls(input.getState());
+          physics.stepFixed(DT);
+        }
+        return {
+          speedAfterBoost,
+          nitroAfterBoost,
+          boostingDuring,
+          steerBrakeResult,
+          reBoosted,
+          drainedAgain,
+          boostingAfterNitroRelease: car.boosting,
+          rechargedAfterNitroRelease: car.nitro > nitroAtRelease,
+          stillAccelerating: car.actualSpeedMs > 5,
+        };
+      }
+      return { speedAfterBoost, nitroAfterBoost, boostingDuring };
+    } finally {
+      physics.dispose?.();
+    }
+  };
+
+  const base = await runScenario(false);
+  const boosted = await runScenario(true);
+
+  assert.equal(base.boostingDuring, false);
+  assert.equal(boosted.boostingDuring, true);
+  assert.ok(boosted.nitroAfterBoost < 80, `Expected nitro depletion, got ${boosted.nitroAfterBoost}`);
+  assert.ok(boosted.nitroAfterBoost > 50, `Expected reasonable nitro depletion rate, got ${boosted.nitroAfterBoost}`);
+  assert.ok(
+    boosted.speedAfterBoost > base.speedAfterBoost + 0.5,
+    `Expected boosted speed (${boosted.speedAfterBoost.toFixed(2)}) > base (${base.speedAfterBoost.toFixed(2)})`
+  );
+  assert.equal(boosted.steerBrakeResult.speedFinite, true);
+  assert.equal(boosted.steerBrakeResult.boostingAfterGasRelease, false, 'Releasing GAS must stop boost even while NITRO is held');
+  assert.ok(boosted.steerBrakeResult.nitroAfterGasRelease > boosted.nitroAfterBoost, 'Nitro must recharge when GAS is released');
+  assert.equal(boosted.reBoosted, true, 'Re-engaging GAS while holding NITRO must resume boost');
+  assert.equal(boosted.drainedAgain, true, 'Nitro must resume draining when re-boosted');
+  assert.equal(boosted.boostingAfterNitroRelease, false, 'Releasing NITRO must stop boost');
+  assert.equal(boosted.rechargedAfterNitroRelease, true, 'Releasing NITRO must recharge nitro');
+  assert.equal(boosted.stillAccelerating, true, 'Releasing NITRO must leave GAS active');
 });

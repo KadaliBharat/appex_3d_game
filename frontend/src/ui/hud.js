@@ -139,6 +139,83 @@ export class GameHUD {
       </div>
 
       <section id="menu-screen" class="menu-screen showroom-stage hidden">
+        <!-- Dedicated Mobile Landscape Garage (shown via body.is-mobile-ui) -->
+        <div id="mobile-garage" class="mobile-garage" aria-label="Mobile Garage">
+          <div class="mob-garage-top">
+            <div class="mob-car-head">
+              <strong id="mob-car-name">${activeCar.name}</strong>
+              <span class="mob-car-specs">
+                <em id="mob-car-class">${activeCar.classLabel}</em>
+                <b id="mob-stat-spd">SPD ${activeCar.topSpeedRating}</b>
+                <b id="mob-stat-acc">ACC ${activeCar.accelRating}</b>
+                <b id="mob-stat-hdl">HDL ${activeCar.handlingRating}</b>
+              </span>
+            </div>
+            <div class="mob-garage-actions">
+              <button id="btn-mob-cam" type="button" class="mob-icon-pill">CAM</button>
+              <button id="btn-mob-light" type="button" class="mob-icon-pill">DAY</button>
+              <button id="btn-mob-mute" type="button" class="mob-icon-pill">SND</button>
+            </div>
+          </div>
+
+          <aside class="mob-garage-rail">
+            <div class="mob-section">
+              <span class="mob-sec-label">TRACK</span>
+              <div class="mob-seg-row">
+                ${TRACK_PRESETS.map(
+                  (t) => `
+                  <button type="button" class="mob-seg-btn ${t.id === this.selectedTrackId ? 'active' : ''}" data-track-id="${t.id}">
+                    ${t.id === 'daytona-road-course' ? 'DAYTONA' : 'GP'}
+                  </button>`
+                ).join('')}
+              </div>
+            </div>
+            <div class="mob-section">
+              <span class="mob-sec-label">LAPS</span>
+              <div class="mob-seg-row">
+                <button type="button" class="mob-seg-btn active" data-laps="3">3</button>
+                <button type="button" class="mob-seg-btn" data-laps="5">5</button>
+              </div>
+            </div>
+            <div class="mob-section">
+              <span class="mob-sec-label">GRAPHICS</span>
+              <div class="mob-seg-row mob-qual-row">
+                <button type="button" class="mob-seg-btn active" data-qual="auto">AUTO</button>
+                <button type="button" class="mob-seg-btn" data-qual="low">LOW</button>
+                <button type="button" class="mob-seg-btn" data-qual="medium">MED</button>
+                <button type="button" class="mob-seg-btn" data-qual="high">HI</button>
+              </div>
+            </div>
+            <div class="mob-section">
+              <span class="mob-sec-label">COLOR</span>
+              <div class="mob-swatch-row">
+                ${PAINT_SWATCHES.map(
+                  (s) => `
+                  <button
+                    type="button"
+                    class="mob-swatch ${s.hex === this.selectedColor ? 'active' : ''}"
+                    data-color="${s.hex}"
+                    title="${s.label}"
+                    style="background:#${s.hex.toString(16).padStart(6, '0')}"
+                  ></button>`
+                ).join('')}
+              </div>
+            </div>
+            <button id="btn-mob-start-race" class="mob-race-btn" type="button">RACE →</button>
+          </aside>
+
+          <div class="mob-car-carousel" role="listbox" aria-label="Select Car">
+            ${SPORTS_CARS.map(
+              (c) => `
+              <button type="button" class="mob-car-card ${c.id === this.selectedCarId ? 'active' : ''}" data-car-id="${c.id}">
+                <strong>${c.name}</strong>
+                <small>${c.classLabel}</small>
+                <div class="mob-car-bar"><i style="width:${c.topSpeedRating}%"></i></div>
+              </button>`
+            ).join('')}
+          </div>
+        </div>
+
         <div class="showroom-top-row">
           <div class="showroom-hero-info">
             <div class="showroom-meta-line">
@@ -388,23 +465,101 @@ export class GameHUD {
           </div>
         </div>
 
+        <!-- Minimal Mobile Cockpit HUD (shown via body.is-mobile-ui) -->
+        <div id="mobile-hud-cockpit" class="mobile-hud-cockpit" aria-label="Mobile Race Telemetry">
+          <div class="mob-hud-tl">
+            <div class="mob-hud-pill"><small>POS</small><strong id="mob-hud-pos">P1/6</strong></div>
+            <div class="mob-hud-pill"><small>LAP</small><strong id="mob-hud-lap">1/3</strong></div>
+          </div>
+          <div class="mob-hud-tc">
+            <span id="mob-hud-time">00:00.00</span>
+          </div>
+          <div class="mob-hud-tr">
+            <button type="button" class="mob-hud-btn" id="btn-mob-hud-cam" aria-label="Switch Camera">CAM</button>
+            <button type="button" class="mob-hud-btn" data-touch="lookBack" aria-label="Look Back">BACK</button>
+            <button type="button" class="mob-hud-btn mob-pause-btn" id="btn-mob-pause" aria-label="Pause Race">
+              <svg class="mob-pause-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="5" y="4" width="5" height="16" rx="2" />
+                <rect x="14" y="4" width="5" height="16" rx="2" />
+              </svg>
+            </button>
+          </div>
+          <div class="mob-cockpit-cluster">
+            <div class="mob-speed-row">
+              <div class="mob-speed-block">
+                <strong id="mob-speed">0</strong>
+                <small>KM/H</small>
+              </div>
+              <div class="mob-gear-badge" id="mob-gear">1</div>
+            </div>
+            <div class="mob-bar-track mob-rpm-track"><div id="mob-rpm-fill" class="mob-rpm-fill"></div></div>
+            <div class="mob-nitro-row">
+              <span>N2O</span>
+              <div class="mob-bar-track mob-nitro-track"><div id="mob-nitro-fill" class="mob-nitro-fill"></div></div>
+              <b id="mob-nitro-pct">100%</b>
+            </div>
+          </div>
+        </div>
+
         <div id="touch-controls" class="touch-controls" aria-label="Touch Driving Controls">
           <div class="touch-cluster touch-cluster-left">
-            <button type="button" class="touch-btn touch-steer" data-touch="left" aria-label="Steer Left">◀</button>
-            <button type="button" class="touch-btn touch-steer" data-touch="right" aria-label="Steer Right">▶</button>
-          </div>
-          <div class="touch-utility-row">
-            <button type="button" class="touch-btn touch-util" id="btn-touch-cam" aria-label="Switch Camera">CAM</button>
-            <button type="button" class="touch-btn touch-util" data-touch="lookBack" aria-label="Look Back">BACK</button>
+            <button type="button" class="touch-btn touch-glass-sq touch-steer-btn" data-touch="left" aria-label="Steer Left">
+              <svg class="glass-arrow-svg" viewBox="0 0 36 36" fill="currentColor" aria-hidden="true">
+                <path d="M27.5 6.8L8.2 18l19.3 11.2-5.4-11.2 5.4-11.2z" />
+              </svg>
+            </button>
+            <button type="button" class="touch-btn touch-glass-sq touch-steer-btn" data-touch="right" aria-label="Steer Right">
+              <svg class="glass-arrow-svg" viewBox="0 0 36 36" fill="currentColor" aria-hidden="true">
+                <path d="M8.5 6.8L27.8 18 8.5 29.2l5.4-11.2-5.4-11.2z" />
+              </svg>
+            </button>
           </div>
           <div class="touch-cluster touch-cluster-right">
             <div class="touch-secondary-row">
-              <button type="button" class="touch-btn touch-action touch-hb" data-touch="handbrake" aria-label="Handbrake">HB</button>
-              <button type="button" class="touch-btn touch-action touch-brake" data-touch="brake" aria-label="Brake or Reverse">BRK</button>
+              <button type="button" class="touch-btn touch-glass-sq touch-hb-glass" data-touch="handbrake" aria-label="Handbrake">
+                <svg class="glass-hb-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true">
+                  <circle cx="18" cy="18" r="9.5" />
+                  <path d="M7.5 11.5a13 13 0 0 0 0 13M28.5 11.5a13 13 0 0 1 0 13" stroke-linecap="round" />
+                  <text x="18" y="22.3" text-anchor="middle" fill="currentColor" stroke="none" font-family="Barlow Condensed, sans-serif" font-weight="900" font-size="13">P</text>
+                </svg>
+              </button>
             </div>
             <div class="touch-pedal-row">
-              <button type="button" class="touch-btn touch-pedal touch-nitro" data-touch="nitro" aria-label="Nitro Boost">NITRO</button>
-              <button type="button" class="touch-btn touch-pedal touch-gas" data-touch="accel" aria-label="Accelerate">GAS</button>
+              <button type="button" class="touch-btn touch-glass-sq touch-nitro touch-nitro-glass" data-touch="nitro" aria-label="Nitro Boost">
+                <svg class="glass-nitro-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M13.6 2.2L4.8 13.4h6.1l-1.1 8.4 9.4-11.3h-6.1l.5-8.3z" />
+                </svg>
+                <span class="glass-nitro-label">NITRO</span>
+                <i class="touch-nitro-charge"><b id="touch-nitro-bar"></b></i>
+              </button>
+              <button type="button" class="touch-btn touch-glass-pill touch-brake-glass" data-touch="brake" aria-label="Brake or Reverse">
+                <svg class="glass-brake-svg" viewBox="0 0 46 62" fill="currentColor" aria-hidden="true">
+                  <path d="M7 9c0-2.8 2.2-5 5-5h22c2.8 0 5 2.2 5 5v18c0 5-2 11-3.4 20-.4 2.4-2.5 4-4.9 4H15.3c-2.4 0-4.5-1.6-4.9-4C9 38 7 32 7 27V9z" fill-opacity="0.92" />
+                  <g fill="#7c8594" fill-opacity="0.88">
+                    <circle cx="14" cy="11.5" r="1.4" /><circle cx="23" cy="11.5" r="1.4" /><circle cx="32" cy="11.5" r="1.4" />
+                    <circle cx="18.5" cy="17" r="1.4" /><circle cx="27.5" cy="17" r="1.4" />
+                    <circle cx="14" cy="22.5" r="1.4" /><circle cx="23" cy="22.5" r="1.4" /><circle cx="32" cy="22.5" r="1.4" />
+                    <rect x="12" y="34" width="22" height="3.2" rx="1.6" />
+                    <rect x="12.8" y="40" width="20.4" height="3.2" rx="1.6" />
+                    <rect x="13.8" y="46" width="18.4" height="3" rx="1.5" />
+                  </g>
+                </svg>
+              </button>
+              <button type="button" class="touch-btn touch-glass-pill touch-gas-glass" data-touch="accel" aria-label="Accelerate">
+                <svg class="glass-gas-svg" viewBox="0 0 52 94" fill="currentColor" aria-hidden="true">
+                  <path d="M16 5c0-2.8 2.2-5 5-5h21c2.8 0 5 2.2 5 5v82c0 2.8-2.2 5-5 5H10c-2.8 0-5-2.2-5-5V66c0-5.2 2.4-10.2 6.8-13.2L16 50V5z" fill-opacity="0.92" />
+                  <g fill="#7c8594" fill-opacity="0.88">
+                    <circle cx="24" cy="12" r="2" /><circle cx="38" cy="12" r="2" />
+                    <circle cx="31" cy="21" r="2" />
+                    <circle cx="24" cy="30" r="2" /><circle cx="38" cy="30" r="2" />
+                    <circle cx="31" cy="39" r="2" />
+                    <circle cx="24" cy="48" r="2" /><circle cx="38" cy="48" r="2" />
+                    <rect x="11" y="64" width="30" height="4.2" rx="2.1" />
+                    <rect x="11" y="72.5" width="30" height="4.2" rx="2.1" />
+                    <rect x="11" y="81" width="30" height="4.2" rx="2.1" />
+                  </g>
+                </svg>
+              </button>
             </div>
           </div>
         </div>
@@ -664,6 +819,37 @@ export class GameHUD {
       });
     });
 
+    document.getElementById('btn-mob-start-race')?.addEventListener('click', () => {
+      this.requestMobileFullscreenLandscape();
+      this.callbacks.onStartRace?.({
+        carId: this.selectedCarId,
+        color: this.selectedColor,
+        totalLaps: this.selectedLaps,
+        trackId: this.selectedTrackId,
+        setup: this.selectedSetup,
+      });
+    });
+
+    document.getElementById('btn-mob-cam')?.addEventListener('click', (e) => {
+      this.menuCameraMode = this.menuCameraMode === 'showroom' ? 'overhead' : 'showroom';
+      e.currentTarget.textContent = this.menuCameraMode === 'overhead' ? 'CAR' : 'CAM';
+      e.currentTarget.classList.toggle('active', this.menuCameraMode === 'overhead');
+      this.callbacks.onMenuCamChange?.(this.menuCameraMode);
+    });
+
+    document.getElementById('btn-mob-light')?.addEventListener('click', (e) => {
+      this.selectedLighting = this.selectedLighting === 'daylight' ? 'sunset' : 'daylight';
+      e.currentTarget.textContent = this.selectedLighting === 'sunset' ? 'SUN' : 'DAY';
+      e.currentTarget.classList.toggle('active', this.selectedLighting === 'sunset');
+      this.callbacks.onLightingChange?.(this.selectedLighting);
+    });
+
+    document.getElementById('btn-mob-mute')?.addEventListener('click', () => {
+      this.callbacks.onMuteToggle?.();
+    });
+
+    document.getElementById('btn-mob-pause')?.addEventListener('click', () => this.callbacks.onPauseToggle?.());
+
     document.getElementById('btn-hud-pause')?.addEventListener('click', () => this.callbacks.onPauseToggle?.());
     document.getElementById('btn-controls-pause')?.addEventListener('click', () => this.callbacks.onPauseToggle?.());
     document.getElementById('btn-resume')?.addEventListener('click', () => this.callbacks.onResume?.());
@@ -856,6 +1042,16 @@ export class GameHUD {
     if (classEl) classEl.textContent = spec.classLabel;
 
     const eff = computeEffectiveRatings(spec, this.selectedSetup);
+    const mobName = document.getElementById('mob-car-name');
+    if (mobName) mobName.textContent = spec.name;
+    const mobCls = document.getElementById('mob-car-class');
+    if (mobCls) mobCls.textContent = spec.classLabel;
+    const mobSpd = document.getElementById('mob-stat-spd');
+    if (mobSpd) mobSpd.textContent = `SPD ${eff.topSpeedRating}`;
+    const mobAcc = document.getElementById('mob-stat-acc');
+    if (mobAcc) mobAcc.textContent = `ACC ${eff.accelRating}`;
+    const mobHdl = document.getElementById('mob-stat-hdl');
+    if (mobHdl) mobHdl.textContent = `HDL ${eff.handlingRating}`;
     document.getElementById('stat-speed').style.width = `${eff.topSpeedRating}%`;
     document.getElementById('val-speed').textContent = String(eff.topSpeedRating);
     document.getElementById('stat-accel').style.width = `${eff.accelRating}%`;
@@ -883,6 +1079,11 @@ export class GameHUD {
   setMuteLabel(muted) {
     const btn = document.getElementById('btn-mute');
     if (btn) btn.textContent = muted ? 'AUDIO OFF' : 'AUDIO ON';
+    const mob = document.getElementById('btn-mob-mute');
+    if (mob) {
+      mob.textContent = muted ? 'MUTE' : 'SND';
+      mob.classList.toggle('active', muted);
+    }
   }
 
   setVolumeValues({ master = 0.85, engine = 0.9, sfx = 0.85 } = {}) {
@@ -953,6 +1154,11 @@ export class GameHUD {
     this.touchControlsVisible = Boolean(visible);
     document.body?.classList?.toggle('show-touch', this.touchControlsVisible);
     document.getElementById('btn-touch-toggle')?.classList.toggle('active', this.touchControlsVisible);
+  }
+
+  setMobileUiMode(enabled) {
+    this.isMobileUi = Boolean(enabled);
+    document.body?.classList?.toggle('is-mobile-ui', this.isMobileUi);
   }
 
   setInputMethod(method) {
@@ -1052,7 +1258,7 @@ export class GameHUD {
 
   bindTouchControls(inputController) {
     if (!inputController) return;
-    const camBtn = document.getElementById('btn-touch-cam');
+    const camBtn = document.getElementById('btn-mob-hud-cam');
     if (camBtn) {
       let lastCamTs = 0;
       const fireCam = (e) => {
@@ -1069,7 +1275,7 @@ export class GameHUD {
       });
     }
 
-    // Track active touch/pointer IDs strictly per control so GAS + NITRO + STEER never cancel each other
+    // Independent per-control touch/pointer ID tracking (GAS + NITRO + BRAKE + HB + BACK)
     const activeIds = new Map();
     const ctrlButtons = new Map();
     const getIds = (ctrl) => {
@@ -1086,6 +1292,7 @@ export class GameHUD {
       if (btn) btn.classList.toggle('pressed', pressed);
       inputController.setTouchControl(ctrl, pressed);
     };
+
     const clearAllTouchButtons = () => {
       for (const [ctrl, set] of activeIds.entries()) {
         set.clear();
@@ -1099,7 +1306,6 @@ export class GameHUD {
       const ctrl = btn.dataset.touch;
       ctrlButtons.set(ctrl, btn);
 
-      // Native Touch Events: completely independent multi-touch IDs (rock-solid on Android Chrome & iPhone Safari)
       btn.addEventListener(
         'touchstart',
         (e) => {
@@ -1125,7 +1331,6 @@ export class GameHUD {
       btn.addEventListener('touchend', endTouch, { passive: false });
       btn.addEventListener('touchcancel', endTouch, { passive: false });
 
-      // Pointer Events for mouse/pen only (skip pointerType === 'touch' to avoid Safari lostpointercapture collisions)
       btn.addEventListener('pointerdown', (e) => {
         if (e.pointerType === 'touch') return;
         e.preventDefault();
@@ -1464,10 +1669,60 @@ export class GameHUD {
       }
 
       const nitroInt = Math.round(Math.max(0, Math.min(100, v.nitro ?? 100)));
+      const nitroBoosting = Boolean(v.boosting);
       if (nitroInt !== prev.nitroInt) {
         prev.nitroInt = nitroInt;
-        if (el.nitroFill) el.nitroFill.style.transform = `scaleX(${(nitroInt / 100).toFixed(2)})`;
+        const nScale = (nitroInt / 100).toFixed(2);
+        if (el.nitroFill) el.nitroFill.style.transform = `scaleX(${nScale})`;
         if (el.nitroPct) el.nitroPct.textContent = `${nitroInt}%`;
+        const mobNitroFill = el.mobNitroFill || (el.mobNitroFill = document.getElementById('mob-nitro-fill'));
+        const mobNitroPct = el.mobNitroPct || (el.mobNitroPct = document.getElementById('mob-nitro-pct'));
+        const touchNitroBar = el.touchNitroBar || (el.touchNitroBar = document.getElementById('touch-nitro-bar'));
+        if (mobNitroFill) mobNitroFill.style.transform = `scaleX(${nScale})`;
+        if (mobNitroPct) mobNitroPct.textContent = `${nitroInt}%`;
+        if (touchNitroBar) touchNitroBar.style.transform = `scaleX(${nScale})`;
+        document.querySelector('[data-touch="nitro"]')?.classList?.toggle('empty', nitroInt < 2);
+      }
+      if (nitroBoosting !== prev.nitroBoosting) {
+        prev.nitroBoosting = nitroBoosting;
+        document.querySelector('[data-touch="nitro"]')?.classList?.toggle('boosting', nitroBoosting);
+        document.getElementById('mob-nitro-fill')?.classList?.toggle('boosting', nitroBoosting);
+      }
+
+      if (this.isMobileUi) {
+        const mSpd = el.mobSpd || (el.mobSpd = document.getElementById('mob-speed'));
+        const mGear = el.mobGear || (el.mobGear = document.getElementById('mob-gear'));
+        const mRpm = el.mobRpm || (el.mobRpm = document.getElementById('mob-rpm-fill'));
+        if (mSpd && kmhQuant !== prev.mobKmh) {
+          prev.mobKmh = kmhQuant;
+          mSpd.textContent = String(kmhQuant);
+        }
+        const gearTxt = String(v.gear ?? 1);
+        if (mGear && gearTxt !== prev.mobGear) {
+          prev.mobGear = gearTxt;
+          mGear.textContent = gearTxt;
+        }
+        if (mRpm && rpmScale !== prev.mobRpmScale) {
+          prev.mobRpmScale = rpmScale;
+          mRpm.style.transform = `scaleX(${rpmScale})`;
+          mRpm.classList.toggle('redline', rpmPctNum >= 86);
+        }
+        const mPos = el.mobPos || (el.mobPos = document.getElementById('mob-hud-pos'));
+        const mLap = el.mobLap || (el.mobLap = document.getElementById('mob-hud-lap'));
+        const mTime = el.mobTime || (el.mobTime = document.getElementById('mob-hud-time'));
+        const posTxt = `P${snapshot.playerPosition}/${snapshot.totalCars}`;
+        if (mPos && posTxt !== prev.mobPos) {
+          prev.mobPos = posTxt;
+          mPos.textContent = posTxt;
+        }
+        const lapTxt = `${snapshot.playerLap}/${snapshot.totalLaps}`;
+        if (mLap && lapTxt !== prev.mobLap) {
+          prev.mobLap = lapTxt;
+          mLap.textContent = lapTxt;
+        }
+        if (mTime) {
+          mTime.textContent = formatRaceTime(snapshot.raceTimerMs);
+        }
       }
 
       const bBrake = Boolean(v.braking);

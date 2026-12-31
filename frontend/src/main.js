@@ -957,6 +957,7 @@ async function bootstrap() {
   if (autoTouch) {
     hud.setTouchControlsVisible?.(true);
   }
+  hud.setMobileUiMode?.(isMobileDevice);
   hud.initMobileLandscapeGate?.(isMobileDevice, {
     onPortraitPause() {
       input.clearTouch?.();
