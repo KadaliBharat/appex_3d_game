@@ -43,7 +43,7 @@ async function bootstrap() {
   if (isShowcase && uiRoot) {
     uiRoot.style.display = 'none';
   }
-  const initialLighting = params.get('sunset') === '1' ? 'sunset' : 'daylight';
+  const initialLighting = params.get('night') === '1' ? 'night' : params.get('sunset') === '1' ? 'sunset' : 'daylight';
   const debugTrack = params.get('debugTrack') === '1';
   const audio = new RaceAudioEngine();
   let engine = null;
@@ -169,7 +169,7 @@ async function bootstrap() {
     onLightingChange(mode) {
       engine?.setLightingMode?.(mode);
       circuit?.setWeatherState?.({ lightingMode: mode });
-      remoteRegistry.setSunsetMode(mode === 'sunset');
+      remoteRegistry.setSunsetMode(mode === 'sunset' || mode === 'night');
     },
     onTractionToggle() {
       if (!physics) return;
@@ -445,9 +445,9 @@ async function bootstrap() {
   hud.setTractionLabel(physics.getTractionControl());
   hud.setTrackName(circuit.preset.name);
   hud.updateMenuCircuitPreview(circuit);
-  if (initialLighting === 'sunset') {
-    engine.setLightingMode('sunset');
-    circuit.setWeatherState?.({ lightingMode: 'sunset' });
+  if (initialLighting === 'sunset' || initialLighting === 'night') {
+    engine.setLightingMode(initialLighting);
+    circuit.setWeatherState?.({ lightingMode: initialLighting });
   }
 
   cameraRig = new CameraRig(engine.camera);
@@ -474,7 +474,7 @@ async function bootstrap() {
   let menuPadCooldown = 0;
   let pausedRenderAcc = 0;
   const remoteRegistry = new RemoteCarRegistry(engine.scene, flakeNormalMap, physics);
-  remoteRegistry.setSunsetMode(initialLighting === 'sunset');
+  remoteRegistry.setSunsetMode(initialLighting === 'sunset' || initialLighting === 'night');
   const mpRaceCtrl = new MultiplayerRaceController({
     circuit,
     networkClient: null, // assigned immediately below
@@ -730,6 +730,10 @@ async function bootstrap() {
     }
     circuit = nextCircuit;
     physics = nextPhysics;
+    if (circuit?.preset?.hasHyderabadOrr && engine.camera.far < 2800) {
+      engine.camera.far = 2800;
+      engine.camera.updateProjectionMatrix();
+    }
     remoteRegistry.setPhysicsWorld(physics);
     mpRaceCtrl.circuit = circuit;
     raceManager = new RaceManager(circuit, { totalLaps: hud.selectedLaps });
@@ -1240,7 +1244,7 @@ async function bootstrap() {
           braking: pv.braking,
           reversing: pv.reversing,
           headlightsOn: pv.headlightsOn,
-          sunsetMode: engine.getLightingMode?.() === 'sunset',
+          sunsetMode: engine.getLightingMode?.() === 'sunset' || engine.getLightingMode?.() === 'night',
           brakeTemp: pv.brakeTemp,
           exhaustFlash: pv.exhaustFlash,
           boosting: Boolean(pv.boosting),
@@ -1391,7 +1395,16 @@ async function bootstrap() {
           engine.camera.updateProjectionMatrix();
         }
         if (camShowcase === 'overhead') {
-          if (circuit?.preset?.hasDaytonaComplex) {
+          if (circuit?.preset?.hasHyderabadOrr) {
+            engine.setFogDensityOverride?.(0);
+            engine.camera.near = 10;
+            engine.camera.far = Math.max(engine.camera.far, 4600);
+            engine.camera.fov = 60;
+            engine.camera.updateProjectionMatrix();
+            engine.camera.position.set(10, 1850, 12);
+            engine.camera.lookAt(10, 0, 12);
+          } else if (circuit?.preset?.hasDaytonaComplex) {
+            engine.setFogDensityOverride?.(null);
             if (engine.camera.far < 1800) {
               engine.camera.far = 1800;
             }
@@ -1400,11 +1413,47 @@ async function bootstrap() {
             engine.camera.position.set(25, 760, -268);
             engine.camera.lookAt(25, 0, -268);
           } else {
+            engine.setFogDensityOverride?.(null);
             engine.camera.fov = 58;
             engine.camera.updateProjectionMatrix();
             engine.camera.position.set(0, 445, -42);
             engine.camera.lookAt(-4, 0, -48);
           }
+        } else if (camShowcase === 'west') {
+          engine.setFogDensityOverride?.(0.00018);
+          engine.camera.far = Math.max(engine.camera.far, 3600);
+          engine.camera.fov = 56;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(-1080, 210, -240);
+          engine.camera.lookAt(-520, 18, -120);
+        } else if (camShowcase === 'hitec') {
+          engine.setFogDensityOverride?.(0.00018);
+          engine.camera.far = Math.max(engine.camera.far, 3600);
+          engine.camera.fov = 54;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(-660, 132, -32);
+          engine.camera.lookAt(-420, 34, -240);
+        } else if (camShowcase === 'north') {
+          engine.setFogDensityOverride?.(0.00018);
+          engine.camera.far = Math.max(engine.camera.far, 3600);
+          engine.camera.fov = 56;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(-180, 165, -720);
+          engine.camera.lookAt(240, 8, -1040);
+        } else if (camShowcase === 'east') {
+          engine.setFogDensityOverride?.(0.00018);
+          engine.camera.far = Math.max(engine.camera.far, 3600);
+          engine.camera.fov = 56;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(760, 175, -160);
+          engine.camera.lookAt(1100, 10, -280);
+        } else if (camShowcase === 'south') {
+          engine.setFogDensityOverride?.(0.00018);
+          engine.camera.far = Math.max(engine.camera.far, 3600);
+          engine.camera.fov = 58;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(-340, 185, 1180);
+          engine.camera.lookAt(40, 12, 660);
         } else if (camShowcase === 'stadium') {
           engine.camera.position.set(-134, 24, 2);
           engine.camera.lookAt(-186, 2, 46);
@@ -1423,9 +1472,11 @@ async function bootstrap() {
           engine.camera.lookAt(lookX, 0.8, lookZ);
         }
       } else if (hud.menuCameraMode === 'overhead') {
-        const overheadFocus = circuit?.preset?.hasDaytonaComplex
-          ? { x: 40, z: -300, radius: 260, height: 420 }
-          : null;
+        const overheadFocus = circuit?.preset?.hasHyderabadOrr
+          ? { x: 20, z: 0, radius: 520, height: 1420 }
+          : circuit?.preset?.hasDaytonaComplex
+            ? { x: 40, z: -300, radius: 260, height: 420 }
+            : null;
         cameraRig.updateMenuOverhead(elapsed, overheadFocus);
       } else {
         const isMob = Boolean(hud.isMobileUi);
@@ -1515,7 +1566,7 @@ async function bootstrap() {
 
     const tCar0 = performance.now();
     const interpAlpha = spStep.interpAlpha;
-    const isSunset = engine.getLightingMode?.() === 'sunset';
+    const isSunset = engine.getLightingMode?.() === 'sunset' || engine.getLightingMode?.() === 'night';
     for (const r of racers) {
       const rv = r.vehicle;
       rv.getInterpolatedPose(interpAlpha, _pos, _quat);

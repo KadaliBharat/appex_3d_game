@@ -311,18 +311,20 @@ export async function createPhysicsWorld(circuit, opts = {}) {
     }
   }
 
-  const staticStructures = circuit.preset?.hasDaytonaComplex
-    ? [
-        [28, 1.4, -724.8, 82, 1.6, 0.45],     // Daytona concrete Pit Dividing Wall
-        [28, 3.0, -695.0, 82, 3.0, 8.2],      // Daytona 10-Bay Pit & Garage Complex
-        [128, 8.0, -691.0, 7, 8.0, 5.5],      // Daytona Race Control & Scoring Tower
-        [25, 5.0, -772.0, 125, 5.0, 12.0],    // Tri-Oval Frontstretch Mega Grandstands
-      ]
-    : [
-        [5, 1.4, 119.2, 71, 1.6, 0.45],
-        [4, 3.0, 144.0, 74, 3.0, 8.0],
-        [-84, 8.0, 146.0, 7, 8.0, 5.5],
-      ];
+  const staticStructures = circuit.preset?.hasHyderabadOrr
+    ? []
+    : circuit.preset?.hasDaytonaComplex
+      ? [
+          [28, 1.4, -724.8, 82, 1.6, 0.45],     // Daytona concrete Pit Dividing Wall
+          [28, 3.0, -695.0, 82, 3.0, 8.2],      // Daytona 10-Bay Pit & Garage Complex
+          [128, 8.0, -691.0, 7, 8.0, 5.5],      // Daytona Race Control & Scoring Tower
+          [25, 5.0, -772.0, 125, 5.0, 12.0],    // Tri-Oval Frontstretch Mega Grandstands
+        ]
+      : [
+          [5, 1.4, 119.2, 71, 1.6, 0.45],
+          [4, 3.0, 144.0, 74, 3.0, 8.0],
+          [-84, 8.0, 146.0, 7, 8.0, 5.5],
+        ];
   if (circuit.preset?.hasStadiumBowl) {
     staticStructures.push(
       [-6, 4.0, 68.0, 61, 4.0, 11.0],

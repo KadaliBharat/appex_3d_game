@@ -489,7 +489,7 @@ test('Geometry Quality & Visual-Collider Parity: valid finite coordinates, non-d
     const circuit = buildCircuitCoreData(preset.id);
     const meshes = [
       ['asphalt', circuit.asphaltGeo],
-      ['pitlane', circuit.pitLaneGeo],
+      ...(preset.hasHyderabadOrr ? [] : [['pitlane', circuit.pitLaneGeo]]),
       ['shoulder', circuit.shoulderGeo],
       ['kerb', circuit.kerbGeo],
       ['runoff_green', circuit.greenRunoffGeo],

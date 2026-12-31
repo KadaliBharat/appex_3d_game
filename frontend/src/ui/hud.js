@@ -154,7 +154,7 @@ export class GameHUD {
               <span class="mob-brand-mark" aria-hidden="true">A</span>
               <span class="mob-brand-copy">
                 <strong>APEX 3D</strong>
-                <small id="mob-track-name">${this.selectedTrackId === 'daytona-road-course' ? 'DAYTONA 24H' : 'GP CIRCUIT'}</small>
+                <small id="mob-track-name">${this.selectedTrackId === 'hyderabad-orr' ? 'HYD ORR' : this.selectedTrackId === 'daytona-road-course' ? 'DAYTONA 24H' : 'GP CIRCUIT'}</small>
               </span>
             </div>
             <div class="mob-garage-actions">
@@ -180,7 +180,7 @@ export class GameHUD {
                   ${TRACK_PRESETS.map(
                     (t) => `
                     <button type="button" class="mob-seg-btn ${t.id === this.selectedTrackId ? 'active' : ''}" data-track-id="${t.id}">
-                      ${t.id === 'daytona-road-course' ? 'DAYTONA' : 'GP'}
+                      ${t.id === 'hyderabad-orr' ? 'HYD ORR' : t.id === 'daytona-road-course' ? 'DAYTONA' : 'GP'}
                     </button>`
                   ).join('')}
                 </div>
@@ -836,12 +836,12 @@ export class GameHUD {
   _syncMobileSummary() {
     const el = document.getElementById('mob-settings-summary');
     if (!el) return;
-    const trackTxt = this.selectedTrackId === 'daytona-road-course' ? 'DAY' : 'GP';
+    const trackTxt = this.selectedTrackId === 'hyderabad-orr' ? 'HYD' : this.selectedTrackId === 'daytona-road-course' ? 'DAY' : 'GP';
     const qualMap = { auto: 'AUTO', low: 'LOW', medium: 'MED', high: 'HI', ultra: 'ULT' };
     const qTxt = qualMap[this.selectedQuality] || String(this.selectedQuality || 'AUTO').toUpperCase();
     el.textContent = `${trackTxt} · ${this.selectedLaps}L · ${qTxt}`;
     const mobTrack = document.getElementById('mob-track-name');
-    if (mobTrack) mobTrack.textContent = this.selectedTrackId === 'daytona-road-course' ? 'DAYTONA 24H' : 'GP CIRCUIT';
+    if (mobTrack) mobTrack.textContent = this.selectedTrackId === 'hyderabad-orr' ? 'HYD ORR' : this.selectedTrackId === 'daytona-road-course' ? 'DAYTONA 24H' : 'GP CIRCUIT';
   }
 
   _bindEvents() {
@@ -969,10 +969,12 @@ export class GameHUD {
     });
 
     document.getElementById('btn-lighting')?.addEventListener('click', (e) => {
-      this.selectedLighting = this.selectedLighting === 'daylight' ? 'sunset' : 'daylight';
-      e.currentTarget.textContent = this.selectedLighting.toUpperCase();
-      e.currentTarget.classList.toggle('active', this.selectedLighting === 'sunset');
-      this.callbacks.onLightingChange?.(this.selectedLighting);
+      const order = ['daylight', 'sunset', 'night'];
+      const next = order[(order.indexOf(this.selectedLighting) + 1) % order.length];
+      this.selectedLighting = next;
+      e.currentTarget.textContent = next.toUpperCase();
+      e.currentTarget.classList.toggle('active', next !== 'daylight');
+      this.callbacks.onLightingChange?.(next);
     });
 
     document.getElementById('btn-tc')?.addEventListener('click', () => {
@@ -1111,10 +1113,12 @@ export class GameHUD {
     });
 
     document.getElementById('btn-mob-light')?.addEventListener('click', (e) => {
-      this.selectedLighting = this.selectedLighting === 'daylight' ? 'sunset' : 'daylight';
-      e.currentTarget.textContent = this.selectedLighting === 'sunset' ? 'SUN' : 'DAY';
-      e.currentTarget.classList.toggle('active', this.selectedLighting === 'sunset');
-      this.callbacks.onLightingChange?.(this.selectedLighting);
+      const order = ['daylight', 'sunset', 'night'];
+      const next = order[(order.indexOf(this.selectedLighting) + 1) % order.length];
+      this.selectedLighting = next;
+      e.currentTarget.textContent = next === 'night' ? 'NGT' : next === 'sunset' ? 'SUN' : 'DAY';
+      e.currentTarget.classList.toggle('active', next !== 'daylight');
+      this.callbacks.onLightingChange?.(next);
     });
 
     document.getElementById('btn-mob-mute')?.addEventListener('click', () => {

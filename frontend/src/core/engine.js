@@ -190,6 +190,20 @@ export const LIGHTING_THEMES = Object.freeze({
     hemiIntensity: 0.56,
     exposure: 1.08,
   },
+  night: {
+    label: 'NIGHT',
+    topColor: 0x050914,
+    horizonColor: 0x162442,
+    groundColor: 0x090c14,
+    sunColor: 0x9ab8f0,
+    fogColor: 0x0f1a30,
+    sunDir: [0.32, 0.58, -0.52],
+    sunIntensity: 0.85,
+    hemiSky: 0x2c4675,
+    hemiGround: 0x1b1c26,
+    hemiIntensity: 0.62,
+    exposure: 1.12,
+  },
 });
 
 function createFallbackSkyDome() {
@@ -209,7 +223,7 @@ function createFallbackSkyDome() {
       varying vec3 vDir;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        vDir = normalize(wp.xyz);
+        vDir = normalize(position);
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -513,6 +527,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   // Illuminated afternoon sun casting crisp stadium & car shadows without darkening pit grid
   let currentLighting = 'daylight';
   let hasHdrBg = false;
+  let fogDensityOverride = null;
   const postEffects = createPostEffectsPipeline(renderer);
   let activeFeatureFlags = resolveFeatureFlags(currentQuality, gpuClass, adaptiveTier);
 
@@ -619,9 +634,19 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     sky.uniforms.uSunColor.value.setHex(theme.sunColor);
     sky.uniforms.uSunDir.value.copy(sunDir);
 
-    // Use sculpted horizon/sunset gradient dome when Sunset mode is active; HDR sky when Daylight
-    sky.mesh.visible = currentLighting === 'sunset' || !hasHdrBg;
-    scene.environmentIntensity = preset.envIntensity * (currentLighting === 'sunset' ? 0.68 : 1.0);
+    // Use sculpted horizon/night/sunset gradient dome when non-daylight mode is active; HDR sky when Daylight
+    const isNonDaylight = currentLighting === 'sunset' || currentLighting === 'night';
+    const envMult = currentLighting === 'night' ? 0.16 : currentLighting === 'sunset' ? 0.62 : 1.0;
+    sky.mesh.visible = isNonDaylight || !hasHdrBg;
+    scene.background =
+      currentLighting === 'night'
+        ? new THREE.Color(theme.topColor)
+        : currentLighting === 'sunset'
+          ? new THREE.Color(theme.fogColor)
+          : hasHdrBg && hdrTextureRef
+            ? hdrTextureRef
+            : null;
+    scene.environmentIntensity = preset.envIntensity * envMult;
     updateSunTarget(lastShadowX, lastShadowZ);
     shadowDirty = true;
     return currentLighting;
@@ -640,12 +665,17 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
       hdrTextureRef = hdrTexture;
 
       scene.environment = hdrRT.texture;
-      scene.background = hdrTexture;
       hasHdrBg = true;
-      scene.environmentIntensity = preset.envIntensity * (currentLighting === 'sunset' ? 0.68 : 1.0);
-
-      // Keep gradient sky visible during Sunset mode; use HDR background in Daylight mode
-      sky.mesh.visible = currentLighting === 'sunset';
+      const envMult = currentLighting === 'night' ? 0.16 : currentLighting === 'sunset' ? 0.62 : 1.0;
+      scene.environmentIntensity = preset.envIntensity * envMult;
+      if (currentLighting === 'daylight') {
+        scene.background = hdrTexture;
+        sky.mesh.visible = false;
+      } else {
+        const activeTheme = LIGHTING_THEMES[currentLighting] || LIGHTING_THEMES.sunset;
+        scene.background = new THREE.Color(currentLighting === 'night' ? activeTheme.topColor : activeTheme.fogColor);
+        sky.mesh.visible = true;
+      }
       return true;
     } catch (err) {
       console.warn('HDRI load fallback to procedural sky:', err);
@@ -692,8 +722,9 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
           : currentQuality === 'auto' && gpuClass === 'dedicated' && adaptiveTier === 0
             ? 1536
             : preset.shadowSize || 768;
-    scene.environmentIntensity = preset.envIntensity * (currentLighting === 'sunset' ? 0.68 : 1.0);
-    scene.fog.density = preset.fogDensity;
+    const envMult = currentLighting === 'night' ? 0.16 : currentLighting === 'sunset' ? 0.62 : 1.0;
+    scene.environmentIntensity = preset.envIntensity * envMult;
+    scene.fog.density = fogDensityOverride ?? preset.fogDensity;
     if (camera.far !== effFar) {
       camera.far = effFar;
       camera.updateProjectionMatrix();
@@ -948,6 +979,10 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     sunLight,
     loadEnvironmentHDRI,
     setLightingMode,
+    setFogDensityOverride(density = null) {
+      fogDensityOverride = typeof density === 'number' && Number.isFinite(density) ? Math.max(0, density) : null;
+      if (scene.fog) scene.fog.density = fogDensityOverride ?? preset.fogDensity;
+    },
     getLightingMode() {
       return currentLighting;
     },
@@ -1085,6 +1120,14 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
             lastCubeZ = reflectRoot.position.z;
             if (reflectRoot.quaternion) lastCubeQuat.copy(reflectRoot.quaternion);
           }
+        }
+      }
+
+      if (sky.mesh.visible) {
+        sky.mesh.position.copy(camera.position);
+        const skyScale = Math.max(1, (camera.far * 0.72) / 620);
+        if (Math.abs(sky.mesh.scale.x - skyScale) > 0.05) {
+          sky.mesh.scale.setScalar(skyScale);
         }
       }
 

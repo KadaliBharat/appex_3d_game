@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HYDERABAD_ORR_PRESET } from './hyderabadOrrData.js';
 
 export const ROAD_HALF_WIDTH = 7.6;
 export const BARRIER_HALF_WIDTH = 11.6;
@@ -127,6 +128,7 @@ export const TRACK_PRESETS = [
       [0.86, 'EAST BANKED BOWL'],
     ],
   },
+  HYDERABAD_ORR_PRESET,
 ];
 
 export function getTrackPreset(trackId) {
@@ -265,6 +267,17 @@ const DAYTONA_TERRACE_PADS = [
 ];
 
 export function sampleTerrainHillHeight(x, z, minTrackDist, trackY, hillAmplitude = 1.0, extraMask = {}) {
+  if (extraMask.hasHyderabadOrr) {
+    if (minTrackDist <= 22.0) return trackY - 0.55;
+    const blend = Math.min(1, (minTrackDist - 22.0) / 48);
+    const smooth = blend * blend * (3 - 2 * blend);
+    // Gentle Deccan plateau kept below water bodies (lakes at y=0.42, airport at y=0.44)
+    const undul =
+      Math.sin(x * 0.0042 + 0.4) * Math.cos(z * 0.004 - 0.3) * 0.22 +
+      Math.sin((x + z) * 0.0075) * 0.10;
+    const rim = Math.max(0, Math.hypot(x * 0.88, z) - 1310) * 0.04;
+    return (trackY - 0.55) * (1 - smooth) + (-0.28 + undul + Math.min(18, rim)) * smooth;
+  }
   const flatCutoff = extraMask.isApron ? 0 : 22.0;
   let baseH;
   if (extraMask.isApron || minTrackDist <= flatCutoff) {
@@ -306,7 +319,8 @@ export function sampleTerrainHillHeight(x, z, minTrackDist, trackY, hillAmplitud
   return baseH;
 }
 
-function isFlatPitOrBowlZone(x, z, hasStadiumBowl, hasDaytonaComplex = false) {
+function isFlatPitOrBowlZone(x, z, hasStadiumBowl, hasDaytonaComplex = false, hasHyderabadOrr = false) {
+  if (hasHyderabadOrr) return false;
   if (hasDaytonaComplex) {
     // Daytona Frontstretch Pit & Garage Apron + Mega Grandstand Pad (Z = -796..-668)
     if (x > -145 && x < 190 && z > -796 && z < -668) return true;
@@ -361,13 +375,16 @@ function buildSegmentSpatialGrid(samples, cell = 24) {
 }
 
 function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
-  const sizeX = 2100;
-  const sizeZ = 1660;
-  const segsX = 180;
-  const segsZ = 144;
+  const isHyderabad = Boolean(preset?.hasHyderabadOrr);
+  const sizeX = isHyderabad ? 3400 : 2100;
+  const sizeZ = isHyderabad ? 3000 : 1660;
+  const segsX = isHyderabad ? 176 : 180;
+  const segsZ = isHyderabad ? 156 : 144;
+  const centerX = isHyderabad ? 40 : 40;
+  const centerZ = isHyderabad ? 10 : -300;
   const baseGeo = new THREE.PlaneGeometry(sizeX, sizeZ, segsX, segsZ);
   baseGeo.rotateX(-Math.PI / 2);
-  baseGeo.translate(40, 0, -300);
+  baseGeo.translate(centerX, 0, centerZ);
 
   const basePos = baseGeo.attributes.position;
   const baseIdx = baseGeo.index;
@@ -444,9 +461,12 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
     let bestPitD2 = Infinity;
     let bestPitY = 0;
     const pb = preset?.pitWallBounds;
-    const inPitSearch = pb
-      ? x > pb.blendXMin - 20 && x < pb.blendXMax + 20 && z > pb.blendZMin - 15 && z < pb.blendZMax + 15
-      : x > -145 && x < 155 && z > 96 && z < 142;
+    const isHyd = Boolean(preset?.hasHyderabadOrr);
+    const inPitSearch = isHyd
+      ? false
+      : pb
+        ? x > pb.blendXMin - 20 && x < pb.blendXMax + 20 && z > pb.blendZMin - 15 && z < pb.blendZMax + 15
+        : x > -145 && x < 155 && z > 96 && z < 142;
     if (pitSamples && inPitSearch) {
       for (let k = 0; k < pitSamples.length - 1; k += 1) {
         const p0 = pitSamples[k].point;
@@ -489,15 +509,18 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
     vPitDist[i] = m.pitDist;
 
     const isDaytona = Boolean(preset?.hasDaytonaComplex);
-    const inApron = isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl, isDaytona);
-    let h = inApron
-      ? (isDaytona
-          ? (z > -475 && z < -90 && x > 115 && x < 470 ? -0.35 : -0.18)
-          : (z > 100 && z < 166 ? -0.18 : Math.max(-0.18, m.roadY - 0.28)))
-      : sampleTerrainHillHeight(x, z, Math.max(0, m.roadDist - Math.max(0, m.barrierHW - BARRIER_HALF_WIDTH)), m.roadY, hillAmp, {
-          hasStadiumBowl: preset.hasStadiumBowl,
-          hasDaytonaComplex: isDaytona,
-        });
+    const isHyd = Boolean(preset?.hasHyderabadOrr);
+    const inApron = isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl, isDaytona, isHyd);
+    let h = isHyd
+      ? sampleTerrainHillHeight(x, z, m.roadDist, m.roadY, hillAmp, { hasHyderabadOrr: true })
+      : inApron
+        ? (isDaytona
+            ? (z > -475 && z < -90 && x > 115 && x < 470 ? -0.35 : -0.18)
+            : (z > 100 && z < 166 ? -0.18 : Math.max(-0.18, m.roadY - 0.28)))
+        : sampleTerrainHillHeight(x, z, Math.max(0, m.roadDist - Math.max(0, m.barrierHW - BARRIER_HALF_WIDTH)), m.roadY, hillAmp, {
+            hasStadiumBowl: preset.hasStadiumBowl,
+            hasDaytonaComplex: isDaytona,
+          });
 
     // Depress coarse terrain vertices cleanly beneath asphalt cutouts and gently blend under banked embankments (zero 7m cliff steps or terrain spikes poking through)
     if (m.roadDist <= ROAD_HALF_WIDTH + 1.8) {
@@ -619,14 +642,16 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
         const sz = s.point.z + s.bankedRight.z * lat;
         const edgeY = s.point.y + s.bankedRight.y * (side * hw) - 0.025;
         const m = measureCorridor(sx, sz);
-        const hillY = isFlatPitOrBowlZone(sx, sz, preset.hasStadiumBowl, Boolean(preset?.hasDaytonaComplex))
-          ? (preset?.hasDaytonaComplex
-              ? (sz > -475 && sz < -90 && sx > 115 && sx < 470 ? -0.35 : -0.18)
-              : (sz > 100 && sz < 166 ? -0.18 : Math.max(-0.18, m.roadY - 0.28)))
-          : sampleTerrainHillHeight(sx, sz, Math.max(0, m.roadDist - Math.max(0, m.barrierHW - BARRIER_HALF_WIDTH)), m.roadY, hillAmp, {
-              hasStadiumBowl: preset.hasStadiumBowl,
-              hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex),
-            });
+        const hillY = preset?.hasHyderabadOrr
+          ? Math.max(-0.35, m.roadY - 0.55)
+          : isFlatPitOrBowlZone(sx, sz, preset.hasStadiumBowl, Boolean(preset?.hasDaytonaComplex))
+            ? (preset?.hasDaytonaComplex
+                ? (sz > -475 && sz < -90 && sx > 115 && sx < 470 ? -0.35 : -0.18)
+                : (sz > 100 && sz < 166 ? -0.18 : Math.max(-0.18, m.roadY - 0.28)))
+            : sampleTerrainHillHeight(sx, sz, Math.max(0, m.roadDist - Math.max(0, m.barrierHW - BARRIER_HALF_WIDTH)), m.roadY, hillAmp, {
+                hasStadiumBowl: preset.hasStadiumBowl,
+                hasDaytonaComplex: Boolean(preset?.hasDaytonaComplex),
+              });
         const tSlope = Math.max(0, Math.min(1, effOffset / Math.max(0.5, clampedMaxOffset)));
         const wSlope = tSlope * tSlope * (3 - 2 * tSlope);
         let sy = j === 0 ? edgeY : edgeY * (1 - wSlope) + hillY * wSlope;
@@ -830,17 +855,24 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
   const up = new THREE.Vector3(0, 1, 0);
 
   const isDaytona = Boolean(preset?.hasDaytonaComplex);
+  const isHyderabad = Boolean(preset?.hasHyderabadOrr);
   const pb = preset?.pitWallBounds;
   const isPointOnMainPitZone = (pt) =>
-    isDaytona
-      ? pt.z < pb.straightZMax && pt.z > pb.straightZMin && pt.x > pb.straightXMin && pt.x < pb.straightXMax
-      : pt.z > 96 && pt.x > -104 && pt.x < 108;
+    isHyderabad
+      ? false
+      : isDaytona
+        ? pt.z < pb.straightZMax && pt.z > pb.straightZMin && pt.x > pb.straightXMin && pt.x < pb.straightXMax
+        : pt.z > 96 && pt.x > -104 && pt.x < 108;
 
   const rawPoints = [];
   for (let i = 0; i < SAMPLES_COUNT; i += 1) {
     const pt = curve.getPointAt(i / SAMPLES_COUNT);
     // Keep main Start/Finish straight strictly flat Y=0 so grid boxes & pit wall align seamlessly
-    if (isDaytona) {
+    if (isHyderabad) {
+      if (pt.x < -580 && pt.z > -380 && pt.z < -40) {
+        pt.y = 0;
+      }
+    } else if (isDaytona) {
       if (pt.z < -724 && pt.x > -170 && pt.x < 210) {
         pt.y = 0;
       }
@@ -1089,13 +1121,22 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     const smooth = t * t * (3 - 2 * t);
     return 0.036 + (0.022 - 0.036) * smooth;
   };
-  for (let i = 0; i <= pitSegs; i += 1) {
-    const pt = pitCurve.getPointAt(i / pitSegs);
-    const tang = pitCurve.getTangentAt(i / pitSegs).setY(0).normalize();
-    const rVec = new THREE.Vector3().crossVectors(up, tang).normalize();
-    pitSamples.push({ point: pt, tangent: tang, right: rVec, yOffset: pitYOffsetAt(i) });
+  if (!isHyderabad) {
+    for (let i = 0; i <= pitSegs; i += 1) {
+      const pt = pitCurve.getPointAt(i / pitSegs);
+      const tang = pitCurve.getTangentAt(i / pitSegs).setY(0).normalize();
+      const rVec = new THREE.Vector3().crossVectors(up, tang).normalize();
+      pitSamples.push({ point: pt, tangent: tang, right: rVec, yOffset: pitYOffsetAt(i) });
+    }
   }
   const pitLaneGeo = (() => {
+    if (isHyderabad || pitSamples.length < 2) {
+      const empty = new THREE.BufferGeometry();
+      empty.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+      empty.setAttribute('uv', new THREE.Float32BufferAttribute([], 2));
+      empty.setIndex([]);
+      return empty;
+    }
     const pos = [];
     const uv = [];
     const idx = [];
@@ -1945,7 +1986,7 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
   function getTerrainOnlyHeightAt(x, z, hintIndex = -1) {
     const proj = projectOntoTrack(x, z, hintIndex);
     const minDist = Math.sqrt(proj.distSq);
-    if (isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl, isDaytona)) {
+    if (isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl, isDaytona, isHyderabad)) {
       return isDaytona
         ? (z > -475 && z < -90 && x > 115 && x < 470 ? -0.35 : -0.18)
         : (z > 100 && z < 166 ? -0.18 : Math.max(-0.18, proj.pointY - 0.28));
@@ -1964,7 +2005,7 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
       Math.max(0, minDist - Math.max(0, maxB - BARRIER_HALF_WIDTH)),
       proj.pointY,
       preset.hillAmplitude,
-      { hasStadiumBowl: preset.hasStadiumBowl, hasDaytonaComplex: isDaytona }
+      { hasStadiumBowl: preset.hasStadiumBowl, hasDaytonaComplex: isDaytona, hasHyderabadOrr: isHyderabad }
     );
     if (minDist <= ROAD_HALF_WIDTH + 1.8) {
       h = Math.min(h, lowEdge - 0.68);
@@ -1981,7 +2022,7 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     if (info.surface !== 'grass' || info.absLat <= info.barrierHW) {
       return info.surfaceY;
     }
-    if (isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl, isDaytona)) {
+    if (isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl, isDaytona, isHyderabad)) {
       return isDaytona
         ? (z > -475 && z < -90 && x > 115 && x < 470 ? -0.32 : -0.06)
         : (z > 100 && z < 166 ? -0.06 : Math.max(-0.06, info.trackY - 0.08));

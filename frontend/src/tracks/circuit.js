@@ -18,6 +18,7 @@ import {
 } from './pbrTextures.js';
 import { buildStadiumAndCrowds } from './stadiumCrowd.js';
 import { buildLandscapeScenery, buildSafetyInfrastructure } from './environmentScenery.js';
+import { buildHyderabadOrrCircuit } from './hyderabadOrr.js';
 
 export { TRACK_PRESETS, getTrackPreset, buildCircuitCoreData };
 
@@ -283,6 +284,10 @@ function buildTunnels(group, samples, tunnelSegments, pbr) {
  * GPU-animated crowds, catch fencing, tunnels, and varied terrain scenery.
  */
 export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit', options = {}) {
+  const maybePreset = getTrackPreset(trackId);
+  if (maybePreset?.hasHyderabadOrr) {
+    return buildHyderabadOrrCircuit(scene, pbrTextures, maybePreset, options);
+  }
   const group = new THREE.Group();
   scene.add(group);
   const useTerrainNormalMap = !options?.isIntegratedGpu;

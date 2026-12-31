@@ -119,11 +119,11 @@ test('transmission gear & RPM scale smoothly across speed bands', () => {
   assert.equal(rev.gear, 'R');
 });
 
-test('GP Circuit and Daytona presets build closed splines, grid slots, and ordered checkpoints cleanly', () => {
-  assert.equal(TRACK_PRESETS.length, 2);
+test('GP Circuit, Daytona, and Hyderabad ORR presets build closed splines, grid slots, and ordered checkpoints cleanly', () => {
+  assert.equal(TRACK_PRESETS.length, 3);
   assert.deepEqual(
     TRACK_PRESETS.map((t) => t.id),
-    ['gp-circuit', 'daytona-road-course']
+    ['gp-circuit', 'daytona-road-course', 'hyderabad-orr']
   );
   for (const preset of TRACK_PRESETS) {
     const core = buildCircuitCoreData(preset.id);
