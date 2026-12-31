@@ -939,7 +939,23 @@ async function bootstrap() {
     onMuteToggle() {
       hud.setMuteLabel(audio.toggleMute());
     },
+    onInputMethodChange(method) {
+      hud.setInputMethod?.(method);
+    },
+    onGamepadChange({ connected, id }) {
+      hud.setGamepadStatus?.({ connected, id });
+      if (raceManager?.state === RACE_STATES.RACING || raceManager?.state === RACE_STATES.COUNTDOWN) {
+        hud.showLapToast(connected ? `GAMEPAD CONNECTED${id ? ` — ${id.slice(0, 22)}` : ''}` : 'GAMEPAD DISCONNECTED');
+      }
+    },
   });
+  hud.bindTouchControls?.(input);
+  const autoTouch =
+    Boolean(engine.getGpuCapabilities?.().isMobile) ||
+    (typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)')?.matches));
+  if (autoTouch) {
+    hud.setTouchControlsVisible?.(true);
+  }
 
   window.addEventListener('resize', () => engine.handleResize());
 

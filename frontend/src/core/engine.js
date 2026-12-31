@@ -239,6 +239,34 @@ function createFallbackSkyDome() {
  * Core WebGL2 rendering engine with equirectangular .hdr sky IBL reflections,
  * ACES Filmic tone mapping, player-centered PCFSoftShadowMap, and runtime quality presets.
  */
+export function detectDeviceClass({ userAgent = '', maxTouchPoints = 0, screenWidth = 1280, screenHeight = 800, coarsePointer = false } = {}) {
+  const ua = String(userAgent || '');
+  const minDim = Math.min(Number(screenWidth) || 0, Number(screenHeight) || 0);
+  const maxDim = Math.max(Number(screenWidth) || 0, Number(screenHeight) || 0);
+  const isPhoneUA = /iPhone|iPod|Android.*Mobile|Windows Phone|BlackBerry|Mobile/i.test(ua);
+  const isTabletUA = /iPad|Android(?!.*Mobile)|Tablet/i.test(ua);
+  const isTouchOnly = Boolean(coarsePointer) && maxTouchPoints > 0;
+  if (isPhoneUA || (isTouchOnly && minDim > 0 && minDim <= 540 && maxDim <= 960)) {
+    return 'mobile_phone';
+  }
+  if (isTabletUA || (isTouchOnly && minDim > 540 && minDim <= 1024)) {
+    return 'mobile_tablet';
+  }
+  return 'desktop';
+}
+
+function getRuntimeDeviceClass() {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return 'desktop';
+  const coarsePointer = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+  return detectDeviceClass({
+    userAgent: navigator.userAgent || '',
+    maxTouchPoints: navigator.maxTouchPoints || 0,
+    screenWidth: window.innerWidth || window.screen?.width || 1280,
+    screenHeight: window.innerHeight || window.screen?.height || 800,
+    coarsePointer,
+  });
+}
+
 export function classifyGpuRenderer(rendererString = '', limits = {}) {
   const ren = String(rendererString || '').trim();
   const maxTex = Number(limits.maxTextureSize || 0);
@@ -257,6 +285,15 @@ export function classifyGpuRenderer(rendererString = '', limits = {}) {
     .trim();
   if (!shortName) shortName = 'Unknown GPU';
   if (shortName.length > 34) shortName = `${shortName.slice(0, 31)}...`;
+
+  const isMobileHighGpu = /Adreno\s*\(TM\)\s*7\d{2}|Apple\s*A1[6-9]\s*GPU/i.test(ren);
+  const isMobileGpu = /Adreno|Mali-|PowerVR|Maleoon|Xclipse|Immortalis/i.test(ren);
+  if (isMobileHighGpu) {
+    return { gpuClass: 'integrated_capable', hardwareAccelerated: true, shortName };
+  }
+  if (isMobileGpu) {
+    return { gpuClass: 'integrated_entry', hardwareAccelerated: true, shortName };
+  }
 
   const isIntelArcIGpu = /Intel.*Arc(?:\(TM\))?\s*(?:1[34]\d[VT]|Graphics)/i.test(ren);
   const isIntelArcDiscrete = /Intel.*Arc(?:\(TM\))?\s*[AB]\d{3}/i.test(ren) && !isIntelArcIGpu;
@@ -387,12 +424,14 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   let currentQuality = QUALITY_PRESETS[initialQuality] ? initialQuality : 'auto';
   let preset = QUALITY_PRESETS[currentQuality];
   const gpuProfile = probeGpuCapabilities();
+  const deviceClass = getRuntimeDeviceClass();
+  const isMobile = deviceClass !== 'desktop';
   const gpuClass = gpuProfile.gpuClass;
   const isDedicatedGpu = gpuClass === 'dedicated' || gpuClass === 'dedicated_ultra';
-  const lowBandwidthGpu = !isDedicatedGpu;
+  const lowBandwidthGpu = !isDedicatedGpu || isMobile;
   const aaParam = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('aa') : null;
   const useAntialias =
-    aaParam === '0' ? false : aaParam === '1' ? true : currentQuality === 'high' || currentQuality === 'ultra' ? true : currentQuality !== 'low' && isDedicatedGpu;
+    aaParam === '0' ? false : aaParam === '1' ? true : currentQuality === 'high' || currentQuality === 'ultra' ? true : currentQuality !== 'low' && isDedicatedGpu && !isMobile;
   let contextLost = false;
   let hdrTextureRef = null;
   let adaptiveTier = 0;
@@ -416,6 +455,8 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
   const resolveTargetDpr = () => {
     const rawDpr = window.devicePixelRatio || 1;
     if (currentQuality === 'auto') {
+      if (deviceClass === 'mobile_phone') return Math.min(rawDpr, 1.0, Math.max(0.75, 0.78));
+      if (deviceClass === 'mobile_tablet') return Math.min(rawDpr, 1.0);
       // Dedicated Ultra GPUs get full HiDPI up to 2.0x; integrated GPUs keep static scaled DPR so DXGI never reallocates SwapChain mid-race
       const cap =
         gpuClass === 'integrated_entry'
@@ -427,10 +468,12 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
               : 1.5;
       return Math.min(rawDpr, cap);
     }
+    if (deviceClass === 'mobile_phone') return Math.min(rawDpr, Math.min(1.25, preset.maxDpr));
     return Math.min(rawDpr, preset.maxDpr);
   };
   const resolveShadowsEnabled = () => {
     if (!preset.shadows) return false;
+    if (currentQuality === 'auto' && deviceClass === 'mobile_phone') return false;
     // Entry-level integrated GPUs (Intel UHD/HD) skip real-time shadow-map passes in AUTO to prevent 90-140ms Present stalls; baked car contact shadows stay active.
     if (currentQuality === 'auto' && gpuClass === 'integrated_entry') return false;
     return true;
@@ -625,17 +668,21 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
     const shadowsEnabled = resolveShadowsEnabled();
     const effFar =
       currentQuality === 'auto'
-        ? gpuClass === 'dedicated_ultra' && adaptiveTier === 0
-          ? 1450
-          : gpuClass === 'dedicated' && adaptiveTier === 0
-            ? 1150
-            : adaptiveTier >= 3
-              ? 560
-              : adaptiveTier === 2
-                ? 640
-                : adaptiveTier === 1
-                  ? 700
-                  : preset.cameraFar
+        ? deviceClass === 'mobile_phone'
+          ? 560
+          : deviceClass === 'mobile_tablet'
+            ? 640
+            : gpuClass === 'dedicated_ultra' && adaptiveTier === 0
+              ? 1450
+              : gpuClass === 'dedicated' && adaptiveTier === 0
+                ? 1150
+                : adaptiveTier >= 3
+                  ? 560
+                  : adaptiveTier === 2
+                    ? 640
+                    : adaptiveTier === 1
+                      ? 700
+                      : preset.cameraFar
         : preset.cameraFar;
     const effShadowSize =
       currentQuality === 'high' && lowBandwidthGpu
@@ -1088,6 +1135,8 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
         effectiveTier,
         adaptiveTier,
         gpuClass,
+        deviceClass,
+        isMobile,
         gpuRenderer: gpuProfile.gpuRenderer,
         shortGpuName: gpuProfile.shortName,
         hardwareAccelerated: gpuProfile.hardwareAccelerated,
@@ -1099,7 +1148,7 @@ export function createRenderEngine(canvas, initialQuality = 'auto') {
       };
     },
     getGpuCapabilities() {
-      return { ...gpuProfile };
+      return { ...gpuProfile, deviceClass, isMobile };
     },
     isIntegratedGpu() {
       return lowBandwidthGpu;

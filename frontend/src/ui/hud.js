@@ -41,6 +41,9 @@ export class GameHUD {
     this.menuCameraMode = 'showroom';
     this.fpsVisible = false;
     this.fullMapVisible = false;
+    this.touchControlsVisible = false;
+    this.gamepadConnected = false;
+    this.activeInputMethod = 'keyboard';
     this.minimapBounds = null;
     this.toastTimer = 0;
     this._uiRedrawAcc = 0;
@@ -112,6 +115,8 @@ export class GameHUD {
           <button id="btn-tc" class="chip-btn" type="button">TC ON</button>
           <button id="btn-lights" class="chip-btn active" type="button" title="Toggle Headlights (L)">LIGHTS ON</button>
           <button id="btn-mute" class="chip-btn" type="button">AUDIO ON</button>
+          <button id="btn-touch-toggle" class="chip-btn" type="button" title="Toggle On-Screen Touch Controls">TOUCH</button>
+          <span id="input-chip" class="status-chip input-chip" title="Active Control Method">KB</span>
           <span id="quality-chip" class="status-chip">AUTO</span>
           <span id="cam-chip" class="status-chip">CHASE CAM</span>
           <button id="btn-perf" class="chip-btn" type="button" title="Toggle Performance Diagnostics (F)">PERF</button>
@@ -371,6 +376,29 @@ export class GameHUD {
           </div>
         </div>
 
+        <div id="rotate-nudge" class="rotate-nudge">↻ Rotate phone to landscape for best racing view</div>
+
+        <div id="touch-controls" class="touch-controls" aria-label="Touch Driving Controls">
+          <div class="touch-cluster touch-cluster-left">
+            <button type="button" class="touch-btn touch-steer" data-touch="left" aria-label="Steer Left">◀</button>
+            <button type="button" class="touch-btn touch-steer" data-touch="right" aria-label="Steer Right">▶</button>
+          </div>
+          <div class="touch-utility-row">
+            <button type="button" class="touch-btn touch-util" id="btn-touch-cam" aria-label="Switch Camera">CAM</button>
+            <button type="button" class="touch-btn touch-util" data-touch="lookBack" aria-label="Look Back">BACK</button>
+          </div>
+          <div class="touch-cluster touch-cluster-right">
+            <div class="touch-secondary-row">
+              <button type="button" class="touch-btn touch-action touch-nitro" data-touch="nitro" aria-label="Nitro Boost">NITRO</button>
+              <button type="button" class="touch-btn touch-action touch-hb" data-touch="handbrake" aria-label="Handbrake">HB</button>
+            </div>
+            <div class="touch-pedal-row">
+              <button type="button" class="touch-btn touch-pedal touch-brake" data-touch="brake" aria-label="Brake or Reverse">BRK</button>
+              <button type="button" class="touch-btn touch-pedal touch-gas" data-touch="accel" aria-label="Accelerate">GAS</button>
+            </div>
+          </div>
+        </div>
+
         <div class="controls-bar">
           <span><kbd>W/S</kbd> THROTTLE/BRAKE</span>
           <span><kbd>A/D</kbd> STEER</span>
@@ -424,8 +452,9 @@ export class GameHUD {
       </div>
 
       <div id="results-modal" class="modal-overlay hidden">
-        <div class="modal-card">
+        <div class="modal-card results-card">
           <h2 id="results-title">CHECKERED FLAG</h2>
+          <div class="results-table-wrap">
           <table class="results-table">
             <thead>
               <tr>
@@ -438,6 +467,7 @@ export class GameHUD {
             </thead>
             <tbody id="results-body"></tbody>
           </table>
+          </div>
           <div class="modal-actions">
             <button id="btn-race-again" class="btn-enter" style="margin-top:0" type="button">RACE AGAIN</button>
             <button id="btn-results-garage" class="btn-secondary" type="button">GARAGE MENU</button>
@@ -588,6 +618,10 @@ export class GameHUD {
 
     document.getElementById('btn-perf')?.addEventListener('click', () => {
       this.toggleFps();
+    });
+
+    document.getElementById('btn-touch-toggle')?.addEventListener('click', () => {
+      this.setTouchControlsVisible(!this.touchControlsVisible);
     });
 
     const bindVolSlider = (inputId, labelId, key) => {
@@ -902,6 +936,74 @@ export class GameHUD {
     this.fpsVisible = forceState !== undefined ? Boolean(forceState) : !this.fpsVisible;
     document.getElementById('fps-chip')?.classList.toggle('hidden', !this.fpsVisible);
     document.getElementById('btn-perf')?.classList.toggle('active', this.fpsVisible);
+  }
+
+  setTouchControlsVisible(visible) {
+    this.touchControlsVisible = Boolean(visible);
+    document.body?.classList?.toggle('show-touch', this.touchControlsVisible);
+    document.getElementById('btn-touch-toggle')?.classList.toggle('active', this.touchControlsVisible);
+  }
+
+  setInputMethod(method) {
+    this.activeInputMethod = method || 'keyboard';
+    const el = document.getElementById('input-chip');
+    if (!el) return;
+    const label = this.activeInputMethod === 'gamepad' ? 'PAD' : this.activeInputMethod === 'touch' ? 'TOUCH' : 'KB';
+    el.textContent = label;
+    el.classList.toggle('pad-connected', this.gamepadConnected);
+  }
+
+  setGamepadStatus({ connected = false, id = '' } = {}) {
+    this.gamepadConnected = Boolean(connected);
+    const el = document.getElementById('input-chip');
+    if (el) {
+      el.classList.toggle('pad-connected', this.gamepadConnected);
+      el.title = this.gamepadConnected ? `Gamepad Connected: ${id || 'Controller'}` : 'Active Control Method';
+      if (this.gamepadConnected && this.activeInputMethod !== 'gamepad') {
+        el.textContent = 'PAD READY';
+      } else {
+        this.setInputMethod(this.activeInputMethod);
+      }
+    }
+  }
+
+  bindTouchControls(inputController) {
+    if (!inputController) return;
+    const camBtn = document.getElementById('btn-touch-cam');
+    camBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      inputController.handlers?.onCameraToggle?.();
+    });
+
+    const buttons = this.root.querySelectorAll('[data-touch]');
+    buttons.forEach((btn) => {
+      const ctrl = btn.dataset.touch;
+      const activePointers = new Set();
+      const setPressed = (down) => {
+        btn.classList.toggle('pressed', down);
+        inputController.setTouchControl(ctrl, down);
+      };
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        activePointers.add(e.pointerId);
+        try {
+          btn.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore unsupported pointer capture
+        }
+        setPressed(true);
+      });
+      const release = (e) => {
+        activePointers.delete(e.pointerId);
+        if (activePointers.size === 0) setPressed(false);
+      };
+      btn.addEventListener('pointerup', release);
+      btn.addEventListener('pointercancel', release);
+      btn.addEventListener('lostpointercapture', release);
+      btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    });
   }
 
   updateFps(fps, perf = {}) {
