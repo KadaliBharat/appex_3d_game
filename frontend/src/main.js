@@ -950,12 +950,18 @@ async function bootstrap() {
     },
   });
   hud.bindTouchControls?.(input);
+  const isMobileDevice = Boolean(engine.getGpuCapabilities?.().isMobile);
   const autoTouch =
-    Boolean(engine.getGpuCapabilities?.().isMobile) ||
+    isMobileDevice ||
     (typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)')?.matches));
   if (autoTouch) {
     hud.setTouchControlsVisible?.(true);
   }
+  hud.initMobileLandscapeGate?.(isMobileDevice, {
+    onPortraitPause() {
+      input.clearTouch?.();
+    },
+  });
 
   window.addEventListener('resize', () => engine.handleResize());
 

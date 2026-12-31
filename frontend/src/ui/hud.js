@@ -44,6 +44,8 @@ export class GameHUD {
     this.touchControlsVisible = false;
     this.gamepadConnected = false;
     this.activeInputMethod = 'keyboard';
+    this._mobileGateEnabled = false;
+    this._mobileGateAccepted = false;
     this.minimapBounds = null;
     this.toastTimer = 0;
     this._uiRedrawAcc = 0;
@@ -125,6 +127,17 @@ export class GameHUD {
       </header>
 
       ${renderMultiplayerScreensMarkup(this.selectedCarId, this.selectedColor, resolveMultiplayerServerUrl())}
+
+      <div id="mobile-landscape-gate" class="mobile-landscape-gate hidden" role="dialog" aria-modal="true" aria-label="Landscape Required">
+        <div class="mobile-gate-card">
+          <div class="mobile-gate-icon" aria-hidden="true">📱↻</div>
+          <h2 id="mobile-gate-title">ROTATE TO LANDSCAPE</h2>
+          <p id="mobile-gate-sub">Apex Racing 3D is designed for landscape racing. Turn your device sideways for the full track view and thumb controls.</p>
+          <p id="mobile-gate-status" class="mobile-gate-status hidden"></p>
+          <button id="btn-enter-fullscreen" class="btn-enter-fs" type="button">ENTER FULLSCREEN &amp; PLAY</button>
+          <button id="btn-gate-continue" class="btn-gate-skip hidden" type="button">PLAY WITHOUT FULLSCREEN</button>
+        </div>
+      </div>
 
       <section id="menu-screen" class="menu-screen showroom-stage hidden">
         <div class="showroom-top-row">
@@ -967,42 +980,228 @@ export class GameHUD {
     }
   }
 
+  isLandscapeViewport() {
+    if (typeof window === 'undefined') return true;
+    if (window.matchMedia) {
+      const m = window.matchMedia('(orientation: landscape)');
+      if (typeof m?.matches === 'boolean') return m.matches;
+    }
+    return (window.innerWidth || 0) >= (window.innerHeight || 0);
+  }
+
+  _updateMobileGateView() {
+    const gate = document.getElementById('mobile-landscape-gate');
+    if (!gate) return;
+    if (!this._mobileGateEnabled) {
+      gate.classList.add('hidden');
+      document.body?.classList?.remove('mobile-gated');
+      return;
+    }
+    const isLandscape = this.isLandscapeViewport();
+    const shouldShow = !isLandscape || !this._mobileGateAccepted;
+    gate.classList.toggle('hidden', !shouldShow);
+    document.body?.classList?.toggle('mobile-gated', shouldShow);
+
+    const titleEl = document.getElementById('mobile-gate-title');
+    const subEl = document.getElementById('mobile-gate-sub');
+    const skipBtn = document.getElementById('btn-gate-continue');
+    const fsBtn = document.getElementById('btn-enter-fullscreen');
+    if (titleEl && subEl && skipBtn && fsBtn) {
+      if (isLandscape) {
+        titleEl.textContent = 'READY TO RACE';
+        subEl.textContent = 'Enter fullscreen for the widest track view and hide browser bars while driving.';
+        fsBtn.textContent = 'ENTER FULLSCREEN & PLAY';
+        skipBtn.classList.remove('hidden');
+      } else {
+        titleEl.textContent = 'ROTATE TO LANDSCAPE';
+        subEl.textContent = 'Turn your phone or tablet sideways to start. Tap below to enter fullscreen and lock landscape where supported.';
+        fsBtn.textContent = 'ENTER FULLSCREEN & PLAY';
+        skipBtn.classList.add('hidden');
+      }
+    }
+  }
+
+  initMobileLandscapeGate(enabled, { onPortraitPause = null } = {}) {
+    this._mobileGateEnabled = Boolean(enabled);
+    this._mobileGateAccepted = false;
+    if (!this._mobileGateEnabled) {
+      this._updateMobileGateView();
+      return;
+    }
+
+    const statusEl = document.getElementById('mobile-gate-status');
+    const setStatus = (msg) => {
+      if (!statusEl) return;
+      statusEl.textContent = msg || '';
+      statusEl.classList.toggle('hidden', !msg);
+    };
+
+    const handleOrientationCheck = () => {
+      const isLandscape = this.isLandscapeViewport();
+      if (!isLandscape) {
+        onPortraitPause?.();
+      } else if (this._mobileGateRequestedFs && !this._mobileGateAccepted) {
+        this._mobileGateAccepted = true;
+      }
+      this._updateMobileGateView();
+    };
+
+    window.addEventListener('orientationchange', handleOrientationCheck);
+    window.addEventListener('resize', handleOrientationCheck);
+    const mq = window.matchMedia?.('(orientation: landscape)');
+    if (mq?.addEventListener) mq.addEventListener('change', handleOrientationCheck);
+
+    document.getElementById('btn-enter-fullscreen')?.addEventListener('click', async () => {
+      this._mobileGateRequestedFs = true;
+      let fsOk = false;
+      let lockOk = false;
+      const docEl = document.documentElement;
+      const reqFs = docEl.requestFullscreen || docEl.webkitRequestFullscreen || docEl.mozRequestFullScreen || docEl.msRequestFullscreen;
+      if (typeof reqFs === 'function') {
+        try {
+          const res = reqFs.call(docEl, { navigationUI: 'hide' });
+          if (res?.then) await res;
+          fsOk = true;
+        } catch {
+          fsOk = false;
+        }
+      }
+      if (typeof screen !== 'undefined' && typeof screen.orientation?.lock === 'function') {
+        try {
+          await screen.orientation.lock('landscape');
+          lockOk = true;
+        } catch {
+          lockOk = false;
+        }
+      }
+      // Re-check viewport shortly after fullscreen / lock settles
+      window.setTimeout(() => {
+        if (this.isLandscapeViewport()) {
+          this._mobileGateAccepted = true;
+          setStatus('');
+        } else if (!lockOk) {
+          setStatus(
+            fsOk
+              ? 'Auto-rotate is blocked by your browser. Please rotate your device sideways to play.'
+              : 'Fullscreen and orientation lock are not supported here. Please rotate your device sideways to play.'
+          );
+        } else {
+          setStatus('Waiting for landscape rotation...');
+        }
+        this._updateMobileGateView();
+      }, 120);
+    });
+
+    document.getElementById('btn-gate-continue')?.addEventListener('click', () => {
+      if (this.isLandscapeViewport()) {
+        this._mobileGateAccepted = true;
+        setStatus('');
+        this._updateMobileGateView();
+      }
+    });
+
+    this._updateMobileGateView();
+  }
+
   bindTouchControls(inputController) {
     if (!inputController) return;
     const camBtn = document.getElementById('btn-touch-cam');
-    camBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      inputController.handlers?.onCameraToggle?.();
-    });
+    if (camBtn) {
+      let lastCamTs = 0;
+      const fireCam = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const now = Date.now();
+        if (now - lastCamTs < 120) return;
+        lastCamTs = now;
+        inputController.handlers?.onCameraToggle?.();
+      };
+      camBtn.addEventListener('touchstart', fireCam, { passive: false });
+      camBtn.addEventListener('pointerdown', (e) => {
+        if (e.pointerType !== 'touch') fireCam(e);
+      });
+    }
+
+    // Track active touch/pointer IDs strictly per control so GAS + NITRO + STEER never cancel each other
+    const activeIds = new Map();
+    const ctrlButtons = new Map();
+    const getIds = (ctrl) => {
+      let set = activeIds.get(ctrl);
+      if (!set) {
+        set = new Set();
+        activeIds.set(ctrl, set);
+      }
+      return set;
+    };
+    const syncCtrl = (ctrl) => {
+      const pressed = getIds(ctrl).size > 0;
+      const btn = ctrlButtons.get(ctrl);
+      if (btn) btn.classList.toggle('pressed', pressed);
+      inputController.setTouchControl(ctrl, pressed);
+    };
+    const clearAllTouchButtons = () => {
+      for (const [ctrl, set] of activeIds.entries()) {
+        set.clear();
+        ctrlButtons.get(ctrl)?.classList?.remove('pressed');
+      }
+      inputController.clearTouch?.();
+    };
 
     const buttons = this.root.querySelectorAll('[data-touch]');
     buttons.forEach((btn) => {
       const ctrl = btn.dataset.touch;
-      const activePointers = new Set();
-      const setPressed = (down) => {
-        btn.classList.toggle('pressed', down);
-        inputController.setTouchControl(ctrl, down);
-      };
-      btn.addEventListener('pointerdown', (e) => {
+      ctrlButtons.set(ctrl, btn);
+
+      // Native Touch Events: completely independent multi-touch IDs (rock-solid on Android Chrome & iPhone Safari)
+      btn.addEventListener(
+        'touchstart',
+        (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const set = getIds(ctrl);
+          for (let i = 0; i < e.changedTouches.length; i += 1) {
+            set.add(`t:${e.changedTouches[i].identifier}`);
+          }
+          syncCtrl(ctrl);
+        },
+        { passive: false }
+      );
+      const endTouch = (e) => {
         e.preventDefault();
         e.stopPropagation();
-        activePointers.add(e.pointerId);
-        try {
-          btn.setPointerCapture?.(e.pointerId);
-        } catch {
-          // Ignore unsupported pointer capture
+        const set = getIds(ctrl);
+        for (let i = 0; i < e.changedTouches.length; i += 1) {
+          set.delete(`t:${e.changedTouches[i].identifier}`);
         }
-        setPressed(true);
-      });
-      const release = (e) => {
-        activePointers.delete(e.pointerId);
-        if (activePointers.size === 0) setPressed(false);
+        syncCtrl(ctrl);
       };
-      btn.addEventListener('pointerup', release);
-      btn.addEventListener('pointercancel', release);
-      btn.addEventListener('lostpointercapture', release);
+      btn.addEventListener('touchend', endTouch, { passive: false });
+      btn.addEventListener('touchcancel', endTouch, { passive: false });
+
+      // Pointer Events for mouse/pen only (skip pointerType === 'touch' to avoid Safari lostpointercapture collisions)
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch') return;
+        e.preventDefault();
+        e.stopPropagation();
+        getIds(ctrl).add(`p:${e.pointerId}`);
+        syncCtrl(ctrl);
+      });
+      const endPointer = (e) => {
+        if (e.pointerType === 'touch') return;
+        const set = getIds(ctrl);
+        if (set.delete(`p:${e.pointerId}`)) {
+          syncCtrl(ctrl);
+        }
+      };
+      btn.addEventListener('pointerup', endPointer);
+      btn.addEventListener('pointercancel', endPointer);
+      btn.addEventListener('pointerleave', endPointer);
       btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    });
+
+    window.addEventListener('blur', clearAllTouchButtons);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) clearAllTouchButtons();
     });
   }
 
