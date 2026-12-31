@@ -624,7 +624,8 @@ export class GameHUD {
 
       <div id="pause-modal" class="modal-overlay hidden">
         <div class="modal-card">
-          <h2>RACE PAUSED</h2>
+          <h2 id="pause-title">RACE PAUSED</h2>
+          <p id="pause-reason" class="pause-reason hidden"></p>
           <div class="pill-row" style="margin-bottom:0.85rem">
             <button type="button" class="pill-opt active" data-pause-qual="auto">QUALITY: AUTO</button>
             <button type="button" class="pill-opt" data-pause-qual="low">QUALITY: LOW</button>
@@ -1157,7 +1158,7 @@ export class GameHUD {
 
   hideLoading() {
     this.loadingOverlay?.classList.add('fade-out');
-    window.setTimeout(() => this.loadingOverlay?.classList.add('hidden'), 420);
+    window.setTimeout(() => this.loadingOverlay?.classList.add('hidden'), 480);
   }
 
   setMuteLabel(muted) {
@@ -1384,6 +1385,7 @@ export class GameHUD {
       }
       inputController.clearTouch?.();
     };
+    this._clearTouchUi = clearAllTouchButtons;
 
     const buttons = this.root.querySelectorAll('[data-touch]');
     buttons.forEach((btn) => {
@@ -1604,11 +1606,29 @@ export class GameHUD {
     this.showScreen('mp-results');
   }
 
-  showPause(paused, { isMultiplayer = false } = {}) {
+  showPause(paused, { isMultiplayer = false, reason = '' } = {}) {
     document.getElementById('pause-modal')?.classList.toggle('hidden', !paused);
+    const titleEl = document.getElementById('pause-title');
+    if (titleEl) {
+      titleEl.textContent = paused && reason === 'background' ? 'RACE PAUSED — GAME IN BACKGROUND' : 'RACE PAUSED';
+    }
+    const reasonEl = document.getElementById('pause-reason');
+    if (reasonEl) {
+      if (paused && reason === 'background') {
+        reasonEl.textContent = 'Game moved to background. Tap Resume Race when ready.';
+        reasonEl.classList.remove('hidden');
+      } else {
+        reasonEl.textContent = '';
+        reasonEl.classList.add('hidden');
+      }
+    }
     document.getElementById('btn-restart')?.classList.toggle('hidden', isMultiplayer);
     const exitBtn = document.getElementById('btn-exit-garage');
     if (exitBtn) exitBtn.textContent = isMultiplayer ? 'LEAVE ROOM' : 'EXIT TO GARAGE';
+  }
+
+  clearTouchUi() {
+    this._clearTouchUi?.();
   }
 
   showLapToast(text) {

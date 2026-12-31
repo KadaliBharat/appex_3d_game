@@ -21,19 +21,28 @@
     <div id="app">
       <canvas id="race-canvas" aria-label="Apex Racing 3D Viewport"></canvas>
 
-      <div id="loading-overlay" class="loading-overlay">
-        <div class="loading-card">
-          <div class="brand-badge">APEX RACING 3D</div>
-          <p id="loading-label" class="loading-label">Initializing WebGL2 Engine...</p>
+      <div id="loading-overlay" class="loading-overlay" role="status" aria-live="polite">
+        <div class="loading-shell">
+          <div class="loading-brand">
+            <span class="loading-mark" aria-hidden="true">A</span>
+            <div class="loading-wordmark">
+              <strong>APEX RACING <span>3D</span></strong>
+              <small>GT3 MOTORSPORT SIMULATOR</small>
+            </div>
+          </div>
+          <div class="loading-rule" aria-hidden="true"></div>
           <div class="loading-track">
             <div id="loading-fill" class="loading-fill" style="width: 0%"></div>
           </div>
-          <span id="loading-pct" class="loading-pct">0%</span>
+          <div class="loading-meta">
+            <p id="loading-label" class="loading-label">Initializing WebGL2 Engine...</p>
+            <span id="loading-pct" class="loading-pct">0%</span>
+          </div>
         </div>
       </div>
 
       <div id="webgl-error" class="loading-overlay hidden" role="alert">
-        <div class="loading-card">
+        <div class="webgl-error-card">
           <h2>WebGL2 Required</h2>
           <p>Please open Apex Racing 3D in Google Chrome with hardware acceleration enabled.</p>
         </div>

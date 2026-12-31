@@ -938,4 +938,22 @@ export class RaceAudioEngine {
     const target = active ? clamp(0.03 + excitement * 0.11, 0, 0.16) : 0;
     node.gain.gain.setTargetAtTime(target, now, 0.25);
   }
+
+  pauseAudio() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    try {
+      this.ctx.suspend?.()?.catch?.(() => {});
+    } catch {
+      // Ignore browser AudioContext suspend errors
+    }
+  }
+
+  resumeAudio() {
+    if (!this.ctx || this.ctx.state !== 'suspended') return;
+    try {
+      this.ctx.resume?.()?.catch?.(() => {});
+    } catch {
+      // Ignore browser AudioContext resume errors
+    }
+  }
 }

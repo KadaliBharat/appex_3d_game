@@ -59,29 +59,78 @@ async function bootstrap() {
   let carSwapToken = 0;
   let input = null;
 
+  const simTiming = { accumulator: 0 };
+  let prevPerfNow = performance.now();
+
+  function resetFrameTiming() {
+    prevPerfNow = performance.now();
+    simTiming.accumulator = 0;
+    pausedRenderAcc = 0;
+  }
+
+  function silenceAndSuspendGameplayAudio() {
+    audio.updateEngine({ active: false });
+    audio.updateAiVehicles({ active: false, aiRacers });
+    audio.updateCrowdAmbience({ active: false });
+    audio.pauseAudio?.();
+  }
+
+  function clearAllInputs() {
+    input?.clearKeys?.();
+    hud?.clearTouchUi?.();
+  }
+
+  function pauseForBackground() {
+    if (isMultiplayerActive()) {
+      if (mpPaused) return false;
+      if (mpRaceCtrl.state === RACE_STATES.RACING || mpRaceCtrl.state === RACE_STATES.COUNTDOWN) {
+        mpPaused = true;
+        clearAllInputs();
+        resetFrameTiming();
+        silenceAndSuspendGameplayAudio();
+        hud.showPause(true, { isMultiplayer: true, reason: 'background' });
+        return true;
+      }
+      return false;
+    }
+    if (!raceManager) return false;
+    // Never pause garage/menu/results; never duplicate pause if already paused
+    if (raceManager.state !== RACE_STATES.RACING && raceManager.state !== RACE_STATES.COUNTDOWN) {
+      return false;
+    }
+    clearAllInputs();
+    raceManager.pause();
+    resetFrameTiming();
+    silenceAndSuspendGameplayAudio();
+    hud.showPause(true, { reason: 'background' });
+    return true;
+  }
+
   function handlePauseToggle() {
     if (isMultiplayerActive()) {
       if (mpRaceCtrl.state === RACE_STATES.RACING || mpRaceCtrl.state === RACE_STATES.COUNTDOWN) {
         mpPaused = !mpPaused;
         if (mpPaused) {
-          input?.clearKeys?.();
-          audio.updateEngine({ active: false });
-          audio.updateAiVehicles({ active: false, aiRacers });
+          clearAllInputs();
+          resetFrameTiming();
+          silenceAndSuspendGameplayAudio();
         } else {
-          simTiming.accumulator = 0;
+          resetFrameTiming();
+          audio.resumeAudio?.();
         }
         hud.showPause(mpPaused, { isMultiplayer: true });
       }
       return;
     }
     if (raceManager?.state === RACE_STATES.RACING || raceManager?.state === RACE_STATES.COUNTDOWN) {
-      input?.clearKeys?.();
+      clearAllInputs();
       raceManager.pause();
+      resetFrameTiming();
+      silenceAndSuspendGameplayAudio();
       hud.showPause(true);
-      audio.updateEngine({ active: false });
-      audio.updateAiVehicles({ active: false, aiRacers });
     } else if (raceManager?.state === RACE_STATES.PAUSED) {
-      simTiming.accumulator = 0;
+      resetFrameTiming();
+      audio.resumeAudio?.();
       raceManager.resume();
       hud.showPause(false);
     }
@@ -160,13 +209,15 @@ async function bootstrap() {
       if (isMultiplayerActive()) {
         if (!mpPaused) return;
         mpPaused = false;
-        simTiming.accumulator = 0;
+        resetFrameTiming();
+        audio.resumeAudio?.();
         audio.unlock(activeCarId);
         hud.showPause(false);
         return;
       }
+      audio.resumeAudio?.();
       audio.unlock(activeCarId);
-      simTiming.accumulator = 0;
+      resetFrameTiming();
       raceManager?.resume();
       hud.showPause(false);
     },
@@ -174,12 +225,14 @@ async function bootstrap() {
       if (isMultiplayerActive()) {
         if (!mpPaused) return;
         mpPaused = false;
-        simTiming.accumulator = 0;
+        resetFrameTiming();
+        audio.resumeAudio?.();
         hud.showPause(false);
         return;
       }
-      input?.clearKeys?.();
-      simTiming.accumulator = 0;
+      clearAllInputs();
+      resetFrameTiming();
+      audio.resumeAudio?.();
       audio.unlock(hud.selectedCarId);
       hud.showPause(false);
       startRace(hud.selectedCarId, hud.selectedColor, hud.selectedLaps, hud.selectedSetup);
@@ -960,12 +1013,32 @@ async function bootstrap() {
   hud.setMobileUiMode?.(isMobileDevice);
   hud.initMobileLandscapeGate?.(isMobileDevice, {
     onPortraitPause() {
-      input.clearTouch?.();
+      clearAllInputs();
       if (raceManager?.state === RACE_STATES.RACING || raceManager?.state === RACE_STATES.COUNTDOWN) {
         raceManager.pause();
+        resetFrameTiming();
+        silenceAndSuspendGameplayAudio();
         hud.showPause(true);
       }
     },
+  });
+
+  // Safe background lifecycle auto-pause (visibilitychange primary, pagehide/blur/pageshow fallbacks)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      pauseForBackground();
+    } else {
+      resetFrameTiming();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    pauseForBackground();
+  });
+  window.addEventListener('blur', () => {
+    pauseForBackground();
+  });
+  window.addEventListener('pageshow', () => {
+    resetFrameTiming();
   });
 
   window.addEventListener('resize', () => engine.handleResize());
@@ -983,8 +1056,8 @@ async function bootstrap() {
   // Stream equirectangular HDR sky lighting asynchronously so startup stays fast
   engine.loadEnvironmentHDRI('./environments/qwantani_afternoon_puresky_1k.hdr');
 
-  const simTiming = { accumulator: 0 };
-  let prevPerfNow = performance.now();
+  simTiming.accumulator = 0;
+  prevPerfNow = performance.now();
   let elapsed = 0;
   const frameHistory = new Float32Array(120);
   const frameSortTmp = new Float32Array(120);

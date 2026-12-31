@@ -179,3 +179,26 @@ test('RaceManager pause and resume freezes timers and preserves countdown or rac
   rm.resume();
   assert.equal(rm.state, RACE_STATES.RACING);
 });
+
+test('RaceManager pause is idempotent on repeated background lifecycle events and ignores menu', () => {
+  const core = buildCircuitCoreData('gp-circuit');
+  const rm = new RaceManager(core, { totalLaps: 3 });
+  rm.setupGrid([]);
+  assert.equal(rm.state, RACE_STATES.MENU);
+  rm.pause();
+  assert.equal(rm.state, RACE_STATES.MENU, 'Garage/menu must not enter paused state');
+
+  rm.startCountdown(3);
+  rm.update(0.4);
+  const frozenCd = rm.countdownTimer;
+  // Simulate visibilitychange + blur + pagehide firing consecutively
+  rm.pause();
+  rm.pause();
+  rm.pause();
+  assert.equal(rm.state, RACE_STATES.PAUSED);
+  assert.equal(rm._pausedFromState, RACE_STATES.COUNTDOWN);
+  rm.update(3.0);
+  assert.equal(rm.countdownTimer, frozenCd);
+  rm.resume();
+  assert.equal(rm.state, RACE_STATES.COUNTDOWN, 'Resume must restore countdown without skipping ahead');
+});
