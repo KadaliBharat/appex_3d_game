@@ -54,6 +54,8 @@ export class GameHUD {
     this.screenMode = 'menu';
 
     this.personalBestMs = this._loadPersonalBest(this.selectedTrackId);
+    this.mobileMapMode = 'mini';
+    this._minimapBoundsTrackId = null;
 
     this.loadingOverlay = document.getElementById('loading-overlay');
     this.loadingLabel = document.getElementById('loading-label');
@@ -480,13 +482,46 @@ export class GameHUD {
         <!-- Minimal Mobile Cockpit HUD (shown via body.is-mobile-ui) -->
         <div id="mobile-hud-cockpit" class="mobile-hud-cockpit" aria-label="Mobile Race Telemetry">
           <div class="mob-hud-tl">
-            <div class="mob-hud-pill"><small>POS</small><strong id="mob-hud-pos">P1/6</strong></div>
-            <div class="mob-hud-pill"><small>LAP</small><strong id="mob-hud-lap">1/3</strong></div>
+            <div class="mob-hud-pills-row">
+              <div class="mob-hud-pill"><small>POS</small><strong id="mob-hud-pos">P1/6</strong></div>
+              <div class="mob-hud-pill"><small>LAP</small><strong id="mob-hud-lap">1/3</strong></div>
+            </div>
+            <div class="mob-telemetry-card" aria-label="Digital Telemetry">
+              <div class="mob-speed-row">
+                <div class="mob-speed-block">
+                  <strong id="mob-speed">0</strong>
+                  <small>KM/H</small>
+                </div>
+                <div class="mob-gear-badge" id="mob-gear">1</div>
+              </div>
+              <div class="mob-bar-row">
+                <span class="mob-bar-lbl">RPM</span>
+                <div class="mob-bar-track mob-rpm-track">
+                  <div id="mob-rpm-fill" class="mob-rpm-fill"></div>
+                  <i class="mob-shift-tick" aria-hidden="true"></i>
+                </div>
+              </div>
+              <div class="mob-bar-row mob-nitro-row">
+                <span class="mob-bar-lbl">N2O</span>
+                <div class="mob-bar-track mob-nitro-track">
+                  <div id="mob-nitro-fill" class="mob-nitro-fill"></div>
+                </div>
+                <b id="mob-nitro-pct">100%</b>
+              </div>
+              <div class="mob-status-row" aria-label="Driving Status">
+                <span id="mob-status-gas" class="mob-stat-chip">GAS</span>
+                <span id="mob-status-brk" class="mob-stat-chip">BRK</span>
+                <span id="mob-status-nos" class="mob-stat-chip">NOS</span>
+              </div>
+            </div>
           </div>
+
           <div class="mob-hud-tc">
             <span id="mob-hud-time">00:00.00</span>
           </div>
+
           <div class="mob-hud-tr">
+            <button type="button" class="mob-hud-btn mob-map-btn" id="btn-mob-map" aria-label="Cycle Map View">MAP <em id="mob-map-mode-lbl">MINI</em></button>
             <button type="button" class="mob-hud-btn" id="btn-mob-hud-cam" aria-label="Switch Camera">CAM</button>
             <button type="button" class="mob-hud-btn" data-touch="lookBack" aria-label="Look Back">BACK</button>
             <button type="button" class="mob-hud-btn mob-pause-btn" id="btn-mob-pause" aria-label="Pause Race">
@@ -496,20 +531,16 @@ export class GameHUD {
               </svg>
             </button>
           </div>
-          <div class="mob-cockpit-cluster">
-            <div class="mob-speed-row">
-              <div class="mob-speed-block">
-                <strong id="mob-speed">0</strong>
-                <small>KM/H</small>
-              </div>
-              <div class="mob-gear-badge" id="mob-gear">1</div>
+
+          <div id="mob-map-panel" class="mob-map-panel mode-mini" data-map-mode="mini" aria-label="Track Map">
+            <div class="mob-map-head">
+              <span id="mob-map-track-name">GP CIRCUIT</span>
+              <span class="mob-map-sectors">
+                <i class="s1">S1</i><i class="s2">S2</i><i class="s3">S3</i>
+              </span>
+              <button type="button" id="btn-mob-map-close" class="mob-map-close" aria-label="Return to Mini-Map">✕</button>
             </div>
-            <div class="mob-bar-track mob-rpm-track"><div id="mob-rpm-fill" class="mob-rpm-fill"></div></div>
-            <div class="mob-nitro-row">
-              <span>N2O</span>
-              <div class="mob-bar-track mob-nitro-track"><div id="mob-nitro-fill" class="mob-nitro-fill"></div></div>
-              <b id="mob-nitro-pct">100%</b>
-            </div>
+            <canvas id="mob-map-canvas" width="480" height="280"></canvas>
           </div>
         </div>
 
@@ -892,6 +923,13 @@ export class GameHUD {
 
     document.getElementById('btn-mob-mute')?.addEventListener('click', () => {
       this.callbacks.onMuteToggle?.();
+    });
+
+    document.getElementById('btn-mob-map')?.addEventListener('click', () => {
+      this.cycleMobileMapMode();
+    });
+    document.getElementById('btn-mob-map-close')?.addEventListener('click', () => {
+      this.setMobileMapMode('mini');
     });
 
     document.getElementById('btn-mob-pause')?.addEventListener('click', () => this.callbacks.onPauseToggle?.());
@@ -1581,12 +1619,35 @@ export class GameHUD {
     this.toastTimer = 3.2;
   }
 
+  setMobileMapMode(mode = 'mini') {
+    const valid = mode === 'expanded' || mode === 'full' ? mode : 'mini';
+    this.mobileMapMode = valid;
+    const panel = document.getElementById('mob-map-panel');
+    if (panel) {
+      panel.classList.remove('mode-mini', 'mode-expanded', 'mode-full');
+      panel.classList.add(`mode-${valid}`);
+      panel.dataset.mapMode = valid;
+    }
+    const lbl = document.getElementById('mob-map-mode-lbl');
+    if (lbl) lbl.textContent = valid === 'expanded' ? 'EXP' : valid === 'full' ? 'FULL' : 'MINI';
+    const btn = document.getElementById('btn-mob-map');
+    if (btn) btn.classList.toggle('active', valid !== 'mini');
+    this._uiRedrawAcc = 999; // force immediate redraw on next telemetry tick
+  }
+
+  cycleMobileMapMode() {
+    const next = this.mobileMapMode === 'mini' ? 'expanded' : this.mobileMapMode === 'expanded' ? 'full' : 'mini';
+    this.setMobileMapMode(next);
+    return next;
+  }
+
   resetRaceUi() {
     this.toastTimer = 0;
     this._uiRedrawAcc = 0;
     this._lastLeaderboardSig = '';
     this._lastUiState = {};
     this.toggleFullMap(false);
+    this.setMobileMapMode('mini');
     document.getElementById('lap-toast')?.classList.add('hidden');
     document.getElementById('wrong-way-banner')?.classList.add('hidden');
     document.getElementById('pause-modal')?.classList.add('hidden');
@@ -1753,6 +1814,20 @@ export class GameHUD {
           mRpm.style.transform = `scaleX(${rpmScale})`;
           mRpm.classList.toggle('redline', rpmPctNum >= 86);
         }
+        const isGas = Boolean((v.controls?.throttle ?? 0) > 0.1);
+        const isBrk = Boolean(v.braking);
+        if (isGas !== prev.mobGas) {
+          prev.mobGas = isGas;
+          (el.mobStatGas || (el.mobStatGas = document.getElementById('mob-status-gas')))?.classList?.toggle('on-gas', isGas);
+        }
+        if (isBrk !== prev.mobBrk) {
+          prev.mobBrk = isBrk;
+          (el.mobStatBrk || (el.mobStatBrk = document.getElementById('mob-status-brk')))?.classList?.toggle('on-brk', isBrk);
+        }
+        if (nitroBoosting !== prev.mobNos) {
+          prev.mobNos = nitroBoosting;
+          (el.mobStatNos || (el.mobStatNos = document.getElementById('mob-status-nos')))?.classList?.toggle('on-nos', nitroBoosting);
+        }
         const mPos = el.mobPos || (el.mobPos = document.getElementById('mob-hud-pos'));
         const mLap = el.mobLap || (el.mobLap = document.getElementById('mob-hud-lap'));
         const mTime = el.mobTime || (el.mobTime = document.getElementById('mob-hud-time'));
@@ -1766,7 +1841,9 @@ export class GameHUD {
           prev.mobLap = lapTxt;
           mLap.textContent = lapTxt;
         }
-        if (mTime) {
+        const mTimeBucket = Math.floor((snapshot.raceTimerMs || 0) / 33);
+        if (mTime && mTimeBucket !== prev.mobTimeBucket) {
+          prev.mobTimeBucket = mTimeBucket;
           mTime.textContent = formatRaceTime(snapshot.raceTimerMs);
         }
       }
@@ -1895,28 +1972,49 @@ export class GameHUD {
     }
 
     this._uiRedrawAcc += dt;
-    const mapCadence = this.fullMapVisible ? 0.045 : 0.062;
+    const mapCadence = this.fullMapVisible || this.mobileMapMode !== 'mini' ? 0.045 : 0.062;
     if (circuit && this._uiRedrawAcc >= mapCadence) {
       this._uiRedrawAcc = 0;
-      if (!this.minimapBounds) {
+      const cid = circuit.trackId || 'gp-circuit';
+      if (!this.minimapBounds || this._minimapBoundsTrackId !== cid) {
         this.minimapBounds = computeTrackMapBounds(circuit.samples);
+        this._minimapBoundsTrackId = cid;
       }
-      const miniEl = this._uiEls?.minimap || ((this._uiEls = this._uiEls || {}).minimap = document.getElementById('minimap-canvas'));
-      renderTrackMap(
-        miniEl,
-        circuit,
-        snapshot,
-        this.minimapBounds,
-        { expanded: false }
-      );
-      if (this.fullMapVisible) {
+      if (this.isMobileUi) {
+        const mobMapName = this._uiEls?.mobMapName || ((this._uiEls = this._uiEls || {}).mobMapName = document.getElementById('mob-map-track-name'));
+        const trackTitle = circuit.preset?.shortName || (cid === 'daytona-road-course' ? 'DAYTONA ROAD COURSE' : 'APEX GP CIRCUIT');
+        if (mobMapName && mobMapName.textContent !== trackTitle) {
+          mobMapName.textContent = trackTitle;
+        }
+        const mobCanvas = this._uiEls?.mobMapCanvas || ((this._uiEls = this._uiEls || {}).mobMapCanvas = document.getElementById('mob-map-canvas'));
+        if (mobCanvas) {
+          const mode = this.mobileMapMode || 'mini';
+          renderTrackMap(
+            mobCanvas,
+            circuit,
+            snapshot,
+            this.minimapBounds,
+            { expanded: mode !== 'mini', showSectors: mode === 'full', compactLabels: true }
+          );
+        }
+      } else {
+        const miniEl = this._uiEls?.minimap || ((this._uiEls = this._uiEls || {}).minimap = document.getElementById('minimap-canvas'));
         renderTrackMap(
-          document.getElementById('fullmap-canvas'),
+          miniEl,
           circuit,
           snapshot,
           this.minimapBounds,
-          { expanded: true }
+          { expanded: false }
         );
+        if (this.fullMapVisible) {
+          renderTrackMap(
+            document.getElementById('fullmap-canvas'),
+            circuit,
+            snapshot,
+            this.minimapBounds,
+            { expanded: true }
+          );
+        }
       }
     }
   }

@@ -45,9 +45,9 @@ function hexNumToCss(hex) {
 
 const _baseLayerCache = new Map();
 
-function getCachedCircuitBaseCanvas(circuit, bounds, w, h, pad, expanded) {
+function getCachedCircuitBaseCanvas(circuit, bounds, w, h, pad, expanded, showSectors = false) {
   if (typeof document === 'undefined') return null;
-  const key = `${circuit.trackId || 'track'}|${w}x${h}|${expanded ? 1 : 0}`;
+  const key = `${circuit.trackId || 'track'}|${w}x${h}|${expanded ? 1 : 0}|${showSectors ? 1 : 0}`;
   const cached = _baseLayerCache.get(key);
   if (cached) return cached;
   const offscreen = document.createElement('canvas');
@@ -55,8 +55,8 @@ function getCachedCircuitBaseCanvas(circuit, bounds, w, h, pad, expanded) {
   offscreen.height = h;
   const offCtx = offscreen.getContext('2d');
   if (!offCtx) return null;
-  drawCircuitBase(offCtx, circuit, bounds, w, h, pad, { expanded });
-  if (_baseLayerCache.size >= 8) {
+  drawCircuitBase(offCtx, circuit, bounds, w, h, pad, { expanded, showSectors });
+  if (_baseLayerCache.size >= 12) {
     const oldestKey = _baseLayerCache.keys().next().value;
     _baseLayerCache.delete(oldestKey);
   }
@@ -64,7 +64,9 @@ function getCachedCircuitBaseCanvas(circuit, bounds, w, h, pad, expanded) {
   return offscreen;
 }
 
-function drawCircuitBase(ctx, circuit, bounds, w, h, pad, { expanded = false, preview = false } = {}) {
+const SECTOR_COLORS = ['#38bdf8', '#f59e0b', '#22c55e'];
+
+function drawCircuitBase(ctx, circuit, bounds, w, h, pad, { expanded = false, preview = false, showSectors = false } = {}) {
   const samples = circuit.samples;
 
   // Optional Pit Entry / Pit Lane / Pit Exit detour line beside main straight
@@ -93,9 +95,31 @@ function drawCircuitBase(ctx, circuit, bounds, w, h, pad, { expanded = false, pr
   ctx.lineJoin = 'round';
   ctx.stroke();
 
-  ctx.strokeStyle = preview ? 'rgba(226, 232, 240, 0.82)' : 'rgba(203, 213, 225, 0.68)';
-  ctx.lineWidth = expanded ? 11.5 : preview ? 5 : 6.8;
-  ctx.stroke();
+  if (showSectors && samples.length >= 6) {
+    const finishIdx = circuit.finishSampleIdx || 0;
+    const total = samples.length;
+    const sectorLen = Math.floor(total / 3);
+    ctx.lineCap = 'round';
+    for (let sec = 0; sec < 3; sec += 1) {
+      const startOff = sec * sectorLen;
+      const endOff = sec === 2 ? total : (sec + 1) * sectorLen;
+      ctx.beginPath();
+      for (let off = startOff; off <= endOff; off += 1) {
+        const s = samples[(finishIdx + off) % total];
+        const pt = projectWorldToMap(s.point.x, s.point.z, bounds, w, h, pad);
+        if (off === startOff) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.strokeStyle = SECTOR_COLORS[sec];
+      ctx.lineWidth = expanded ? 10 : 6.5;
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+  } else {
+    ctx.strokeStyle = preview ? 'rgba(226, 232, 240, 0.82)' : 'rgba(203, 213, 225, 0.68)';
+    ctx.lineWidth = expanded ? 11.5 : preview ? 5 : 6.8;
+    ctx.stroke();
+  }
 
   // Track flow direction chevrons evenly around circuit
   const arrowCount = 6;
@@ -168,7 +192,7 @@ function drawClampedLabel(ctx, text, px, py, w, h, offsetX = 10, offsetY = 4) {
   ctx.fillText(text, tx, ty);
 }
 
-export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = false } = {}) {
+export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = false, showSectors = false, compactLabels = false } = {}) {
   if (!canvas || !circuit || !snapshot) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -176,14 +200,14 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
   const samples = circuit.samples;
   const w = canvas.width;
   const h = canvas.height;
-  const pad = expanded ? 56 : 22;
+  const pad = expanded ? Math.min(48, Math.round(Math.min(w, h) * 0.14)) : Math.min(22, Math.round(Math.min(w, h) * 0.12));
 
   ctx.clearRect(0, 0, w, h);
-  const baseCanvas = getCachedCircuitBaseCanvas(circuit, bounds, w, h, pad, expanded);
+  const baseCanvas = getCachedCircuitBaseCanvas(circuit, bounds, w, h, pad, expanded, showSectors);
   if (baseCanvas) {
     ctx.drawImage(baseCanvas, 0, 0);
   } else {
-    drawCircuitBase(ctx, circuit, bounds, w, h, pad, { expanded });
+    drawCircuitBase(ctx, circuit, bounds, w, h, pad, { expanded, showSectors });
   }
 
   // Render all checkpoints (1..5), highlighting next active gate prominently
@@ -209,7 +233,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      if (expanded) {
+      if (expanded && !compactLabels) {
         ctx.fillStyle = '#fde68a';
         ctx.font = '700 11px Inter, sans-serif';
         drawClampedLabel(ctx, `NEXT CP ${cp.index}`, cPt.x, cPt.y, w, h, 14, 4);
@@ -218,7 +242,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
   }
 
   // Circuit-accurate corner names read from circuit.preset.cornerNames
-  if (expanded && circuit.preset?.cornerNames) {
+  if (expanded && !compactLabels && circuit.preset?.cornerNames) {
     ctx.fillStyle = 'rgba(148, 163, 184, 0.88)';
     ctx.font = '700 11px Inter, sans-serif';
     for (const [tFrac, label] of circuit.preset.cornerNames) {
@@ -244,7 +268,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
     ctx.strokeStyle = '#0f172a';
     ctx.stroke();
 
-    if (expanded) {
+    if (expanded && !compactLabels) {
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '700 11px Inter, sans-serif';
       drawClampedLabel(ctx, `P${r.rank} ${r.name}`, pt.x, pt.y, w, h, 10, 4);
@@ -278,10 +302,10 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
     ctx.stroke();
     ctx.restore();
 
-    if (expanded) {
+    if (expanded && (!compactLabels || showSectors)) {
       ctx.fillStyle = '#ffffff';
-      ctx.font = '800 12px Inter, sans-serif';
-      drawClampedLabel(ctx, `P${player.rank} YOU`, pt.x, pt.y, w, h, 14, 4);
+      ctx.font = compactLabels ? '800 13px Inter, sans-serif' : '800 12px Inter, sans-serif';
+      drawClampedLabel(ctx, `P${player.rank} YOU`, pt.x, pt.y, w, h, 14, -10);
     }
   }
 }
