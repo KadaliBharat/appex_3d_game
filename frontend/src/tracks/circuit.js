@@ -19,6 +19,7 @@ import {
 import { buildStadiumAndCrowds } from './stadiumCrowd.js';
 import { buildLandscapeScenery, buildSafetyInfrastructure } from './environmentScenery.js';
 import { buildHyderabadOrrCircuit } from './hyderabadOrr.js';
+import { buildKokapetPrototypeCircuit } from './kokapetPrototype.js';
 
 export { TRACK_PRESETS, getTrackPreset, buildCircuitCoreData };
 
@@ -285,6 +286,9 @@ function buildTunnels(group, samples, tunnelSegments, pbr) {
  */
 export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit', options = {}) {
   const maybePreset = getTrackPreset(trackId);
+  if (maybePreset?.hasKokapetPrototype) {
+    return buildKokapetPrototypeCircuit(scene, pbrTextures, maybePreset, options);
+  }
   if (maybePreset?.hasHyderabadOrr) {
     return buildHyderabadOrrCircuit(scene, pbrTextures, maybePreset, options);
   }

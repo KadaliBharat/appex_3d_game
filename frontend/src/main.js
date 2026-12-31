@@ -443,6 +443,10 @@ async function bootstrap() {
   };
   physics = await createPhysicsWorld(circuit, physicsOpts);
   hud.setTractionLabel(physics.getTractionControl());
+  hud.selectedTrackId = activeTrackId;
+  hud.root.querySelectorAll('[data-track-id]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.trackId === activeTrackId);
+  });
   hud.setTrackName(circuit.preset.name);
   hud.updateMenuCircuitPreview(circuit);
   if (initialLighting === 'sunset' || initialLighting === 'night') {
@@ -1394,7 +1398,57 @@ async function bootstrap() {
           engine.camera.fov = 50;
           engine.camera.updateProjectionMatrix();
         }
-        if (camShowcase === 'overhead') {
+        if (camShowcase === 'kokapet_aerial') {
+          engine.setFogDensityOverride?.(0);
+          engine.camera.near = 6;
+          engine.camera.far = Math.max(engine.camera.far, 3600);
+          engine.camera.fov = 58;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(-80, 1180, -40);
+          engine.camera.lookAt(-80, 0, -40);
+        } else if (camShowcase === 'kokapet_exit1') {
+          engine.setFogDensityOverride?.(0.00018);
+          engine.camera.far = Math.max(engine.camera.far, 2600);
+          engine.camera.fov = 54;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(-34, 96, 152);
+          engine.camera.lookAt(-164, 4, 24);
+        } else if (camShowcase === 'kokapet_1a') {
+          engine.setFogDensityOverride?.(0.00018);
+          engine.camera.far = Math.max(engine.camera.far, 2600);
+          engine.camera.fov = 54;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(-372, 108, -28);
+          engine.camera.lookAt(-235, 4, -162);
+        } else if (camShowcase === 'kokapet_fd') {
+          engine.setFogDensityOverride?.(0.00018);
+          engine.camera.far = Math.max(engine.camera.far, 2600);
+          engine.camera.fov = 54;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(-55, 88, -32);
+          engine.camera.lookAt(110, 32, -235);
+        } else if (camShowcase === 'kokapet_flyover') {
+          engine.setFogDensityOverride?.(0.00014);
+          engine.camera.far = Math.max(engine.camera.far, 2400);
+          engine.camera.fov = 50;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(174, 34, -22);
+          engine.camera.lookAt(136, 2, -108);
+        } else if (camShowcase === 'kokapet_lakes') {
+          engine.setFogDensityOverride?.(0.00018);
+          engine.camera.far = Math.max(engine.camera.far, 2800);
+          engine.camera.fov = 56;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(-310, 148, 490);
+          engine.camera.lookAt(-180, 4, 150);
+        } else if (camShowcase === 'kokapet_hills') {
+          engine.setFogDensityOverride?.(0.00018);
+          engine.camera.far = Math.max(engine.camera.far, 2600);
+          engine.camera.fov = 54;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(220, 74, 45);
+          engine.camera.lookAt(385, 16, -98);
+        } else if (camShowcase === 'overhead') {
           if (circuit?.preset?.hasHyderabadOrr) {
             engine.setFogDensityOverride?.(0);
             engine.camera.near = 10;

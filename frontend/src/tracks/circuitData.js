@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { HYDERABAD_ORR_PRESET } from './hyderabadOrrData.js';
+import { HYDERABAD_KOKAPET_PRESET } from './kokapetPrototypeData.js';
 
 export const ROAD_HALF_WIDTH = 7.6;
 export const BARRIER_HALF_WIDTH = 11.6;
@@ -129,6 +130,7 @@ export const TRACK_PRESETS = [
     ],
   },
   HYDERABAD_ORR_PRESET,
+  HYDERABAD_KOKAPET_PRESET,
 ];
 
 export function getTrackPreset(trackId) {
@@ -267,6 +269,18 @@ const DAYTONA_TERRACE_PADS = [
 ];
 
 export function sampleTerrainHillHeight(x, z, minTrackDist, trackY, hillAmplitude = 1.0, extraMask = {}) {
+  if (extraMask.hasKokapetPrototype) {
+    // Depress terrain cleanly beneath Nanakramguda–ISB underpass trench (x≈136, z∈[-198,18], floor y=-4.0)
+    const uDx = Math.abs(x - 136);
+    if (uDx < 22 && z > -205 && z < 26) {
+      const tEnd = z < -125 ? Math.max(0, Math.min(1, (z + 205) / 80)) : z > -65 ? Math.max(0, Math.min(1, (26 - z) / 91)) : 1.0;
+      const tSide = Math.max(0, Math.min(1, (22 - uDx) / 11));
+      const w = tEnd * tEnd * (3 - 2 * tEnd) * (tSide * tSide * (3 - 2 * tSide));
+      return -0.22 * (1 - w) + -4.55 * w;
+    }
+    const rim = Math.max(0, Math.hypot((x + 80) * 0.9, z + 40) - 640) * 0.055;
+    return -0.22 + Math.min(24, rim);
+  }
   if (extraMask.hasHyderabadOrr) {
     if (minTrackDist <= 22.0) return trackY - 0.55;
     const blend = Math.min(1, (minTrackDist - 22.0) / 48);
@@ -375,13 +389,14 @@ function buildSegmentSpatialGrid(samples, cell = 24) {
 }
 
 function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
+  const isKokapet = Boolean(preset?.hasKokapetPrototype);
   const isHyderabad = Boolean(preset?.hasHyderabadOrr);
-  const sizeX = isHyderabad ? 3400 : 2100;
-  const sizeZ = isHyderabad ? 3000 : 1660;
-  const segsX = isHyderabad ? 176 : 180;
-  const segsZ = isHyderabad ? 156 : 144;
-  const centerX = isHyderabad ? 40 : 40;
-  const centerZ = isHyderabad ? 10 : -300;
+  const sizeX = isKokapet ? 1900 : isHyderabad ? 3400 : 2100;
+  const sizeZ = isKokapet ? 1700 : isHyderabad ? 3000 : 1660;
+  const segsX = isKokapet ? 140 : isHyderabad ? 176 : 180;
+  const segsZ = isKokapet ? 128 : isHyderabad ? 156 : 144;
+  const centerX = isKokapet ? -80 : isHyderabad ? 40 : 40;
+  const centerZ = isKokapet ? -40 : isHyderabad ? 10 : -300;
   const baseGeo = new THREE.PlaneGeometry(sizeX, sizeZ, segsX, segsZ);
   baseGeo.rotateX(-Math.PI / 2);
   baseGeo.translate(centerX, 0, centerZ);
@@ -510,8 +525,10 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
 
     const isDaytona = Boolean(preset?.hasDaytonaComplex);
     const isHyd = Boolean(preset?.hasHyderabadOrr);
-    const inApron = isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl, isDaytona, isHyd);
-    let h = isHyd
+    const inApron = isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl, isDaytona, isHyd || isKokapet);
+    let h = isKokapet
+      ? sampleTerrainHillHeight(x, z, m.roadDist, m.roadY, hillAmp, { hasKokapetPrototype: true })
+      : isHyd
       ? sampleTerrainHillHeight(x, z, m.roadDist, m.roadY, hillAmp, { hasHyderabadOrr: true })
       : inApron
         ? (isDaytona
@@ -570,17 +587,20 @@ function buildTerrainGeometry(samples, pitSamples, preset, segGrid) {
     const i1 = baseIdx.getX(i + 1);
     const i2 = baseIdx.getX(i + 2);
 
-    // Quick reject using vertex distances
-    const allInRoad =
-      vRoadDist[i0] < cutoutRoadHalfW && vRoadDist[i1] < cutoutRoadHalfW && vRoadDist[i2] < cutoutRoadHalfW;
-    const allInPit =
-      vPitDist[i0] < cutoutPitHalfW && vPitDist[i1] < cutoutPitHalfW && vPitDist[i2] < cutoutPitHalfW;
-    if (allInRoad || allInPit) continue;
+    // Quick reject using vertex distances (skip cutout holes for Kokapet so entire city ground stays solid)
+    if (!isKokapet) {
+      const allInRoad =
+        vRoadDist[i0] < cutoutRoadHalfW && vRoadDist[i1] < cutoutRoadHalfW && vRoadDist[i2] < cutoutRoadHalfW;
+      const allInPit =
+        vPitDist[i0] < cutoutPitHalfW && vPitDist[i1] < cutoutPitHalfW && vPitDist[i2] < cutoutPitHalfW;
+      if (allInRoad || allInPit) continue;
+    }
 
     // Exact multi-point corridor clip (centroid & edge midpoints) near road/pit/shoulder envelope
     const nearTrack =
-      Math.min(vRoadDist[i0], vRoadDist[i1], vRoadDist[i2]) < ROAD_HALF_WIDTH + 14.0 ||
-      Math.min(vPitDist[i0], vPitDist[i1], vPitDist[i2]) < 11.5;
+      !isKokapet &&
+      (Math.min(vRoadDist[i0], vRoadDist[i1], vRoadDist[i2]) < ROAD_HALF_WIDTH + 14.0 ||
+        Math.min(vPitDist[i0], vPitDist[i1], vPitDist[i2]) < 11.5);
     if (nearTrack) {
       const x0 = basePos.getX(i0);
       const z0 = basePos.getZ(i0);
@@ -855,7 +875,7 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
   const up = new THREE.Vector3(0, 1, 0);
 
   const isDaytona = Boolean(preset?.hasDaytonaComplex);
-  const isHyderabad = Boolean(preset?.hasHyderabadOrr);
+  const isHyderabad = Boolean(preset?.hasHyderabadOrr || preset?.hasKokapetPrototype);
   const pb = preset?.pitWallBounds;
   const isPointOnMainPitZone = (pt) =>
     isHyderabad
@@ -1844,6 +1864,7 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
    * Projects world XZ coordinates onto the pit-lane spline when within the pit apron bounding box.
    */
   function projectOntoPitLane(x, z, out = null) {
+    if (isHyderabad || pitSamples.length < 2) return null;
     const minPX = pb ? pb.blendXMin - 15 : -142;
     const maxPX = pb ? pb.blendXMax + 15 : 152;
     const minPZ = pb ? pb.blendZMin - 4 : 98;
@@ -2005,7 +2026,7 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
       Math.max(0, minDist - Math.max(0, maxB - BARRIER_HALF_WIDTH)),
       proj.pointY,
       preset.hillAmplitude,
-      { hasStadiumBowl: preset.hasStadiumBowl, hasDaytonaComplex: isDaytona, hasHyderabadOrr: isHyderabad }
+      { hasStadiumBowl: preset.hasStadiumBowl, hasDaytonaComplex: isDaytona, hasHyderabadOrr: Boolean(preset?.hasHyderabadOrr), hasKokapetPrototype: Boolean(preset?.hasKokapetPrototype) }
     );
     if (minDist <= ROAD_HALF_WIDTH + 1.8) {
       h = Math.min(h, lowEdge - 0.68);
