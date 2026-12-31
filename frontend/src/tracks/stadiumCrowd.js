@@ -451,10 +451,10 @@ function buildGrandstandArchitecture(
     return;
   }
 
-  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x3b4454, roughness: 0.86 });
-  const concDeckMat = new THREE.MeshStandardMaterial({ color: 0x4b5566, roughness: 0.78 });
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.72 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.48 });
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x4b5769, roughness: 0.84 });
+  const concDeckMat = new THREE.MeshStandardMaterial({ color: 0x5c697c, roughness: 0.78 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x242f40, roughness: 0.42, metalness: 0.72 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xcdd6e2, roughness: 0.38, metalness: 0.44 });
   const railMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.65 });
   const seatBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.58 });
   const stairMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.8 });
@@ -1041,7 +1041,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
     lakeRimGeo.rotateX(-Math.PI / 2);
     const lakeRimMesh = new THREE.Mesh(
       lakeRimGeo,
-      new THREE.MeshStandardMaterial({ color: 0x9c9278, roughness: 0.94 })
+      new THREE.MeshStandardMaterial({ color: 0xd4c7a3, roughness: 0.92 })
     );
     lakeRimMesh.position.set(295, -0.22, -268);
     lakeRimMesh.receiveShadow = true;
@@ -1055,10 +1055,10 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       const lctx = lc.getContext('2d');
       if (lctx) {
         const grad = lctx.createRadialGradient(128, 128, 12, 128, 128, 126);
-        grad.addColorStop(0, '#072a44');
-        grad.addColorStop(0.55, '#0b3e5e');
-        grad.addColorStop(0.86, '#0f5a78');
-        grad.addColorStop(1, '#1c768e');
+        grad.addColorStop(0, '#0a4a75');
+        grad.addColorStop(0.55, '#12648f');
+        grad.addColorStop(0.84, '#1b85a8');
+        grad.addColorStop(1, '#31a1ba');
         lctx.fillStyle = grad;
         lctx.fillRect(0, 0, 256, 256);
         lakeWaterTex = new THREE.CanvasTexture(lc);
@@ -1077,14 +1077,14 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
     lakeGeo.setAttribute('uv', new THREE.BufferAttribute(lUv, 2));
     const lakeMat = new THREE.MeshPhysicalMaterial({
       map: lakeWaterTex,
-      color: lakeWaterTex ? 0xffffff : 0x0b3e5e,
-      roughness: 0.14,
-      metalness: 0.16,
-      clearcoat: 0.92,
-      clearcoatRoughness: 0.08,
-      envMapIntensity: 1.45,
+      color: lakeWaterTex ? 0xffffff : 0x12648f,
+      roughness: 0.16,
+      metalness: 0.14,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.10,
+      envMapIntensity: 1.35,
     });
-    lakeMat.customProgramCacheKey = () => 'apex-lake-ripples-v1';
+    lakeMat.customProgramCacheKey = () => 'apex-lake-ripples-v2';
     lakeMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = SHARED_GFX_UNIFORMS.uTime;
       shader.uniforms.uRippleIntensity = SHARED_GFX_UNIFORMS.uRippleIntensity;
@@ -1095,7 +1095,7 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
           `#include <begin_vertex>
           vec4 _lakeWp = modelMatrix * vec4(transformed, 1.0);
           float _radialD = length(_lakeWp.xz - vec2(295.0, -268.0));
-          float _swell = sin(_radialD * 0.42 - uTime * 2.4) * 0.025 + sin(_lakeWp.x * 0.18 + _lakeWp.z * 0.14 + uTime * 1.4) * 0.02;
+          float _swell = sin(_radialD * 0.24 - uTime * 1.8) * 0.018 + sin(_lakeWp.x * 0.12 + _lakeWp.z * 0.10 + uTime * 1.1) * 0.014;
           transformed.y += _swell * uRippleIntensity;
           vLakeWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
         );
@@ -1105,15 +1105,19 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
           '#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
           if (uRippleIntensity > 0.01) {
-            vec2 _p = vLakeWorldPos.xz;
-            vec2 _fountainVec = _p - vec2(295.0, -268.0);
-            float _fDist = max(0.5, length(_fountainVec));
-            vec2 _fDir = _fountainVec / _fDist;
-            float _ring = cos(_fDist * 0.85 - uTime * 3.6) * exp(-_fDist * 0.008) * 0.24;
-            float _w1 = cos(_p.x * 0.55 + _p.y * 0.35 + uTime * 2.2) * 0.11;
-            float _w2 = sin(_p.x * 0.28 - _p.y * 0.62 - uTime * 1.7) * 0.11;
-            vec3 _rPerturb = vec3(_fDir.x * _ring + _w1, 0.0, _fDir.y * _ring + _w2) * uRippleIntensity;
-            normal = normalize(normal + (viewMatrix * vec4(_rPerturb, 0.0)).xyz);
+            float _camDist = length(cameraPosition - vLakeWorldPos);
+            float _distFade = 1.0 - smoothstep(110.0, 320.0, _camDist);
+            if (_distFade > 0.01) {
+              vec2 _p = vLakeWorldPos.xz;
+              vec2 _fountainVec = _p - vec2(295.0, -268.0);
+              float _fDist = max(0.5, length(_fountainVec));
+              vec2 _fDir = _fountainVec / _fDist;
+              float _ring = cos(_fDist * 0.55 - uTime * 2.8) * exp(-_fDist * 0.012) * 0.16;
+              float _w1 = cos(_p.x * 0.36 + _p.y * 0.24 + uTime * 1.8) * 0.07;
+              float _w2 = sin(_p.x * 0.22 - _p.y * 0.42 - uTime * 1.4) * 0.07;
+              vec3 _rPerturb = vec3(_fDir.x * _ring + _w1, 0.0, _fDir.y * _ring + _w2) * uRippleIntensity * _distFade;
+              normal = normalize(normal + (viewMatrix * vec4(_rPerturb, 0.0)).xyz);
+            }
           }`
         );
     };
@@ -1122,17 +1126,58 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
     lakeMesh.receiveShadow = true;
     group.add(lakeMesh);
 
-    // Center landscaped Daytona Lake Lloyd fountain island & timber pier
+    // Center landscaped Daytona Lake Lloyd fountain island, modern gazebo pavilion & timber pier
     const islandGeo = new THREE.CylinderGeometry(18, 22, 0.45, 24);
     const islandMesh = new THREE.Mesh(
       islandGeo,
-      new THREE.MeshStandardMaterial({ color: 0x3b6028, roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ color: 0x458a34, roughness: 0.88 })
     );
     islandMesh.position.set(295, 0.04, -268);
     islandMesh.receiveShadow = true;
+    const gazeboRoof = new THREE.Mesh(
+      new THREE.ConeGeometry(8.2, 3.6, 8),
+      new THREE.MeshStandardMaterial({ color: 0xcfd8e3, roughness: 0.42, metalness: 0.35 })
+    );
+    gazeboRoof.position.set(295, 5.4, -268);
+    const gazeboBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(6.8, 7.2, 0.55, 8),
+      concreteMat
+    );
+    gazeboBase.position.set(295, 0.48, -268);
+    const gazeboCore = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.2, 3.4, 3.4, 8),
+      new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.18, metalness: 0.65 })
+    );
+    gazeboCore.position.set(295, 2.35, -268);
     const pierMesh = new THREE.Mesh(new THREE.BoxGeometry(28, 0.25, 3.8), concreteMat);
     pierMesh.position.set(172, 0.06, -268);
-    group.add(islandMesh, pierMesh);
+    group.add(islandMesh, gazeboBase, gazeboCore, gazeboRoof, pierMesh);
+
+    // Scenic Daytona Infield Lakeside Hospitality Pavilion (west shore facing Lake Lloyd)
+    const dPad = new THREE.Mesh(new THREE.BoxGeometry(46, 0.35, 24), concreteMat);
+    dPad.position.set(112, 0.14, -268);
+    dPad.receiveShadow = true;
+    const dHull = new THREE.Mesh(
+      new THREE.BoxGeometry(34, 5.4, 14),
+      new THREE.MeshStandardMaterial({ color: 0xd5dde8, roughness: 0.52, metalness: 0.14 })
+    );
+    dHull.position.set(112, 3.0, -268);
+    const dGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(32.5, 3.6, 14.3),
+      new THREE.MeshStandardMaterial({ color: 0x1e3f5e, roughness: 0.14, metalness: 0.72 })
+    );
+    dGlass.position.set(112, 3.2, -268);
+    const dRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(40, 0.65, 18.5),
+      new THREE.MeshStandardMaterial({ color: 0x263242, roughness: 0.38, metalness: 0.55 })
+    );
+    dRoof.position.set(112, 6.0, -268);
+    const dAccent = new THREE.Mesh(
+      new THREE.BoxGeometry(40.2, 0.35, 18.7),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35, metalness: 0.3 })
+    );
+    dAccent.position.set(112, 6.45, -268);
+    group.add(dPad, dHull, dGlass, dRoof, dAccent);
   } else {
     // Main Straight North Covered Mega Grandstand overlooking Start/Finish (front faces +Z track)
     buildGrandstandArchitecture(group, {
@@ -1148,6 +1193,32 @@ export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextur
       crowdCollectors,
       ledTex,
     });
+
+    // Scenic GP Circuit Central Infield Hospitality Pavilion & Landscaped Plaza
+    const gpPad = new THREE.Mesh(new THREE.BoxGeometry(56, 0.35, 32), concreteMat);
+    gpPad.position.set(110, 0.14, -205);
+    gpPad.receiveShadow = true;
+    const gpHull = new THREE.Mesh(
+      new THREE.BoxGeometry(40, 5.8, 16),
+      new THREE.MeshStandardMaterial({ color: 0xd5dde8, roughness: 0.50, metalness: 0.14 })
+    );
+    gpHull.position.set(110, 3.2, -205);
+    const gpGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(38.5, 3.8, 16.3),
+      new THREE.MeshStandardMaterial({ color: 0x1e3f5e, roughness: 0.14, metalness: 0.72 })
+    );
+    gpGlass.position.set(110, 3.4, -205);
+    const gpRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(46, 0.65, 21),
+      new THREE.MeshStandardMaterial({ color: 0x263242, roughness: 0.38, metalness: 0.55 })
+    );
+    gpRoof.position.set(110, 6.4, -205);
+    const gpAccent = new THREE.Mesh(
+      new THREE.BoxGeometry(46.2, 0.35, 21.2),
+      new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.35, metalness: 0.3 })
+    );
+    gpAccent.position.set(110, 6.85, -205);
+    group.add(gpPad, gpHull, gpGlass, gpRoof, gpAccent);
 
     if (preset.hasStadiumBowl) {
     // Foro Sol Stadium Bowl East Covered Wing (inside infield overlooking Stadium Chicane -X)

@@ -1944,6 +1944,29 @@ export function buildRealisticForestEnvironment(
   };
 
   const groveCenters = [];
+  // Targeted scenic central infield & lakeside park groves (strictly validated clear of road/facilities below)
+  const infieldAnchors = isDaytonaPreset
+    ? [
+        [295, -90, 'mediterranean'],
+        [470, -268, 'oak_maple'],
+        [150, -140, 'mediterranean'],
+        [210, -430, 'pine_birch'],
+        [460, -420, 'oak_maple'],
+        [-60, -350, 'pine_birch'],
+        [520, -160, 'mediterranean'],
+        [40, -160, 'oak_maple'],
+      ]
+    : [
+        [60, -180, 'oak_maple'],
+        [190, -230, 'pine_birch'],
+        [260, -380, 'mediterranean'],
+        [-40, -320, 'oak_maple'],
+        [140, -420, 'pine_birch'],
+        [340, -200, 'oak_maple'],
+      ];
+  for (const [gx, gz, biome] of infieldAnchors) {
+    groveCenters.push({ x: gx, z: gz, nearRoad: true, biome });
+  }
   const sampleStep = Math.max(1, Math.floor(samples.length / 76));
   for (let sIdx = 0, g = 0; sIdx < samples.length && g < 76; sIdx += sampleStep, g += 1) {
     const sp = samples[sIdx];
@@ -2036,7 +2059,7 @@ export function buildRealisticForestEnvironment(
       species = rKind < 0.45 ? 'oak' : rKind < 0.78 ? 'pine' : 'maple';
     }
 
-    const baseScale = species === 'cypress' ? 0.88 + seededRand(i, 41) * 0.60 : 0.84 + seededRand(i, 41) * 0.78;
+    const baseScale = (species === 'cypress' ? 0.98 + seededRand(i, 41) * 0.66 : 0.96 + seededRand(i, 41) * 0.86);
     validTrees.push({
       x: tx,
       y: ty - 0.12 * baseScale,

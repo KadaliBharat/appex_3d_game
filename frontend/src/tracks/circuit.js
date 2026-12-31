@@ -112,18 +112,18 @@ function addChunkedSurfaceMeshes(group, sourceGeo, material, cols = 4, rows = 4,
 }
 
 function buildTerrainMat(pbr, useNormalMap = true) {
-  // Realistic PBR alpine meadow terrain with multi-scale world-space macro turf/clover/earth breakup (zero repeating tiles)
+  // Vibrant semi-realistic sunlit meadow turf with multi-scale macro clover/grass variation (zero muddy/repeating tiles)
   const mat = new THREE.MeshStandardMaterial({
     map: pbr?.grass?.map || null,
     normalMap: useNormalMap ? (pbr?.grass?.normalMap || null) : null,
-    normalScale: new THREE.Vector2(0.75, 0.75),
+    normalScale: new THREE.Vector2(0.82, 0.82),
     vertexColors: true,
-    color: 0xd9dfd2,
-    roughness: 0.93,
+    color: 0xf4faed,
+    roughness: 0.90,
     metalness: 0.0,
-    envMapIntensity: 0.28,
+    envMapIntensity: 0.34,
   });
-  mat.customProgramCacheKey = () => 'apex-terrain-macro-v1';
+  mat.customProgramCacheKey = () => 'apex-terrain-macro-v2';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vTerrainXZ;')
@@ -137,9 +137,12 @@ function buildTerrainMat(pbr, useNormalMap = true) {
         '#include <map_fragment>',
         `
         #include <map_fragment>
-        float _m1 = sin(vTerrainXZ.x * 0.017) * cos(vTerrainXZ.y * 0.019) * 0.5 + 0.5;
-        float _m2 = sin(vTerrainXZ.x * 0.053 + 1.4) * sin(vTerrainXZ.y * 0.049 - 0.7) * 0.5 + 0.5;
-        vec3 _meadowTone = mix(vec3(0.84, 0.89, 0.77), vec3(1.06, 1.01, 0.88), clamp(_m1 * 0.65 + _m2 * 0.35, 0.0, 1.0));
+        float _m1 = sin(vTerrainXZ.x * 0.015) * cos(vTerrainXZ.y * 0.017) * 0.5 + 0.5;
+        float _m2 = sin(vTerrainXZ.x * 0.048 + 1.4) * sin(vTerrainXZ.y * 0.044 - 0.7) * 0.5 + 0.5;
+        float _m3 = sin(vTerrainXZ.x * 0.006 - vTerrainXZ.y * 0.005) * 0.5 + 0.5;
+        vec3 _deepLush = vec3(0.68, 1.02, 0.58);
+        vec3 _sunMeadow = vec3(0.98, 1.18, 0.72);
+        vec3 _meadowTone = mix(_deepLush, _sunMeadow, clamp(_m1 * 0.52 + _m2 * 0.28 + _m3 * 0.20, 0.0, 1.0));
         diffuseColor.rgb *= _meadowTone;
         `
       );
@@ -300,10 +303,10 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit',
     map: pbrTextures?.asphalt?.map || null,
     normalMap: useTerrainNormalMap ? (pbrTextures?.asphalt?.normalMap || null) : null,
     roughnessMap: pbrTextures?.asphalt?.roughnessMap || null,
-    color: pbrTextures?.asphalt?.map ? preset.asphaltTint : 0x242933,
-    roughness: 0.80,
+    color: pbrTextures?.asphalt?.map ? preset.asphaltTint : 0x303744,
+    roughness: 0.74,
     metalness: 0.0,
-    envMapIntensity: 0.42,
+    envMapIntensity: 0.56,
     normalScale: new THREE.Vector2(1.9, 1.9),
   });
   applyParallaxOcclusionShader(asphaltMat, pbrTextures?.asphalt?.displacementMap, { depthScale: 0.92, key: 'track-asphalt' });
@@ -338,11 +341,11 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit',
   const shoulderMat = new THREE.MeshStandardMaterial({
     map: pbrTextures?.hillside?.map || null,
     normalMap: useTerrainNormalMap ? (pbrTextures?.hillside?.normalMap || null) : null,
-    normalScale: new THREE.Vector2(1.35, 1.35),
-    color: 0xd0d4c6,
-    roughness: 0.92,
+    normalScale: new THREE.Vector2(1.25, 1.25),
+    color: 0xb7d49a,
+    roughness: 0.90,
     metalness: 0.0,
-    envMapIntensity: 0.28,
+    envMapIntensity: 0.34,
     polygonOffset: true,
     polygonOffsetFactor: 2,
     polygonOffsetUnits: 2,
